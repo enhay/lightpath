@@ -1,0 +1,90 @@
+# Listary for Mac
+
+一个只给自己用的 Mac 版 Listary 复刻：常驻菜单栏，双击 ⌘ 呼出启动器，用拼音、拼音首字母或英文缩写打开应用、文件和文件夹；接管打开 / 保存对话框和 Finder，一键跳到 Finder 当前所在的文件夹。
+
+> 非官方项目，与 Listary 及其开发者没有关系。只在本机构建使用，不提供预编译版本，也不做公证分发。
+
+## 功能
+
+- **启动器**：双击 ⌘ 呼出。支持中文全拼、拼音首字母、英文缩写和子序列模糊匹配；同样的输入再打一次，上次选中的条目排第一。
+- **查询语法**：`doc:`、`pic:`、`video:`、`audio:`、`folder:`、`file:` 过滤类型；`proj/ 关键词` 限定路径片段；查询以空格开头时只搜文件。
+- **关键字**：`g 关键词` 用 Google 搜索（另有 `b` 百度、`bing`、`wiki`、`so` 等）；`opt`、`term`、`mkdir`、`touch`、`..`、`rebuild`、`shutdown`、`reboot` 等命令。
+- **动作与预览**：→ 或 ⌘O 进入动作面板；⌘↩ 打开所在文件夹，⌘C 复制，⌘X 准备移动（在 Finder 按 ⌥⌘V 完成），⌘⇧C 复制路径；⌥P 切换预览；结果可以直接拖出去。
+- **打开 / 保存对话框**：⌘G 跳到 Finder 当前文件夹；从 Finder 切回对话框时自动跳转；在文件列表里直接打字即可搜索并跳转。
+- **Finder**：文件列表里直接打字搜索；鼠标中键或双击空白处弹出菜单（收藏夹、历史、当前打开的文件夹、命令）。
+- **文件搜索窗口**：大窗口，按类型和修改时间筛选，可同时开多个；启动器显示时再按一次热键即切换到这里。
+- **增强索引**（可选，默认关闭）：为指定目录建本地索引，让拼音首字母和模糊输入也能命中文件；需要“完全磁盘访问”。
+
+文件召回默认走 Spotlight，匹配、拼音和排序在 Rust 引擎里完成。
+
+## 系统要求
+
+- macOS 27 或更高版本，Apple 芯片
+- Xcode（构建脚本用其中的 Swift 6 工具链和 `actool`；不需要改动 `xcode-select`）
+- Rust stable，目标 `aarch64-apple-darwin`
+
+## 构建与安装
+
+辅助功能授权绑定在代码签名上。临时签名每次重新编译都会让授权失效，所以要先建一张固定的本地签名证书，之后一直复用：
+
+```sh
+./scripts/create-signing-certificate.sh   # 只需执行一次，生成 “Listary Local Signing”
+./scripts/build-app.sh                    # 编译 Rust 与 Swift，签名后安装到 ~/Applications/Listary.app
+open ~/Applications/Listary.app
+```
+
+- 更新已经在运行的应用前，先从菜单栏退出 Listary。
+- 一定要用 `open` 启动。用 `swift run` 或直接运行 `.build/` 里的可执行文件时，系统会把授权记到终端名下。
+- 证书的创建、备份和校验见 [docs/runbooks/local-signing.md](docs/runbooks/local-signing.md)。
+
+## 权限
+
+| 权限 | 用途 | 何时需要 |
+|---|---|---|
+| 辅助功能（必需） | 识别对话框和 Finder 的界面、全局热键、模拟“前往文件夹” | 首次启动时弹窗引导 |
+| 自动化 → Finder | 读取和切换 Finder 窗口的文件夹、选中文件 | 首次读取 Finder 时系统询问 |
+| 自动化 → System Events | 执行 `shutdown`、`reboot` | 第一次执行这两个命令时 |
+| 完全磁盘访问 | 仅增强索引 | 打开增强索引时引导 |
+
+不需要输入监控和屏幕录制。缺少辅助功能时，菜单栏图标变成警示状态，启动器不可用，文件搜索窗口和配置文件仍能打开；授权后无需重启。
+
+## 配置
+
+配置文件在 `~/Library/Application Support/Listary/config.json`，首次启动写入默认值。保存即生效，不用重启；JSON 写错时继续使用上一份有效配置，并在菜单栏里显示出错的行号。
+
+常用配置项：
+
+- `general.theme`：`light`、`dark` 或 `system`（跟随系统）
+- `general.hideOnBlur`：失去焦点时隐藏启动器（默认开启）
+- `general.repeatAction`：启动器已显示时再按热键，`fileSearch` 切到文件搜索窗口，`hide` 隐藏
+- `general.terminal`：`term` 命令使用的终端 bundle id，默认 cmux（`com.cmuxterm.app`），Ghostty 填 `com.mitchellh.ghostty`
+- `general.autoQuickSwitch`：从 Finder 切回对话框时自动跳转
+- `hotkeys.launcher`：`doubleCommand`，或者一个组合键
+- `webSearch`、`commands`、`actions`、`favorites`：网页搜索、命令、动作和收藏夹；自定义命令的参数可以用 `{current_folder}`、`{selected_file}`、`{query}`
+- `fileSearch`：过滤器、优先级规则、增强索引的开关和目录
+- `applications`：按 bundle id 单独关闭某个应用的集成、中键菜单、双击空白菜单或直接打字搜索
+
+同一目录下的 `SearchHistory.json`、`PathHistory.json` 分别保存搜索历史和访问过的路径，`index/` 存放增强索引的快照。
+
+## 项目结构
+
+```
+core/                  Rust workspace
+  listary-core/        查询解析、匹配器、拼音、排序、搜索与路径历史、目录索引；以 UniFFI 导出
+  uniffi-bindgen/      生成 Swift 绑定
+app/                   SwiftPM 包
+  Sources/Listary/     系统集成（Spotlight、AX、事件监听、AppleScript）与全部界面
+  Resources/           应用图标（Icon Composer 文档）
+scripts/               构建、签名证书、拼音表生成脚本
+docs/runbooks/         本机签名与构建手册
+```
+
+系统调用都放在 Swift 层，Rust 层不碰系统 API，可以单独测试。Swift 绑定和 C 头文件由 `build-app.sh` 生成，不进仓库。
+
+## 测试
+
+```sh
+cd core && cargo test
+```
+
+算法层（匹配器、查询解析、分桶排序、历史清理）有自动化测试；界面和系统集成靠冒烟检查和实际使用验收。
