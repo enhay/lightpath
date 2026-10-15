@@ -41,8 +41,15 @@ cd "$ROOT/app"
 swift build -c release --arch arm64
 BIN_DIR="$(swift build -c release --arch arm64 --show-bin-path)"
 APP="$ROOT/build/Listary.app"
-mkdir -p "$APP/Contents/MacOS"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN_DIR/Listary" "$APP/Contents/MacOS/Listary"
+# Compiles the Icon Composer document into Assets.car (Liquid Glass) plus a fallback Listary.icns.
+# actool exits 0 even when it produces nothing, so the output is checked explicitly.
+rm -f "$APP/Contents/Resources/Assets.car" "$APP/Contents/Resources/Listary.icns"
+xcrun actool "$ROOT/app/Resources/Listary.icon" --compile "$APP/Contents/Resources" \
+    --platform macosx --minimum-deployment-target 27.0 --app-icon Listary \
+    --output-partial-info-plist "$ROOT/build/icon-info.plist" >/dev/null
+[[ -s "$APP/Contents/Resources/Assets.car" ]] || { echo "应用图标编译失败：未生成 Assets.car。" >&2; exit 1; }
 cat > "$APP/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -51,6 +58,8 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
     <key>CFBundleName</key><string>Listary</string>
     <key>CFBundleDisplayName</key><string>Listary</string>
     <key>CFBundleExecutable</key><string>Listary</string>
+    <key>CFBundleIconFile</key><string>Listary</string>
+    <key>CFBundleIconName</key><string>Listary</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleShortVersionString</key><string>0.1.0</string>
     <key>CFBundleVersion</key><string>1</string>
