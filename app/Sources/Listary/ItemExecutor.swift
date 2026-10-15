@@ -1,0 +1,298 @@
+import AppKit
+import Darwin
+import ListaryCore
+
+struct ExecutionContext: Sendable {
+    var currentFolder: String? = nil
+    var selectedFile: String? = nil
+    var navigateFolder: (@Sendable (String) async throws -> Void)? = nil
+}
+
+struct ItemExecutionError: Error, LocalizedError, Sendable {
+    let message: String
+    var errorDescription: String? { message }
+}
+
+@MainActor
+final class ItemExecutor {
+    private let configuration: ConfigurationStore
+    private let onOpenConfiguration: () -> Void
+    private let onRebuildIndex: () throws -> Void
+
+    init(configuration: ConfigurationStore, onOpenConfiguration: @escaping () -> Void,
+         onRebuildIndex: @escaping () throws -> Void) {
+        self.configuration = configuration
+        self.onOpenConfiguration = onOpenConfiguration
+        self.onRebuildIndex = onRebuildIndex
+    }
+
+    func execute(item: SearchItem, context: ExecutionContext) async throws {
+        switch item.kind {
+        case .application:
+            let url = try absoluteFileURL(item.target)
+            guard url.pathExtension.lowercased() == "app", Bundle(url: url)?.executableURL != nil else {
+                throw ItemExecutionError(message: "应用已不存在或不是有效的应用：\(url.path)")
+            }
+            try await openApplication(url, arguments: [], activates: true)
+        case .file, .folder, .filterFolder:
+            let url = try existingItemURL(item)
+            guard NSWorkspace.shared.open(url) else {
+                throw ItemExecutionError(message: "系统未能打开：\(url.path)")
+            }
+        case .filter:
+            throw ItemExecutionError(message: "请选择筛选条件后输入文件名")
+        case .webSearch:
+            guard let entry = configuration.value.webSearch.first(where: { $0.id == item.id && $0.enabled }) else {
+                throw ItemExecutionError(message: "此网页搜索已从配置中删除或停用")
+            }
+            let parameters = item.parameters ?? ""
+            if entry.url.contains("{query}") && parameters.isEmpty {
+                throw ItemExecutionError(message: "请输入搜索内容")
+            }
+            let allowed = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~")
+            guard let escaped = parameters.addingPercentEncoding(withAllowedCharacters: allowed) else {
+                throw ItemExecutionError(message: "无法编码搜索内容")
+            }
+            try openWebURL(entry.url.replacingOccurrences(of: "{query}", with: escaped))
+        case .url:
+            try openWebURL(item.target)
+        case .command:
+            guard let command = configuration.value.commands.first(where: { $0.id == item.id && $0.enabled }) else {
+                throw ItemExecutionError(message: "此命令已从配置中删除或停用")
+            }
+            if let builtin = command.builtin {
+                try await executeBuiltin(builtin, parameters: item.parameters ?? "", context: context)
+            } else {
+                try await executeCustom(command, parameters: item.parameters ?? "", context: context)
+            }
+        case .moreResults:
+            throw ItemExecutionError(message: "请从文件搜索窗口查看更多结果")
+        }
+    }
+
+    func availableActions(for item: SearchItem) -> [CommandDefinition] {
+        guard [.application, .file, .folder, .filterFolder].contains(item.kind), item.target.hasPrefix("/") else { return [] }
+        return configuration.value.actions.filter(\.enabled)
+    }
+
+    func executeAction(_ action: CommandDefinition, for item: SearchItem, context: ExecutionContext) async throws {
+        guard let current = availableActions(for: item).first(where: { $0.id == action.id }) else {
+            throw ItemExecutionError(message: "此动作已删除、停用或不适用于当前条目")
+        }
+        let url = try existingItemURL(item)
+        guard let builtin = current.builtin else {
+            try await executeCustom(current, parameters: item.parameters ?? "", context: context, actionPath: url.path)
+            return
+        }
+        switch builtin {
+        case "reveal": NSWorkspace.shared.activateFileViewerSelecting([url])
+        case "copy", "cut":
+            NSPasteboard.general.clearContents()
+            guard NSPasteboard.general.writeObjects([url as NSURL]) else {
+                throw ItemExecutionError(message: "无法将文件放入剪贴板")
+            }
+        case "copyPath", "copyName":
+            NSPasteboard.general.clearContents()
+            guard NSPasteboard.general.setString(builtin == "copyPath" ? url.path : url.lastPathComponent, forType: .string) else {
+                throw ItemExecutionError(message: "无法写入剪贴板")
+            }
+        case "editInVSCode":
+            guard let application = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.microsoft.VSCode") else {
+                throw ItemExecutionError(message: "未安装 Visual Studio Code")
+            }
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                NSWorkspace.shared.open([url], withApplicationAt: application, configuration: NSWorkspace.OpenConfiguration()) { app, error in
+                    if let error { continuation.resume(throwing: error) }
+                    else if app != nil { continuation.resume() }
+                    else { continuation.resume(throwing: ItemExecutionError(message: "系统未返回 Visual Studio Code")) }
+                }
+            }
+        default: throw ItemExecutionError(message: "未知文件动作：\(builtin)")
+        }
+    }
+
+    private func existingItemURL(_ item: SearchItem) throws -> URL {
+        guard [.application, .file, .folder, .filterFolder].contains(item.kind) else {
+            throw ItemExecutionError(message: "当前条目不是文件或文件夹")
+        }
+        let url = try absoluteFileURL(item.target)
+        guard FileManager.default.fileExists(atPath: url.path) else {
+            throw ItemExecutionError(message: "文件已不存在：\(url.path)")
+        }
+        return url
+    }
+
+    private func openWebURL(_ text: String) throws {
+        guard let url = URL(string: text), ["http", "https"].contains(url.scheme?.lowercased() ?? ""),
+              url.host?.isEmpty == false else {
+            throw ItemExecutionError(message: "只支持有效的 http 或 https 网页地址")
+        }
+        guard NSWorkspace.shared.open(url) else { throw ItemExecutionError(message: "系统未能打开网页：\(url.absoluteString)") }
+    }
+
+    private func openApplication(_ url: URL, arguments: [String], activates: Bool) async throws {
+        let options = NSWorkspace.OpenConfiguration()
+        options.arguments = arguments
+        options.activates = activates
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            NSWorkspace.shared.openApplication(at: url, configuration: options) { app, error in
+                if let error { continuation.resume(throwing: error) }
+                else if app != nil { continuation.resume() }
+                else { continuation.resume(throwing: ItemExecutionError(message: "系统未返回已打开的应用")) }
+            }
+        }
+    }
+
+    private func executeBuiltin(_ command: String, parameters: String, context: ExecutionContext) async throws {
+        switch command {
+        case "opt": onOpenConfiguration()
+        case "rebuild": try onRebuildIndex()
+        case "shutdown", "reboot":
+            let source = command == "shutdown" ? "tell application \"System Events\" to shut down"
+                : "tell application \"System Events\" to restart"
+            let result = await Task.detached { Self.runAppleScript(source) }.value
+            if let result { throw ItemExecutionError(message: result) }
+        case "term":
+            let folder = try currentDirectory(context)
+            let bundleID = configuration.value.general.terminal
+            guard let terminal = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) else {
+                throw ItemExecutionError(message: "没有找到配置的终端应用：\(bundleID)")
+            }
+            let options = NSWorkspace.OpenConfiguration()
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                NSWorkspace.shared.open([folder], withApplicationAt: terminal, configuration: options) { app, error in
+                    if let error { continuation.resume(throwing: error) }
+                    else if app != nil { continuation.resume() }
+                    else { continuation.resume(throwing: ItemExecutionError(message: "系统未返回终端应用")) }
+                }
+            }
+        case "mkdir", "touch":
+            let folder = try currentDirectory(context)
+            let name = parameters.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !name.isEmpty, !name.hasPrefix("/") else { throw ItemExecutionError(message: "请输入当前文件夹内的相对名称") }
+            let destination = folder.appendingPathComponent(name).standardizedFileURL
+            let resolvedParent = destination.deletingLastPathComponent().resolvingSymlinksInPath().path
+            let root = folder.resolvingSymlinksInPath().path
+            guard destination.path != folder.path, resolvedParent == root || resolvedParent.hasPrefix(root + "/") else {
+                throw ItemExecutionError(message: "新建目标必须位于当前文件夹内")
+            }
+            if command == "mkdir" {
+                // mkdir rejects an existing entry, including an existing directory.
+                guard Darwin.mkdir(destination.path, 0o755) == 0 else {
+                    throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+                }
+            } else {
+                let descriptor = Darwin.open(destination.path, O_WRONLY | O_CREAT | O_EXCL, 0o644)
+                guard descriptor >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+                Darwin.close(descriptor)
+            }
+        case "..":
+            let folder = try currentDirectory(context)
+            guard let navigate = context.navigateFolder else { throw ItemExecutionError(message: "当前文件窗口的目录跳转尚未接入") }
+            try await navigate(folder.deletingLastPathComponent().path)
+        default: throw ItemExecutionError(message: "未实现的命令：\(command)")
+        }
+    }
+
+    private func executeCustom(_ command: CommandDefinition, parameters: String, context: ExecutionContext, actionPath: String? = nil) async throws {
+        guard let programPath = command.programPath else { throw ItemExecutionError(message: "命令未配置程序路径") }
+        let program = try absoluteFileURL(expand(programPath, parameters: parameters, context: context, actionPath: actionPath))
+        let arguments = try command.arguments.map { try expand($0, parameters: parameters, context: context, actionPath: actionPath) }
+        let workingDirectory = try command.workingDirectory.map { try absoluteFileURL(expand($0, parameters: parameters, context: context, actionPath: actionPath)) }
+        if program.pathExtension.lowercased() == "app" {
+            guard Bundle(url: program)?.executableURL != nil else { throw ItemExecutionError(message: "程序不是有效应用：\(program.path)") }
+            guard workingDirectory == nil else {
+                throw ItemExecutionError(message: "通过系统打开应用时不能指定工作目录；需要工作目录时请配置可执行文件路径")
+            }
+            try await openApplication(program, arguments: arguments, activates: !command.silent)
+            return
+        }
+        guard FileManager.default.isExecutableFile(atPath: program.path) else {
+            throw ItemExecutionError(message: "程序不存在或不可执行：\(program.path)")
+        }
+        if let workingDirectory { try requireDirectory(workingDirectory) }
+        let process = Process()
+        process.executableURL = program
+        process.arguments = arguments
+        process.currentDirectoryURL = workingDirectory
+        process.standardInput = FileHandle.nullDevice
+        if command.silent {
+            process.standardOutput = FileHandle.nullDevice
+            process.standardError = FileHandle.nullDevice
+        }
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            process.terminationHandler = { finished in
+                if finished.terminationReason == .exit && finished.terminationStatus == 0 {
+                    continuation.resume()
+                } else {
+                    let reason = finished.terminationReason == .uncaughtSignal ? "被信号终止" : "退出"
+                    continuation.resume(throwing: ItemExecutionError(message: "命令\(reason)，状态码 \(finished.terminationStatus)"))
+                }
+            }
+            do { try process.run() }
+            catch {
+                process.terminationHandler = nil
+                continuation.resume(throwing: error)
+            }
+        }
+    }
+
+    private func expand(_ template: String, parameters: String, context: ExecutionContext, actionPath: String? = nil) throws -> String {
+        let expression = try NSRegularExpression(pattern: #"\{(query|current_folder|selected_file|action_path)\}"#)
+        let result = NSMutableString(string: template)
+        let matches = expression.matches(in: template, range: NSRange(template.startIndex..., in: template))
+        // Only tokens in the configured template are expanded; query text remains literal data.
+        for match in matches.reversed() {
+            let placeholder = (template as NSString).substring(with: match.range)
+            let replacement: String
+            switch placeholder {
+            case "{query}": replacement = parameters
+            case "{current_folder}":
+                guard let path = context.currentFolder, !path.isEmpty else {
+                    throw ItemExecutionError(message: "这条命令需要当前文件夹，当前没有可用的文件窗口信息")
+                }
+                replacement = path
+            case "{selected_file}":
+                guard let path = context.selectedFile, !path.isEmpty else {
+                    throw ItemExecutionError(message: "这条命令需要选中的文件，当前没有可用的文件窗口信息")
+                }
+                replacement = path
+            default:
+                guard let actionPath else { throw ItemExecutionError(message: "action_path 只用于条目动作，不能在此命令中使用") }
+                replacement = actionPath
+            }
+            result.replaceCharacters(in: match.range, with: replacement)
+        }
+        return result as String
+    }
+
+    private func absoluteFileURL(_ path: String) throws -> URL {
+        let expanded = (path as NSString).expandingTildeInPath
+        guard expanded.hasPrefix("/") else { throw ItemExecutionError(message: "请配置绝对路径：\(path)") }
+        return URL(fileURLWithPath: expanded).standardizedFileURL
+    }
+
+    private func currentDirectory(_ context: ExecutionContext) throws -> URL {
+        guard let path = context.currentFolder, !path.isEmpty else {
+            throw ItemExecutionError(message: "这条命令需要当前文件夹，请先激活一个文件窗口")
+        }
+        let url = try absoluteFileURL(path)
+        try requireDirectory(url)
+        return url
+    }
+
+    private func requireDirectory(_ url: URL) throws {
+        var isDirectory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory), isDirectory.boolValue else {
+            throw ItemExecutionError(message: "文件夹不存在：\(url.path)")
+        }
+    }
+
+    nonisolated private static func runAppleScript(_ source: String) -> String? {
+        guard let script = NSAppleScript(source: source) else { return "无法创建系统命令" }
+        var error: NSDictionary?
+        _ = script.executeAndReturnError(&error)
+        guard let error else { return nil }
+        return "系统命令未完成：\(error)"
+    }
+}

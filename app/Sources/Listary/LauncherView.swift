@@ -1,0 +1,239 @@
+import AppKit
+import SwiftUI
+import ListaryCore
+
+struct LauncherView: View {
+    @ObservedObject var model: LauncherModel
+    let showFileSearch: () -> Void
+    @State private var fileButtonHovered = false
+
+    var body: some View {
+        VStack(spacing: 0) {
+            searchRow
+            if !model.items.isEmpty {
+                Rectangle().fill(ThemeToken.divider.color).frame(height: 1)
+                    .padding(.horizontal, 20).padding(.bottom, 8)
+                results
+            } else if model.showsNoResults {
+                Text(L10n.noResults).font(.system(size: 15))
+                    .foregroundColor(ThemeToken.backgroundLabel.color)
+                    .frame(height: 35).padding(.bottom, 9)
+            }
+            if let status = model.statusMessage {
+                Text(status).font(.system(size: 12)).foregroundColor(ThemeToken.foregroundSecondary.color)
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 20).frame(height: 36)
+            }
+            if let error = model.errorMessage {
+                Text(error).font(.system(size: 12))
+                    .foregroundColor(ThemeToken.foregroundSecondary.color)
+                    .lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 20).frame(height: 48)
+                    .accessibilityLabel(error)
+            }
+        }
+        .frame(width: 570)
+        .background(ThemeToken.solidBackground.color)
+        .clipShape(RoundedRectangle(cornerRadius: 8))
+        .overlay(RoundedRectangle(cornerRadius: 8).stroke(ThemeToken.border.color, lineWidth: 1))
+        .overlay(alignment: .topTrailing) {
+            Button(action: showFileSearch) {
+                Image(systemName: "arrow.up.right")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundColor(ThemeToken.foregroundSecondary.color)
+                    .frame(width: 20, height: 20)
+                    .background(ThemeToken.solidBackground.color, in: Circle())
+                    .overlay(Circle().stroke(ThemeToken.border.color, lineWidth: 1))
+            }
+            .buttonStyle(.plain)
+            .scaleEffect(fileButtonHovered ? 1.2 : 1)
+            .animation(.easeInOut(duration: 0.2), value: fileButtonHovered)
+            .onHover { fileButtonHovered = $0 }
+            .help(L10n.showFileSearchTooltip + " · Beta")
+            .accessibilityLabel(L10n.openFileSearch)
+            .offset(x: 6, y: -6)
+        }
+        // A small transparent margin keeps the floating button inside the native hit-test bounds.
+        .padding(6)
+    }
+
+    private var searchRow: some View {
+        HStack(spacing: 0) {
+            if let title = model.modeTitle {
+                Text(title)
+                    .font(.system(size: 20))
+                    .foregroundColor(ThemeToken.foregroundLabel.color)
+                    .lineLimit(1).frame(maxWidth: 180).padding(.horizontal, 10)
+                Rectangle().fill(ThemeToken.divider.color).frame(width: 1, height: 30)
+            }
+            LauncherInput(model: model)
+                .frame(height: 34).padding(.leading, model.modeTitle == nil ? 20 : 10)
+                .padding(.trailing, 10)
+            LauncherLogo(searching: model.isSearching)
+                .frame(width: 32, height: 32)
+                .overlay(LauncherDragHandle())
+                .padding(.leading, 14).padding(.trailing, 18)
+                .accessibilityHidden(true)
+        }
+        .frame(height: 58)
+    }
+
+    @ViewBuilder private func resultRow(_ index: Int) -> some View {
+        let item = model.items[index]
+        let row = LauncherResultRow(item: item, selected: model.selectedIndex == index,
+            hint: model.hotkeyHint(at: index), isAction: model.actionTarget != nil)
+            .overlay(LauncherRightClick { _ = model.enterActionMode(at: index) })
+        if item.isPathItem, model.actionTarget == nil {
+            row.onDrag { NSItemProvider(object: URL(fileURLWithPath: item.target) as NSURL) }
+        } else { row }
+    }
+
+    private var results: some View {
+        ScrollViewReader { reader in
+            ScrollView(.vertical) {
+                LazyVStack(spacing: 0) {
+                    ForEach(model.items.indices, id: \.self) { index in
+                        resultRow(index)
+                            .contentShape(Rectangle())
+                            .onTapGesture { model.executeRow(index) }
+                            .accessibilityElement(children: .combine)
+                            .accessibilityAddTraits(model.selectedIndex == index ? [.isSelected, .isButton] : .isButton)
+                            .accessibilityAction { model.executeRow(index) }
+                            .background(GeometryReader { geometry in
+                                ThemeToken.clear.color.preference(key: LauncherRowFrames.self,
+                                    value: [index: geometry.frame(in: .named("launcher-results"))])
+                            })
+                            .id(index)
+                    }
+                }
+            }
+            .coordinateSpace(name: "launcher-results")
+            .scrollIndicators(.visible)
+            .frame(height: model.listHeight)
+            .onPreferenceChange(LauncherRowFrames.self) { frames in
+                let visible = frames.filter { $0.value.maxY > 0 && $0.value.minY < model.listHeight }.map(\.key)
+                model.setVisibleIndices(visible)
+            }
+            .onChange(of: model.selectedIndex) { _, selection in
+                if !model.visibleIndices.contains(selection) {
+                    reader.scrollTo(selection, anchor: selection < (model.visibleIndices.first ?? 0) ? .top : .bottom)
+                }
+            }
+            .onChange(of: model.query) { _, _ in reader.scrollTo(0, anchor: .top) }
+        }
+    }
+}
+
+private struct LauncherRowFrames: PreferenceKey {
+    static let defaultValue: [Int: CGRect] = [:]
+    static func reduce(value: inout [Int: CGRect], nextValue: () -> [Int: CGRect]) {
+        value.merge(nextValue(), uniquingKeysWith: { _, newer in newer })
+    }
+}
+
+private struct LauncherResultRow: View {
+    let item: SearchItem
+    let selected: Bool
+    let hint: String
+    let isAction: Bool
+    @State private var hovered = false
+
+    var body: some View {
+        HStack(spacing: 0) {
+            icon.frame(width: isAction ? 16 : 32, height: isAction ? 16 : 32).padding(.leading, 20).padding(.trailing, 12)
+            VStack(alignment: .leading, spacing: 0) {
+                highlightedTitle.font(.system(size: 14))
+                    .lineLimit(1).truncationMode(item.isPathItem ? .middle : .tail)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .frame(height: isAction ? 36 : item.subtitle.isEmpty ? 32 : 20, alignment: .leading)
+                if !isAction && !item.subtitle.isEmpty {
+                    Text(item.subtitle).font(.system(size: 12))
+                        .foregroundColor((selected ? ThemeToken.highlightForegroundSecondary : .foregroundSecondary).color)
+                        .lineLimit(1).truncationMode(.middle).frame(height: 24, alignment: .leading)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Text(hint).font(.system(size: 12))
+                .lineLimit(1).fixedSize(horizontal: true, vertical: false)
+                .foregroundColor((hovered ? ThemeToken.foregroundSecondary : .foregroundHotkey).color)
+                .padding(.horizontal, 20)
+        }
+        .frame(height: isAction ? 36 : 52)
+        .background((selected ? ThemeToken.highlightBackground : hovered ? .hoverBackground : .clear).color)
+        .contentShape(Rectangle())
+        .onHover { hovered = $0 }
+        .help(item.isPathItem ? item.target : item.subtitle.isEmpty ? item.title : item.subtitle)
+    }
+
+    private var highlightedTitle: Text {
+        var title = AttributedString(item.title)
+        title.foregroundColor = (selected ? ThemeToken.highlightForegroundPrimary : .foregroundPrimary).color
+        let positions = Set(item.highlightPositions)
+        guard !positions.isEmpty else { return Text(title) }
+        var scalarOffset: UInt32 = 0
+        var index = title.startIndex
+        for character in item.title {
+            let end = title.characters.index(after: index)
+            let scalarCount = UInt32(character.unicodeScalars.count)
+            if (scalarOffset..<(scalarOffset + scalarCount)).contains(where: positions.contains) {
+                title[index..<end].foregroundColor = ThemeToken.primaryAccent.color
+            }
+            scalarOffset += scalarCount
+            index = end
+        }
+        return Text(title)
+    }
+
+    @ViewBuilder private var icon: some View {
+        if item.isPathItem && !isAction {
+            FileIconView(path: item.target, isFolder: item.kind == .folder || item.kind == .filterFolder)
+        } else {
+            Image(systemName: item.kind == .command ? "terminal" : item.kind == .moreResults ? "magnifyingglass" : "globe")
+                .resizable().scaledToFit().padding(3)
+                .foregroundColor((selected ? ThemeToken.highlightForegroundPrimary : .foregroundPrimary).color)
+        }
+    }
+}
+
+struct LauncherLogo: View {
+    let searching: Bool
+    @State private var spinning = false
+
+    var body: some View {
+        GeometryReader { geometry in
+            ZStack {
+                ZStack {
+                    LauncherLogoRing().stroke(ThemeToken.iconSecondary.color,
+                                              style: StrokeStyle(lineWidth: 1.9, lineCap: .round))
+                    Circle().fill(ThemeToken.iconSecondary.color).frame(width: 5, height: 5)
+                        .position(x: 21.3125, y: 3.25)
+                    Circle().fill(ThemeToken.iconSecondary.color).frame(width: 5, height: 5)
+                        .position(x: 10.6875, y: 28.75)
+                }
+                    .rotationEffect(.degrees(spinning ? 360 : 0))
+                    .animation(spinning ? .linear(duration: 1.5).repeatForever(autoreverses: false) : .default, value: spinning)
+                Path { path in
+                    path.addEllipse(in: CGRect(x: 8.5, y: 8.5, width: 15, height: 15))
+                    path.move(to: CGPoint(x: 21.8, y: 21.8))
+                    path.addLine(to: CGPoint(x: 29, y: 29))
+                }.stroke(ThemeToken.iconSecondary.color, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
+            }
+            .frame(width: 32, height: 32)
+            .scaleEffect(min(geometry.size.width, geometry.size.height) / 32)
+            .position(x: geometry.size.width / 2, y: geometry.size.height / 2)
+        }
+        .onAppear { spinning = searching }
+        .onChange(of: searching) { _, value in spinning = value }
+    }
+}
+
+private struct LauncherLogoRing: Shape {
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        let center = CGPoint(x: rect.midX, y: rect.midY)
+        let radius = rect.width * 221 / 512
+        path.addArc(center: center, radius: radius, startAngle: .degrees(157.5), endAngle: .degrees(292.5), clockwise: false)
+        path.move(to: CGPoint(x: center.x + radius * cos(.pi / 8), y: center.y - radius * sin(.pi / 8)))
+        path.addArc(center: center, radius: radius, startAngle: .degrees(-22.5), endAngle: .degrees(112.5), clockwise: false)
+        return path
+    }
+}

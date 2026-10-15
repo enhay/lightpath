@@ -1,0 +1,25 @@
+.DS_Store
+.scratchpad/
+.scratch/
+.superpowers/
+.impeccable/
+build/
+core/target/
+app/.build/
+app/.swiftpm/
+
+# Generated from the Rust API by scripts/build-app.sh.
+app/Sources/ListaryCore/*.swift
+app/Sources/ListaryCoreFFI/ListaryCoreFFI.h
+
+# Local signing material must stay in Keychain or private scratch storage.
+*.p12
+*.pfx
+*.key
+
+# Behavior specs, plans and prototypes are derived from the original app's internals and stay local.
+docs/listary-behavior.md
+docs/design-rules.md
+docs/search-backend.md
+docs/plans/
+docs/prototypes/

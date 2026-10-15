@@ -1,0 +1,202 @@
+import AppKit
+import ApplicationServices
+
+struct FinderLocation: Sendable {
+    let folder: String?
+    let selectedPaths: [String]
+    let bounds: CGRect
+    let listFocused: Bool
+}
+
+final class FinderAdapter: FileWindowAdapter, @unchecked Sendable {
+    let pid: pid_t
+    let windowID: Int
+    let window: AXUIElement
+    let fileList: AXUIElement
+    let sourceApp: String
+    let isOpenedFolderProvider = true
+    let isQuickSwitchTarget = true
+
+    private init(pid: pid_t, windowID: Int, window: AXUIElement, fileList: AXUIElement, sourceApp: String) {
+        self.pid = pid; self.windowID = windowID; self.window = window; self.fileList = fileList; self.sourceApp = sourceApp
+    }
+
+    static func discover(pid: pid_t, sourceApp: String) -> FinderAdapter? {
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, 0.2)
+        guard let window = PlatformProbeSupport.element(app, kAXFocusedWindowAttribute),
+              OpenSavePanelAdapter.string(window, kAXIdentifierAttribute) == "FinderWindow",
+              let list = OpenSavePanelAdapter.nodes(window, limit: 180, descendIntoFiles: false).first(where: FocusTracker.isFileListContainer),
+              let id = try? runScript("tell application \"Finder\" to return id of front Finder window as text"),
+              let windowID = Int(id), OpenSavePanelAdapter.frontPID() == pid,
+              let current = PlatformProbeSupport.element(app, kAXFocusedWindowAttribute), CFEqual(window, current) else { return nil }
+        return FinderAdapter(pid: pid, windowID: windowID, window: window, fileList: list, sourceApp: sourceApp)
+    }
+
+    func isActive() -> Bool {
+        guard OpenSavePanelAdapter.frontPID() == pid,
+              let focused = PlatformProbeSupport.element(AXUIElementCreateApplication(pid), kAXFocusedWindowAttribute),
+              CFEqual(window, focused), (OpenSavePanelAdapter.value(window, "AXSheets") as? [AXUIElement] ?? []).isEmpty else { return false }
+        return true
+    }
+
+    func readLocation() -> FinderLocation? {
+        guard isActive(), FocusTracker.isFileListContainer(fileList), let windowFrame = OpenSavePanelAdapter.frame(window),
+              var bounds = OpenSavePanelAdapter.frame(fileList) else { return nil }
+        var ancestor = PlatformProbeSupport.element(fileList, kAXParentAttribute)
+        for _ in 0..<12 {
+            guard let node = ancestor, !CFEqual(node, window) else { break }
+            if let frame = OpenSavePanelAdapter.frame(node) { bounds = bounds.intersection(frame) }
+            ancestor = PlatformProbeSupport.element(node, kAXParentAttribute)
+        }
+        bounds = bounds.intersection(windowFrame)
+        guard !bounds.isEmpty, !bounds.isNull else { return nil }
+        let script = """
+        tell application "Finder"
+            if (id of front Finder window) is not \(windowID) then error "Finder window changed"
+            set folderPath to ""
+            try
+                set folderPath to POSIX path of (target of Finder window id \(windowID) as alias)
+            end try
+            set report to folderPath & (ASCII character 0)
+            repeat with selectedItem in (get selection)
+                try
+                    set report to report & (POSIX path of (selectedItem as alias)) & (ASCII character 0)
+                end try
+            end repeat
+            return report
+        end tell
+        """
+        guard let result = try? Self.runScript(script), isActive() else { return nil }
+        let parts = result.split(separator: "\0", omittingEmptySubsequences: false).map(String.init)
+        let folder = parts.first.flatMap { $0.hasPrefix("/") ? URL(fileURLWithPath: $0).standardizedFileURL.path : nil }
+        let selected = parts.dropFirst().filter { $0.hasPrefix("/") }.map { URL(fileURLWithPath: $0).standardizedFileURL.path }
+        let focus = PlatformProbeSupport.element(AXUIElementCreateSystemWide(), kAXFocusedUIElementAttribute)
+        let listFocused = focus.map { OpenSavePanelAdapter.hasAncestor($0, window) && FocusTracker.hasFileListAncestor($0) } ?? false
+        return FinderLocation(folder: folder, selectedPaths: selected, bounds: bounds, listFocused: listFocused)
+    }
+
+    func containsClick(_ point: CGPoint, blankOnly: Bool) -> Bool {
+        guard isActive() else { return false }
+        var hit: AXUIElement?
+        guard AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(), Float(point.x), Float(point.y), &hit) == .success,
+              let hit, OpenSavePanelAdapter.hasAncestor(hit, window) else { return false }
+        if !blankOnly { return true }
+        var node: AXUIElement? = hit
+        for _ in 0..<32 {
+            guard let current = node else { return false }
+            if CFEqual(current, fileList) { return true }
+            let role = OpenSavePanelAdapter.string(current, kAXRoleAttribute)
+            if ![kAXScrollAreaRole, kAXListRole, kAXOutlineRole, kAXBrowserRole].contains(role)
+                || OpenSavePanelAdapter.path(current) != nil { return false }
+            if CFEqual(current, window) { return false }
+            node = PlatformProbeSupport.element(current, kAXParentAttribute)
+        }
+        return false
+    }
+
+    func getCurrentFolder() async throws -> String? {
+        await Task.detached { self.readLocation()?.folder }.value
+    }
+
+    func getTabs() async throws -> [FileWindowTab] {
+        try await Self.openedFolders()
+    }
+
+    static func openedFolders() async throws -> [FileWindowTab] {
+        try await Task.detached {
+            let report = try Self.runScript("""
+            tell application "Finder"
+                set windowList to get Finder windows
+                set report to ""
+                repeat with windowReference in windowList
+                    set currentWindow to contents of windowReference
+                    try
+                        set targetPath to POSIX path of (target of currentWindow as alias)
+                        set report to report & (id of currentWindow as text) & (ASCII character 0) & targetPath & (ASCII character 0)
+                    end try
+                end repeat
+                return report
+            end tell
+            """)
+            let parts = report.split(separator: "\0", omittingEmptySubsequences: false)
+            var result: [FileWindowTab] = []
+            for offset in stride(from: 0, to: max(0, parts.count - 1), by: 2) {
+                guard parts[offset + 1].hasPrefix("/") else { continue }
+                let url = URL(fileURLWithPath: String(parts[offset + 1])).standardizedFileURL
+                result.append(FileWindowTab(id: String(parts[offset]), title: url.lastPathComponent, path: url.path))
+            }
+            return result
+        }.value
+    }
+
+    func getCurrentTab() async throws -> FileWindowTab? {
+        guard let folder = try await getCurrentFolder() else { return nil }
+        return FileWindowTab(id: String(windowID), title: URL(fileURLWithPath: folder).lastPathComponent, path: folder)
+    }
+
+    func openFolder(_ path: String) async throws {
+        try await navigate(path, selecting: nil)
+    }
+
+    func openFile(_ path: String) async throws {
+        try Task.checkCancellation()
+        guard path.hasPrefix("/"), FileManager.default.fileExists(atPath: path) else { throw ItemExecutionError(message: "文件已不存在") }
+        let active = await Task.detached { self.isActive() }.value
+        try Task.checkCancellation()
+        guard active else { throw ItemExecutionError(message: "Finder 窗口已变化，未打开文件") }
+        guard try await MainActor.run(body: {
+            try Task.checkCancellation()
+            return NSWorkspace.shared.open(URL(fileURLWithPath: path))
+        }) else {
+            throw ItemExecutionError(message: "系统未能打开文件")
+        }
+    }
+
+    func openFolderAndSelectFile(_ path: String) async throws {
+        try await navigate(URL(fileURLWithPath: path).deletingLastPathComponent().path, selecting: path)
+    }
+
+    private func navigate(_ path: String, selecting file: String?) async throws {
+        let operation = Task.detached {
+            var directory: ObjCBool = false
+            guard path.hasPrefix("/"), FileManager.default.fileExists(atPath: path, isDirectory: &directory), directory.boolValue else {
+                throw ItemExecutionError(message: "目标文件夹已不存在")
+            }
+            try Task.checkCancellation()
+            guard self.isActive() else { throw ItemExecutionError(message: "Finder 窗口已变化，未跳转") }
+            let selection = file.map { "set selection to {POSIX file \(PlatformProbeSupport.quoted($0)) as alias}" } ?? ""
+            let script = """
+            tell application "Finder"
+                if (id of front Finder window) is not \(self.windowID) then error "Finder window changed"
+                set target of Finder window id \(self.windowID) to POSIX file \(PlatformProbeSupport.quoted(path)) as alias
+                \(selection)
+                set report to POSIX path of (target of Finder window id \(self.windowID) as alias)
+                repeat with selectedItem in (get selection)
+                    try
+                        set report to report & (ASCII character 0) & (POSIX path of (selectedItem as alias))
+                    end try
+                end repeat
+                return report
+            end tell
+            """
+            try Task.checkCancellation()
+            let actual = try Self.runScript(script).split(separator: "\0").map { URL(fileURLWithPath: String($0)).standardizedFileURL.path }
+            guard actual.first == URL(fileURLWithPath: path).resolvingSymlinksInPath().path else {
+                throw ItemExecutionError(message: "Finder 未返回目标文件夹")
+            }
+            if let file, !actual.dropFirst().contains(URL(fileURLWithPath: file).resolvingSymlinksInPath().path) {
+                throw ItemExecutionError(message: "Finder 未选中目标文件")
+            }
+        }
+        try await withTaskCancellationHandler(operation: { try await operation.value }, onCancel: { operation.cancel() })
+    }
+
+    private static func runScript(_ source: String) throws -> String {
+        guard let script = NSAppleScript(source: source) else { throw ItemExecutionError(message: "无法创建 Finder 命令") }
+        var error: NSDictionary?
+        let result = script.executeAndReturnError(&error)
+        if let error { throw ItemExecutionError(message: error[NSAppleScript.errorMessage] as? String ?? "Finder 命令执行失败") }
+        return result.stringValue ?? ""
+    }
+}

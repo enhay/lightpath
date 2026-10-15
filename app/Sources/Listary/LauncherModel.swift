@@ -1,0 +1,583 @@
+import AppKit
+import Combine
+import ListaryCore
+
+@MainActor
+final class LauncherModel: ObservableObject {
+    @Published private(set) var query = ""
+    @Published private(set) var items: [SearchItem] = []
+    @Published var selectedIndex = 0
+    @Published private(set) var visibleIndices: [Int] = []
+    @Published private(set) var webMode: SearchItem?
+    @Published private(set) var actionTarget: SearchItem?
+    @Published var previewEnabled = false
+    @Published var inputFocused = false
+    @Published var fileWindowFolder: String?
+    @Published private(set) var isSearching = false
+    @Published private(set) var isExecuting = false
+    @Published private(set) var errorMessage: String?
+    @Published private(set) var statusMessage: String?
+    private(set) var isComposing = false
+    private var isPresented = false
+    let searchContext: SearchContext
+    var defaultItems: () -> [SearchItem] = { [] }
+    var pathExecutor: ((SearchItem) async throws -> Void)?
+    var onDismiss: (() -> Void)?
+    var onFileSearch: (() -> Void)?
+    var onPresentError: (() -> Void)?
+    var focusInput: (() -> Void)?
+    var contextProvider: () async -> ExecutionContext = { ExecutionContext() }
+    private let configuration: ConfigurationStore
+    private let executor: ItemExecutor
+    private var engine: SearchEngine?
+    var sharedSearchEngine: SearchEngine? { engine }
+    private var session: UInt64?
+    private var queryID: UInt64 = 0
+    private var resultsQueryID: UInt64?
+    private var hasCurrentResults: Bool { actionTarget != nil || webMode != nil || resultsQueryID == queryID }
+    private var subscriptions = Set<AnyCancellable>()
+    private var suggestionTask: Task<Void, Never>?
+    private var engineTask: Task<Void, Never>?
+    private let spotlight = SpotlightProvider()
+    private var configurationError: String?
+    private var actions: [CommandDefinition] = []
+    private var restoredSelection: SearchItem?
+    private var actionReturnState: (query: String, webMode: SearchItem?, selection: SearchItem?)?
+
+    init(configuration: ConfigurationStore, index: ApplicationIndex?, executor: ItemExecutor, sharedEngine: SearchEngine? = nil, searchContext: SearchContext = .launcher) {
+        self.configuration = configuration
+        self.executor = executor
+        self.searchContext = searchContext
+        do {
+            let engine = try sharedEngine ?? SearchEngine(historyDir: configuration.url.deletingLastPathComponent().path)
+            self.engine = engine
+            session = engine.openSession()
+        } catch {
+            errorMessage = "无法读取搜索历史：\(error.localizedDescription)"
+        }
+        configuration.$value.sink { [weak self] value in
+            if sharedEngine == nil { self?.applyConfiguration(value) }
+            else { self?.search() }
+        }.store(in: &subscriptions)
+        NotificationCenter.default.publisher(for: Notification.Name("ListaryFolderIndexDidChange"))
+            .receive(on: DispatchQueue.main).sink { [weak self] _ in self?.search() }.store(in: &subscriptions)
+        index?.start { [weak self] applications in
+            guard let self else { return }
+            self.engine?.replaceApps(items: applications.map {
+                AppEntry(path: $0.path, displayName: $0.name, alternateName: $0.alternateName)
+            })
+            self.search()
+        }
+    }
+
+    var selectedItem: SearchItem? { items.indices.contains(selectedIndex) ? items[selectedIndex] : nil }
+    var rowHeight: CGFloat { [.dialog, .fileManager].contains(searchContext) ? 32 : actionTarget == nil ? 52 : 36 }
+    var listHeight: CGFloat { min(CGFloat(items.count) * rowHeight, searchContext == .dialog ? 258 : searchContext == .fileManager ? 290 : 470) }
+    var previewItem: SearchItem? { actionTarget ?? selectedItem }
+    var modeTitle: String? { actionTarget == nil ? webMode?.title : L10n.action }
+    var showsNoResults: Bool { items.isEmpty && !query.isEmpty && !isSearching && errorMessage == nil }
+    var contentHeight: CGFloat {
+        58 + (items.isEmpty ? (showsNoResults ? 44 : 0) : 9 + listHeight)
+            + (errorMessage == nil ? 0 : 48) + (statusMessage == nil ? 0 : 36)
+    }
+    var placeholder: String { actionTarget != nil ? L10n.actionCue : webMode == nil ? L10n.launcherCue : L10n.webSearchCue }
+
+    func stop() {
+        suggestionTask?.cancel()
+        engineTask?.cancel()
+        spotlight.cancel()
+        if let session, let engine { Task.detached { engine.releaseSession(session: session) } }
+        session = nil
+        subscriptions.removeAll()
+    }
+
+    func setQuery(_ text: String, composing: Bool = false) {
+        restoredSelection = nil
+        query = text
+        isComposing = composing
+        if composing { cancelPendingSearch() }
+        else { search() }
+    }
+
+    func reportError(_ message: String) {
+        errorMessage = message
+        onPresentError?()
+    }
+
+    func setPresented(_ presented: Bool) {
+        isPresented = presented
+        if !presented { cancelPendingSearch() }
+        else if errorMessage == nil { search() }
+    }
+
+    func finishCompositionIfNeeded(_ text: String) {
+        if isComposing { setQuery(text) }
+    }
+
+    func setVisibleIndices(_ indices: [Int]) {
+        let valid = indices.filter { items.indices.contains($0) }.sorted()
+        if visibleIndices != valid { visibleIndices = valid }
+    }
+
+    func hotkeyHint(at index: Int) -> String {
+        if let hotkey = items[index].hotkey, !hotkey.isEmpty { return hotkey }
+        guard let visible = visibleIndices.prefix(9).firstIndex(of: index) else { return "" }
+        return "⌘\(visible + 1)"
+    }
+
+    func moveSelection(_ delta: Int) {
+        guard !items.isEmpty else { return }
+        selectedIndex = min(max(selectedIndex + delta, 0), items.count - 1)
+    }
+
+    func movePage(_ delta: Int) { moveSelection(delta * max(1, min(9, visibleIndices.count))) }
+
+    func completeKeyword() {
+        guard actionTarget == nil, webMode == nil, let item = selectedItem,
+              let keyword = item.keyword, !keyword.isEmpty else { return }
+        setQuery(item.kind == .filter ? item.target : keyword + " ")
+        focusInput?()
+    }
+
+    @discardableResult
+    func escape() -> Bool {
+        guard !isComposing else { return false }
+        if let previous = actionReturnState {
+            actionTarget = nil
+            actionReturnState = nil
+            actions = []
+            webMode = previous.webMode
+            setQuery(previous.query)
+            if let selection = previous.selection {
+                if let index = items.firstIndex(where: { $0.id == selection.id && $0.kind == selection.kind }) { selectedIndex = index }
+                else { restoredSelection = selection }
+            }
+            focusInput?()
+        } else if webMode != nil {
+            webMode = nil
+            setQuery("")
+            focusInput?()
+        } else { onDismiss?() }
+        return true
+    }
+
+    func backspaceFromEmpty() -> Bool {
+        guard query.isEmpty, (webMode != nil || actionTarget != nil), !isComposing else { return false }
+        return escape()
+    }
+
+    func executeSelected() {
+        guard hasCurrentResults, let item = selectedItem else { return }
+        execute(item)
+    }
+
+    func executeVisible(_ number: Int) {
+        guard hasCurrentResults else { return }
+        let visible = Array(visibleIndices.prefix(9))
+        guard visible.indices.contains(number - 1) else { return }
+        execute(items[visible[number - 1]])
+    }
+
+    func executeRow(_ index: Int) {
+        guard hasCurrentResults, items.indices.contains(index) else { return }
+        selectedIndex = index
+        execute(items[index])
+    }
+
+    func executeLocalHotkey(_ event: NSEvent) -> Bool {
+        guard !isComposing else { return false }
+        let scopes = searchContext == .fileManager ? ["local", "filemanager", "global"] : ["local"]
+        guard let command = configuration.value.commands.first(where: {
+            $0.enabled && scopes.contains($0.hotkeyScope.lowercased())
+                && $0.hotkey.map { LauncherHotkey.matches($0, event: event) } == true
+        }) else { return false }
+        let item = SearchItem(kind: .command, id: command.id, title: command.title,
+                              subtitle: command.programPath ?? "", target: command.builtin ?? command.programPath ?? "",
+                              keyword: command.keyword, parameters: nil, highlightPositions: [], hotkey: command.hotkey,
+                              historyKey: HistoryKey(kind: .command, id: command.id))
+        execute(item)
+        return true
+    }
+
+    @discardableResult
+    func enterActionMode(at index: Int? = nil) -> Bool {
+        guard hasCurrentResults, !isComposing, !isExecuting, actionTarget == nil else { return false }
+        if let index, items.indices.contains(index) { selectedIndex = index }
+        guard let target = selectedItem else { return false }
+        let available = executor.availableActions(for: target)
+        guard !available.isEmpty else { return false }
+        actionReturnState = (query, webMode, target)
+        actionTarget = target
+        actions = available
+        webMode = nil
+        setQuery("")
+        focusInput?()
+        return true
+    }
+
+    func executeActionHotkey(_ event: NSEvent) -> Bool {
+        let scopes = searchContext == .fileManager ? ["local", "filemanager", "global"] : ["local", "global"]
+        guard hasCurrentResults, !isComposing, !isExecuting, let target = actionTarget ?? selectedItem,
+              let action = executor.availableActions(for: target).first(where: {
+                  scopes.contains($0.hotkeyScope.lowercased())
+                    && $0.hotkey.map { LauncherHotkey.matches($0, event: event) } == true
+              }) else { return false }
+        performAction(action, target: target)
+        return true
+    }
+
+    func subtitle(for item: SearchItem) -> String {
+        guard let folder = fileWindowFolder, item.isPathItem else { return item.subtitle }
+        let prefix = folder == "/" ? "/" : folder + "/"
+        return item.target.hasPrefix(prefix) ? String(item.target.dropFirst(prefix.count)) : item.subtitle
+    }
+
+    func makeDialogModel() -> LauncherModel? {
+        guard let engine else { return nil }
+        return LauncherModel(configuration: configuration, index: nil, executor: executor,
+                             sharedEngine: engine, searchContext: .dialog)
+    }
+
+    func makeFinderModel() -> LauncherModel? {
+        guard let engine else { return nil }
+        return LauncherModel(configuration: configuration, index: nil, executor: executor,
+                             sharedEngine: engine, searchContext: .fileManager)
+    }
+
+    func executeFileWindowAction(_ action: CommandDefinition, target: SearchItem) {
+        guard !isComposing, !isExecuting else { return }
+        performAction(action, target: target)
+    }
+
+    func refreshResults() { search() }
+    func executeMenuItem(_ item: SearchItem) { execute(item) }
+    func reset() {
+        actionTarget = nil
+        actionReturnState = nil
+        webMode = nil
+        actions = []
+        setQuery("")
+    }
+    func recordPathVisit(_ path: String, isFolder: Bool, sourceApp: String) throws {
+        try engine?.recordPathVisit(path: path, isFolder: isFolder, sourceApp: sourceApp)
+    }
+    func pathHistory(sourceApp: String?) -> [PathHistoryEntry] {
+        engine?.getPathHistory(limit: 100, sourceApp: sourceApp) ?? []
+    }
+
+    func makeFileResultsModel() -> LauncherFileResultsModel? {
+        guard let engine else { return nil }
+        return LauncherFileResultsModel(engine: engine, executor: executor, configuration: configuration,
+                                        query: actionReturnState?.query ?? query)
+    }
+
+    func cancelSuggestions() {
+        suggestionTask?.cancel()
+        suggestionTask = nil
+        isSearching = false
+    }
+
+    private func cancelPendingSearch() {
+        cancelSuggestions()
+        spotlight.cancel()
+        engineTask?.cancel()
+        if let session, let engine {
+            let generation = queryID
+            Task.detached { engine.cancelRequest(session: session, queryId: generation) }
+        }
+    }
+
+    private func applyConfiguration(_ value: AppConfiguration) {
+        let web = value.webSearch.filter(\.enabled).map {
+            KeywordEntry(id: $0.id, title: $0.title, keyword: $0.keyword, kind: .webSearch,
+                         target: $0.url, hotkey: nil)
+        }
+        let commands = value.commands.filter(\.enabled).map {
+            KeywordEntry(id: $0.id, title: $0.title, keyword: $0.keyword, kind: .command,
+                         target: $0.builtin ?? $0.programPath ?? "", hotkey: $0.hotkeyScope.lowercased() == "local" ? $0.hotkey : nil)
+        }
+        do {
+            let filters = try value.fileSearch.filters.map { filter in
+                let days: UInt32?
+                if let raw = filter.dateModifiedRange {
+                    guard let converted = UInt32(exactly: raw) else {
+                        throw ConfigurationIssue(line: 1, message: "修改日期范围必须是非负天数")
+                    }
+                    days = converted
+                } else { days = nil }
+                return SearchFilter(keyword: filter.keyword, title: filter.title, searchForFiles: filter.searchForFiles,
+                    searchForFolders: filter.searchForFolders,
+                    extensions: filter.extensions.split(separator: ";").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty },
+                    searchInFolders: try filter.searchInFolders.split(separator: ";").map { try Self.absolutePath(String($0)) },
+                    extraQuery: filter.extraQuery, modifiedWithinDays: days)
+            }
+            let priorities = try value.fileSearch.priorityRules.map { rule in
+                let level: PriorityLevel
+                switch rule.level {
+                case "high": level = .high
+                case "normal": level = .normal
+                case "low": level = .low
+                case "ignore": level = .ignore
+                case "notIndex": level = .noIndex
+                default: throw ConfigurationIssue(line: 1, message: "未知优先级：\(rule.level)")
+                }
+                return PriorityRule(folder: rule.kind == "folder" ? try Self.absolutePath(rule.pattern) : nil,
+                    filenameRegex: rule.kind == "regex" ? rule.pattern : nil, level: level)
+            }
+            try engine?.setConfig(config: SearchConfig(keywords: web + commands, filters: filters,
+                priorityRules: priorities, homePath: FileManager.default.homeDirectoryForCurrentUser.path))
+            configurationError = nil
+        } catch {
+            configurationError = "无法应用搜索配置：\(error.localizedDescription)"
+            errorMessage = configurationError
+            return
+        }
+        if let mode = webMode {
+            if let updated = value.webSearch.first(where: { $0.id == mode.id && $0.enabled && $0.url.contains("{query}") }) {
+                webMode = SearchItem(kind: .webSearch, id: updated.id, title: updated.title, subtitle: updated.url,
+                                     target: updated.url, keyword: updated.keyword, parameters: nil,
+                                     highlightPositions: [], hotkey: nil, historyKey: mode.historyKey)
+            } else { webMode = nil }
+        }
+        search()
+    }
+
+    private func search() {
+        cancelPendingSearch()
+        guard !isComposing, let engine, let session else { return }
+        errorMessage = configurationError
+        statusMessage = nil
+        queryID += 1
+        if let actionTarget { searchActions(for: actionTarget); return }
+        if let webMode { searchWeb(webMode, generation: queryID); return }
+        if searchContext == .dialog, query.isEmpty { resultsQueryID = queryID; replaceItems(defaultItems()); return }
+        let generation = queryID, text = query, context = searchContext
+        isSearching = true
+        engineTask = Task { [weak self] in
+            let work = Task.detached(priority: .userInitiated) { () -> (Results, [String])? in
+                guard !Task.isCancelled else { return nil }
+                engine.search(session: session, queryId: generation, query: text, context: context)
+                guard !Task.isCancelled else { return nil }
+                return (engine.getSearchResults(session: session, queryId: generation, offset: 0, limit: 52),
+                        engine.getRecallTerms(session: session, queryId: generation))
+            }
+            let result = await withTaskCancellationHandler(operation: { await work.value }, onCancel: { work.cancel() })
+            guard let self, !Task.isCancelled, self.session == session, self.queryID == generation, !self.isComposing,
+                  let (results, terms) = result else { return }
+            self.resultsQueryID = generation
+            self.replaceItems(results.items)
+            self.isSearching = self.isPresented && !terms.isEmpty
+            guard self.isPresented, !terms.isEmpty else { return }
+            self.spotlight.search(terms: terms) { [weak self] result in
+                guard let self, self.queryID == generation, !self.isComposing,
+                      self.actionTarget == nil, self.webMode == nil, self.isPresented else { return }
+                switch result {
+                case .success(let candidates):
+                    self.engineTask = Task { [weak self] in
+                        let work = Task.detached(priority: .userInitiated) { () -> Results? in
+                            guard !Task.isCancelled else { return nil }
+                            engine.ingestCandidates(session: session, queryId: generation, items: candidates)
+                            guard !Task.isCancelled else { return nil }
+                            return engine.getSearchResults(session: session, queryId: generation, offset: 0, limit: 52)
+                        }
+                        let updated = await withTaskCancellationHandler(operation: { await work.value }, onCancel: { work.cancel() })
+                        guard let self, !Task.isCancelled, self.session == session, self.queryID == generation,
+                              !self.isComposing, self.isPresented, let updated else { return }
+                        self.isSearching = false
+                        self.replaceItems(updated.items, preservingSelection: updated.appendOnly)
+                    }
+                case .failure(let error):
+                    self.isSearching = false; self.errorMessage = "无法查询文件：\(error.localizedDescription)"
+                }
+            }
+        }
+    }
+
+    private func replaceItems(_ results: [SearchItem], preservingSelection: Bool = false) {
+        let selection = restoredSelection ?? (preservingSelection ? selectedItem : nil)
+        items = results
+        selectedIndex = selection.flatMap { previous in
+            results.firstIndex { $0.id == previous.id && $0.kind == previous.kind }
+        } ?? 0
+        if let restoredSelection, results.contains(where: { $0.id == restoredSelection.id && $0.kind == restoredSelection.kind }) {
+            self.restoredSelection = nil
+        }
+        if !preservingSelection { visibleIndices = Array(results.indices.prefix(9)) }
+    }
+
+    private func searchActions(for target: SearchItem) {
+        actions = executor.availableActions(for: target).map { action in
+            var displayed = action
+            if action.builtin == "cut", action.title == "剪切" { displayed.title = L10n.prepareMove }
+            return displayed
+        }
+        let matches: [(CommandDefinition, TextMatch?)] = actions.compactMap { action in
+            if query.isEmpty { return (action, nil) }
+            guard let match = matchText(text: action.title, query: query) else { return nil }
+            return (action, match)
+        }.sorted { ($0.1?.score ?? 0) > ($1.1?.score ?? 0) }
+        replaceItems(matches.map { action, match in
+            SearchItem(kind: .command, id: action.id, title: action.title, subtitle: "", target: target.target,
+                keyword: nil, parameters: nil, highlightPositions: match?.positions ?? [], hotkey: action.hotkey,
+                historyKey: target.historyKey)
+        })
+    }
+
+    private static func absolutePath(_ path: String) throws -> String {
+        let expanded = (path.trimmingCharacters(in: .whitespaces) as NSString).expandingTildeInPath
+        guard expanded.hasPrefix("/") else { throw ConfigurationIssue(line: 1, message: "搜索目录需要绝对路径或 ~/：\(path)") }
+        return URL(fileURLWithPath: expanded).standardizedFileURL.path
+    }
+
+    private func searchWeb(_ mode: SearchItem, generation: UInt64) {
+        let typed = query
+        replaceItems(typed.isEmpty ? [] : [webResult(mode, query: typed)])
+        guard isPresented, !typed.isEmpty,
+              let provider = configuration.value.webSearch.first(where: { $0.id == mode.id })?.suggestionProvider,
+              let url = suggestionURL(provider: provider, query: typed) else { return }
+        isSearching = true
+        suggestionTask = Task { [weak self] in
+            do {
+                try await Task.sleep(for: .milliseconds(20))
+                var request = URLRequest(url: url)
+                request.timeoutInterval = 8
+                let (data, response) = try await URLSession.shared.data(for: request)
+                guard let response = response as? HTTPURLResponse, (200..<300).contains(response.statusCode) else {
+                    throw URLError(.badServerResponse)
+                }
+                let decoded = try JSONSerialization.jsonObject(with: data) as? [Any]
+                let suggestions = decoded.flatMap { $0.count > 1 ? $0[1] as? [String] : nil } ?? []
+                try Task.checkCancellation()
+                guard let self, self.queryID == generation, self.webMode?.id == mode.id else { return }
+                var seen: Set<String> = [typed]
+                let unique = suggestions.filter { !$0.isEmpty && seen.insert($0).inserted }.prefix(20)
+                self.replaceItems(([typed] + Array(unique)).map { self.webResult(mode, query: $0) })
+                self.isSearching = false
+            } catch {
+                guard let self, !Task.isCancelled, self.queryID == generation else { return }
+                // Remote suggestions are optional; the first row still executes the user's exact query.
+                self.isSearching = false
+            }
+        }
+    }
+
+    private func webResult(_ mode: SearchItem, query: String) -> SearchItem {
+        SearchItem(kind: .webSearch, id: mode.id, title: query, subtitle: mode.title,
+                   target: mode.target, keyword: mode.keyword, parameters: query,
+                   highlightPositions: [], hotkey: nil, historyKey: mode.historyKey)
+    }
+
+    private func suggestionURL(provider: String, query: String) -> URL? {
+        let base: String
+        var parameters: [URLQueryItem]
+        switch provider.lowercased() {
+        case "google":
+            base = "https://www.google.com/complete/search"
+            parameters = [URLQueryItem(name: "output", value: "chrome"), URLQueryItem(name: "q", value: query)]
+        case "bing":
+            base = "https://api.bing.com/osjson.aspx"
+            parameters = [URLQueryItem(name: "query", value: query)]
+        case "baidu":
+            base = "https://suggestion.baidu.com/su"
+            parameters = [URLQueryItem(name: "wd", value: query), URLQueryItem(name: "action", value: "opensearch"),
+                          URLQueryItem(name: "ie", value: "utf-8"), URLQueryItem(name: "oe", value: "utf-8")]
+        default: return nil
+        }
+        var components = URLComponents(string: base)
+        components?.queryItems = parameters
+        return components?.url
+    }
+
+    private func execute(_ item: SearchItem) {
+        guard !isExecuting, !isComposing else { return }
+        if let target = actionTarget, let action = actions.first(where: { $0.id == item.id }) {
+            performAction(action, target: target)
+            return
+        }
+        if item.kind == .filter { setQuery(item.target); focusInput?(); return }
+        if item.kind == .webSearch, item.target.contains("{query}"), (item.parameters ?? "").isEmpty {
+            webMode = item
+            setQuery("")
+            focusInput?()
+            return
+        }
+        if item.kind == .moreResults { onFileSearch?(); return }
+        let usedQuery = webMode.map { ($0.keyword ?? "") + " " + query } ?? query
+        let command = item.kind == .command ? configuration.value.commands.first(where: { $0.id == item.id }) : nil
+        let templates = command.map { [$0.programPath ?? "", $0.workingDirectory ?? ""] + $0.arguments } ?? []
+        let needsContext = command.map { ["term", "..", "mkdir", "touch"].contains($0.builtin ?? "") } == true
+            || templates.contains { $0.contains("{current_folder}") || $0.contains("{selected_file}") }
+        isExecuting = true
+        errorMessage = nil
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                let executionContext = needsContext ? await self.contextProvider() : ExecutionContext()
+                if let pathExecutor = self.pathExecutor, [.file, .folder, .filterFolder].contains(item.kind) {
+                    try await pathExecutor(item)
+                } else { try await self.executor.execute(item: item, context: executionContext) }
+                do {
+                    try self.engine?.recordExecution(key: item.historyKey, usedQuery: usedQuery, parameters: item.parameters)
+                } catch {
+                    self.errorMessage = "已打开，但未能保存搜索历史：\(error.localizedDescription)"
+                    self.isExecuting = false
+                    self.onPresentError?()
+                    return
+                }
+                self.webMode = nil
+                self.actionTarget = nil
+                self.actionReturnState = nil
+                self.setQuery("")
+                self.isExecuting = false
+                self.onDismiss?()
+            } catch is CancellationError {
+                self.isExecuting = false
+            } catch {
+                self.errorMessage = error.localizedDescription
+                self.isExecuting = false
+                self.onPresentError?()
+            }
+        }
+    }
+
+    private func performAction(_ action: CommandDefinition, target: SearchItem) {
+        let usedQuery = actionReturnState?.query ?? query
+        let templates = [action.programPath ?? "", action.workingDirectory ?? ""] + action.arguments
+        let needsContext = templates.contains { $0.contains("{current_folder}") || $0.contains("{selected_file}") }
+        isExecuting = true
+        errorMessage = nil
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                let context = needsContext ? await self.contextProvider() : ExecutionContext()
+                try await self.executor.executeAction(action, for: target, context: context)
+                do { try self.engine?.recordExecution(key: target.historyKey, usedQuery: usedQuery, parameters: target.parameters) }
+                catch {
+                    self.isExecuting = false
+                    self.reportError("动作已完成，但未能保存搜索历史：\(error.localizedDescription)")
+                    return
+                }
+                self.actionTarget = nil
+                self.actionReturnState = nil
+                self.actions = []
+                self.webMode = nil
+                self.setQuery("")
+                self.isExecuting = false
+                if action.builtin == "cut" {
+                    self.replaceItems([])
+                    self.statusMessage = L10n.movePrepared
+                    self.focusInput?()
+                } else { self.onDismiss?() }
+            } catch {
+                self.isExecuting = false
+                self.reportError(error.localizedDescription)
+            }
+        }
+    }
+}
+
+enum LauncherHotkey {
+    static func matches(_ text: String, event: NSEvent) -> Bool {
+        ShortcutBinding.parse(text)?.matches(event) == true
+    }
+}

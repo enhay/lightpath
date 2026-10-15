@@ -1,0 +1,171 @@
+import AppKit
+import SwiftUI
+import ListaryCore
+
+struct DialogSearchView: View {
+    @ObservedObject var model: LauncherModel
+    let showMenu: () -> Void
+    let infoChanged: (CGFloat) -> Void
+    @State private var clippedRows: [Int: Bool] = [:]
+
+    static func height(_ model: LauncherModel) -> CGFloat {
+        36 + model.listHeight + (model.errorMessage == nil ? 0 : 48) + (model.statusMessage == nil ? 0 : 36)
+            + (model.showsNoResults ? 28 : 0)
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            if model.searchContext != .fileManager { inputRow }
+            if clippedRows[model.selectedIndex] == true, let item = model.selectedItem {
+                Text(item.target).font(.system(size: 14)).foregroundColor(ThemeToken.foregroundSecondary.color)
+                    .frame(maxWidth: .infinity, alignment: .leading).fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 12).padding(.vertical, 8)
+                    .background(ThemeToken.solidBackground.color)
+                    .background(GeometryReader { geometry in ThemeToken.clear.color.preference(key: DialogInfoHeight.self, value: geometry.size.height) })
+            }
+            if !model.items.isEmpty { results }
+            else if model.showsNoResults {
+                Text(L10n.noResults).font(.system(size: 16)).foregroundColor(ThemeToken.foregroundSecondary.color).frame(height: 28)
+            }
+            if let error = model.errorMessage {
+                Text(error).font(.system(size: 12)).foregroundColor(ThemeToken.foregroundSecondary.color)
+                    .lineLimit(3).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 12).frame(height: 48)
+            }
+            if let status = model.statusMessage {
+                Text(status).font(.system(size: 12)).foregroundColor(ThemeToken.foregroundSecondary.color)
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 12).frame(height: 36)
+            }
+            if model.searchContext == .fileManager { inputRow }
+        }
+        .frame(width: model.searchContext == .fileManager ? (model.previewEnabled ? 430 : 440) : 500)
+        .background(ThemeToken.solidBackground.color)
+        .overlay(Rectangle().stroke(ThemeToken.divider.color, lineWidth: 1))
+        .onPreferenceChange(DialogClippedRows.self) { clippedRows = $0 }
+        .onPreferenceChange(DialogInfoHeight.self, perform: infoChanged)
+    }
+
+    private var inputRow: some View {
+            HStack(spacing: 0) {
+                if model.searchContext == .fileManager || (!model.inputFocused && model.modeTitle == nil) {
+                    LauncherLogo(searching: model.searchContext == .fileManager && model.isSearching)
+                        .frame(width: model.searchContext == .fileManager ? 22 : 20, height: model.searchContext == .fileManager ? 22 : 20)
+                        .padding(.leading, model.searchContext == .fileManager ? 14 : 12).padding(.trailing, model.searchContext == .fileManager ? 12 : 6)
+                }
+                if let title = model.modeTitle {
+                    Text(title).font(.system(size: 16, weight: .light)).lineLimit(1)
+                        .foregroundColor(ThemeToken.foregroundLabel.color).padding(.horizontal, 5)
+                    Rectangle().fill(ThemeToken.divider.color).frame(width: 1, height: 20)
+                }
+                LauncherInput(model: model, compact: true).frame(height: model.searchContext == .fileManager ? 24 : 26).padding(.leading, 12).padding(.trailing, 10)
+                if model.searchContext != .fileManager && model.inputFocused && model.isSearching {
+                    LauncherLogo(searching: true).frame(width: 20, height: 20).padding(.trailing, 15)
+                }
+                Button(action: showMenu) {
+                    Image(systemName: "line.3.horizontal").font(.system(size: 13))
+                        .foregroundColor(ThemeToken.foregroundSecondary.color).frame(width: 30, height: 30)
+                }.buttonStyle(.plain).help("收藏夹、历史和命令")
+            }.frame(height: 36)
+    }
+
+    private var results: some View {
+        ScrollViewReader { reader in
+            ScrollView {
+                LazyVStack(spacing: 0) {
+                    ForEach(model.items.indices, id: \.self) { index in
+                        row(index)
+                            .contentShape(Rectangle())
+                            .onTapGesture { model.executeRow(index) }
+                            .overlay(LauncherRightClick { _ = model.enterActionMode(at: index) })
+                            .accessibilityElement(children: .combine)
+                            .accessibilityAddTraits(model.selectedIndex == index ? [.isSelected, .isButton] : .isButton)
+                            .accessibilityAction { model.executeRow(index) }
+                            .background(GeometryReader { geometry in
+                                ThemeToken.clear.color.preference(key: DialogRowFrames.self, value: [index: geometry.frame(in: .named("dialog-results"))])
+                            }).id(index)
+                    }
+                }
+            }
+            .frame(height: model.listHeight)
+            .coordinateSpace(name: "dialog-results")
+            .onPreferenceChange(DialogRowFrames.self) { frames in
+                model.setVisibleIndices(frames.filter { $0.value.maxY > 0 && $0.value.minY < model.listHeight }.map(\.key))
+            }
+            .onChange(of: model.selectedIndex) { _, selection in
+                if !model.visibleIndices.contains(selection) { reader.scrollTo(selection) }
+            }
+            .onChange(of: model.query) { _, _ in reader.scrollTo(0, anchor: .top) }
+        }
+    }
+
+    @ViewBuilder private func row(_ index: Int) -> some View {
+        let item = model.items[index]
+        let row = DialogResultRow(item: item, index: index, selected: index == model.selectedIndex,
+            hint: model.hotkeyHint(at: index), isAction: model.actionTarget != nil, subtitle: model.subtitle(for: item))
+        if item.isPathItem, model.actionTarget == nil {
+            row.onDrag { NSItemProvider(object: URL(fileURLWithPath: item.target) as NSURL) }
+        } else { row }
+    }
+}
+
+private struct DialogResultRow: View {
+    let item: SearchItem
+    let index: Int
+    let selected: Bool
+    let hint: String
+    let isAction: Bool
+    let subtitle: String
+    @State private var hovered = false
+
+    var body: some View {
+        HStack(spacing: 0) {
+            Group {
+                if item.isPathItem, !isAction {
+                    FileIconView(path: item.target, isFolder: item.kind == .folder || item.kind == .filterFolder)
+                } else { Image(systemName: item.kind == .command ? "terminal" : "magnifyingglass").resizable().scaledToFit() }
+            }.foregroundColor(ThemeToken.foregroundPrimary.color).frame(width: 16, height: 16).padding(.leading, 12).padding(.trailing, 8)
+            Text(highlightedTitle).font(.system(size: 15)).lineLimit(1).layoutPriority(1)
+            if !isAction {
+                Text(subtitle).font(.system(size: 13)).foregroundColor(ThemeToken.foregroundSecondary.color)
+                    .lineLimit(1).truncationMode(.tail).frame(maxWidth: .infinity, alignment: .trailing).padding(.leading, 30)
+                    .background(GeometryReader { geometry in
+                        ThemeToken.clear.color.preference(key: DialogClippedRows.self,
+                            value: [index: (subtitle as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 13)]).width > max(0, geometry.size.width - 30)])
+                    })
+            } else { Spacer(minLength: 0) }
+            Text(hint).font(.system(size: 13)).foregroundColor((hovered ? ThemeToken.foregroundSecondary : .foregroundHotkey).color)
+                .frame(minWidth: 30).padding(.horizontal, 8)
+        }
+        .frame(height: 32)
+        .background((selected ? ThemeToken.highlightBackground : hovered ? .hoverBackground : .clear).color)
+        .onHover { hovered = $0 }
+        .help(item.target)
+    }
+    private var highlightedTitle: AttributedString {
+        var text = AttributedString(item.title)
+        text.foregroundColor = ThemeToken.foregroundPrimary.color
+        let matches = Set(item.highlightPositions)
+        var offset: UInt32 = 0
+        var start = text.startIndex
+        for character in item.title {
+            let end = text.characters.index(after: start)
+            let count = UInt32(character.unicodeScalars.count)
+            if (offset..<(offset + count)).contains(where: matches.contains) { text[start..<end].foregroundColor = ThemeToken.primaryAccent.color }
+            start = end
+            offset += count
+        }
+        return text
+    }
+}
+
+private struct DialogClippedRows: PreferenceKey {
+    static let defaultValue: [Int: Bool] = [:]
+    static func reduce(value: inout [Int: Bool], nextValue: () -> [Int: Bool]) { value.merge(nextValue(), uniquingKeysWith: { _, next in next }) }
+}
+private struct DialogRowFrames: PreferenceKey {
+    static let defaultValue: [Int: CGRect] = [:]
+    static func reduce(value: inout [Int: CGRect], nextValue: () -> [Int: CGRect]) { value.merge(nextValue(), uniquingKeysWith: { _, next in next }) }
+}
+private struct DialogInfoHeight: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
+}
