@@ -260,7 +260,8 @@ fn path_kind(kind: &SearchItemKind) -> bool {
 }
 
 fn identity(item: &SearchItem) -> String {
-    if path_kind(&item.kind) { format!("path:{}", item.target) } else { format!("{:?}:{}", item.kind, item.id) }
+    // Paths are deduplicated case-insensitively, as the original does.
+    if path_kind(&item.kind) { format!("path:{}", item.target.to_lowercase()) } else { format!("{:?}:{}", item.kind, item.id) }
 }
 
 fn collect_ranked(state: &SearchSources, request: &Session) -> Vec<RankedItem> {
@@ -345,6 +346,29 @@ fn more_item(query: &str, tail: bool) -> SearchItem {
     }
 }
 
+/// The original inserts "more" at index 8 before truncating, so that row takes one of the 50 slots,
+/// and appends a second one when the list was cut.
+struct ResultShape {
+    more: bool,
+    tail: bool,
+    kept: usize,
+}
+
+impl ResultShape {
+    fn new(total: usize, launcher: bool, limit: usize) -> Self {
+        let more = launcher && total > 9;
+        let entries = total + usize::from(more);
+        Self { more, tail: launcher && entries > limit, kept: if more { limit - 1 } else { limit } }
+    }
+
+    fn apply(&self, ordered: Vec<SearchItem>, query: &str) -> Vec<SearchItem> {
+        let mut results: Vec<_> = ordered.into_iter().take(self.kept).collect();
+        if self.more { results.insert(8, more_item(query, false)); }
+        if self.tail { results.push(more_item(query, true)); }
+        results
+    }
+}
+
 fn effective_query(request: &Session) -> String {
     match request.file_options.as_ref().and_then(|options| options.filter_keyword.as_ref()) {
         Some(keyword) => format!("{}: {}", keyword.trim_end_matches(':'), request.query),
@@ -378,6 +402,7 @@ fn update_results(state: &SearchSources, request: &mut Session, late: bool) {
     let total = ordered.len();
     let launcher = matches!(request.context, SearchContext::Launcher);
     let limit = if launcher { 50 } else if matches!(request.context, SearchContext::FileSearch) { usize::MAX } else { 300 };
+    let shape = ResultShape::new(total, launcher, limit);
     if late {
         let mut next: HashMap<_, _> = ordered.iter().map(|item| (identity(item), item.clone())).collect();
         for old in &mut request.results {
@@ -385,22 +410,20 @@ fn update_results(state: &SearchSources, request: &mut Session, late: bool) {
         }
         let mut retained = request.results.iter().filter(|item| item.kind != SearchItemKind::MoreResults).count();
         for item in ordered {
-            if retained >= limit { break; }
+            if retained >= shape.kept { break; }
             if next.remove(&identity(&item)).is_some() {
                 request.results.push(item);
                 retained += 1;
             }
         }
-        if launcher && total > 9 && !request.results.iter().any(|item| item.id == format!("more:{}", request.query)) {
+        if shape.more && !request.results.iter().any(|item| item.id == format!("more:{}", request.query)) {
             request.results.push(more_item(&request.query, false));
         }
-        if launcher && total > limit && !request.results.iter().any(|item| item.id == format!("more-tail:{}", request.query)) {
+        if shape.tail && !request.results.iter().any(|item| item.id == format!("more-tail:{}", request.query)) {
             request.results.push(more_item(&request.query, true));
         }
     } else {
-        request.results = ordered.into_iter().take(limit).collect();
-        if launcher && total > 9 { request.results.insert(8, more_item(&request.query, false)); }
-        if launcher && total > limit { request.results.push(more_item(&request.query, true)); }
+        request.results = shape.apply(ordered, &request.query);
     }
     request.total = total as u64;
     request.append_only = late;
@@ -567,5 +590,20 @@ mod tests {
             candidates.push(ranked);
         }
         assert_eq!(merge(candidates).iter().map(|item| item.id.as_str()).collect::<Vec<_>>(), vec!["/tmp/second", "/tmp/first"]);
+    }
+
+    // The "more" row counts toward the launcher's 50 rows, so exactly 50 matches are already truncated.
+    #[test]
+    fn more_row_takes_a_launcher_slot_before_truncation() {
+        let ordered: Vec<_> = (0..50).map(|index| {
+            let candidate = Candidate { path: format!("/tmp/{index}"), name: index.to_string(), is_folder: false, content_types: Vec::new(), modified_at: None, last_used_at: None, use_count: 0 };
+            file_item(&candidate, Vec::new())
+        }).collect();
+        let results = ResultShape::new(ordered.len(), true, 50).apply(ordered, "q");
+        let kinds: Vec<_> = results.iter().map(|item| item.kind == SearchItemKind::MoreResults).collect();
+        assert_eq!(results.len(), 51);
+        assert!(kinds[8] && kinds[50]);
+        assert_eq!(kinds.iter().filter(|more| **more).count(), 2);
+        assert_eq!(results[49].id, "/tmp/48");
     }
 }
