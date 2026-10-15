@@ -58,6 +58,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                                                        focusTracker: focusTracker,
                                                        showLauncher: { [weak self] in self?.windows.showLauncher() })
     private var statusItem: NSStatusItem?
+    private var statusAppearance: (warning: Bool, toolTip: String)?
     private var permissionTimer: Timer?
     private var lastAccessibilityState: Bool?
     private var lastInputMonitoringState: Bool?
@@ -66,7 +67,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         configuration.start()
-        _ = windows
+        windows.prepareLauncher()
         folderIndex?.start()
         focusTracker.start()
         dialogs?.start()
@@ -141,15 +142,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         permissionWindow.state.eventTapRunning = eventMonitor.snapshot.isRunning
         let warning = !trusted || !eventMonitor.snapshot.isRunning || configuration.issue != nil
-        statusItem?.button?.image = NSImage(systemSymbolName: warning ? "exclamationmark.triangle" : "magnifyingglass",
-                                          accessibilityDescription: warning ? "Listary：打开菜单查看问题" : "Listary")
+        let toolTip: String
         if let issue = configuration.issue {
-            statusItem?.button?.toolTip = "配置文件第 \(issue.line) 行：\(issue.message)"
+            toolTip = "配置文件第 \(issue.line) 行：\(issue.message)"
         } else {
             let hotkey = configuration.value.hotkeys.launcher
             let hint = hotkey.lowercased() == "doublecommand" ? "双击 ⌘" : hotkey
-            statusItem?.button?.toolTip = warning ? "Listary：打开菜单查看权限和平台验证" : "Listary — \(hint)"
+            toolTip = warning ? "Listary：打开菜单查看权限和平台验证" : "Listary — \(hint)"
         }
+        // This runs every second; redraw the menu bar item only when its state changes.
+        guard let button = statusItem?.button, statusAppearance?.warning != warning || statusAppearance?.toolTip != toolTip else { return }
+        statusAppearance = (warning, toolTip)
+        button.image = NSImage(systemSymbolName: warning ? "exclamationmark.triangle" : "magnifyingglass",
+                               accessibilityDescription: warning ? "Listary：打开菜单查看问题" : "Listary")
+        button.toolTip = toolTip
     }
 
     private func rebuildMenu(_ menu: NSMenu) {

@@ -52,21 +52,27 @@ final class OpenSavePanelAdapter: FileWindowAdapter, @unchecked Sendable {
         locationControl = controls.first { Self.string($0, kAXIdentifierAttribute) == "where popup" }
     }
 
-    static func discover(pid: pid_t, sourceApp: String, bundleIdentifier: String) -> OpenSavePanelAdapter? {
+    static func discover(pid: pid_t, sourceApp: String, bundleIdentifier: String,
+                         reusing known: [OpenSavePanelAdapter] = []) -> OpenSavePanelAdapter? {
+        guard let element = focusedPanel(pid: pid) else { return nil }
+        // Building an adapter scans the whole panel, which takes hundreds of milliseconds for a sandboxed app's remote panel.
+        if let existing = known.first(where: { CFEqual($0.element, element) }) { return existing.refreshedIfNeeded() }
+        return OpenSavePanelAdapter(pid: pid, sourceApp: sourceApp, bundleIdentifier: bundleIdentifier, element: element)
+    }
+
+    // Runs after every click and key release in the front app, so it reads only the focus chain and the focused
+    // window's direct children: a panel is the window itself (TextEdit) or one of its sheet children (VS Code).
+    private static func focusedPanel(pid: pid_t) -> AXUIElement? {
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, 0.2)
-        let focused = PlatformProbeSupport.element(app, kAXFocusedUIElementAttribute)
-        var node = focused
+        var node = PlatformProbeSupport.element(app, kAXFocusedUIElementAttribute)
         for _ in 0..<32 {
             guard let current = node else { break }
-            if isPanel(current) { return OpenSavePanelAdapter(pid: pid, sourceApp: sourceApp, bundleIdentifier: bundleIdentifier, element: current) }
+            if isPanel(current) { return current }
             node = PlatformProbeSupport.element(current, kAXParentAttribute)
         }
         guard let window = PlatformProbeSupport.element(app, kAXFocusedWindowAttribute) else { return nil }
-        if let panel = nodes(window, limit: 80, descendIntoFiles: false).first(where: isPanel) {
-            return OpenSavePanelAdapter(pid: pid, sourceApp: sourceApp, bundleIdentifier: bundleIdentifier, element: panel)
-        }
-        return nil
+        return ([window] + PlatformProbeSupport.children(window)).first(where: isPanel)
     }
 
     static func isPanel(_ element: AXUIElement) -> Bool {
