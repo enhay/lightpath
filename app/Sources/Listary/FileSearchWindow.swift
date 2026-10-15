@@ -1,0 +1,330 @@
+import AppKit
+import SwiftUI
+import Combine
+import ListaryCore
+
+@MainActor
+final class FileSearchWindowController: NSWindowController, NSWindowDelegate {
+    let model: LauncherFileResultsModel
+    var onClose: (() -> Void)?
+    private var subscription: AnyCancellable?
+    private let split = NSSplitViewController()
+    private var previewItem: NSSplitViewItem?
+
+    init(model: LauncherFileResultsModel, theme: AppTheme) {
+        self.model = model
+        let window = FileSearchWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 720),
+            styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
+        super.init(window: window)
+        window.title = L10n.fileSearch; window.minSize = NSSize(width: 400, height: 300)
+        window.isReleasedWhenClosed = false; window.appearance = theme.appearance
+        window.backgroundColor = ThemeToken.standaloneBackground.nsColor
+        window.collectionBehavior.insert(.fullScreenPrimary)
+        window.delegate = self
+        window.onPreview = { [weak model] in model?.previewEnabled.toggle() }
+        window.onFocusSearch = { [weak model] in model?.focusInput?() }
+        let root = NSViewController(); root.view = NSView()
+        let header = NSHostingView(rootView: FileSearchHeader(model: model))
+        let status = NSHostingView(rootView: FileSearchStatus(model: model))
+        let sidebar = NSSplitViewItem(viewController: NSHostingController(rootView: FileSearchSidebar(model: model)))
+        sidebar.minimumThickness = 150; sidebar.maximumThickness = 250; sidebar.canCollapse = true
+        // Preserve side widths on resize while allowing AppKit divider positioning (priority 490).
+        sidebar.holdingPriority = NSLayoutConstraint.Priority(260)
+        split.addSplitViewItem(sidebar)
+        let results = NSSplitViewItem(viewController: NSHostingController(rootView: FileSearchResults(model: model)))
+        results.minimumThickness = 100
+        results.holdingPriority = .defaultLow
+        split.addSplitViewItem(results)
+        let preview = NSSplitViewItem(viewController: NSHostingController(rootView: FileSearchPreview(model: model.preview)))
+        preview.minimumThickness = 200; preview.maximumThickness = 400; preview.canCollapse = true
+        preview.holdingPriority = NSLayoutConstraint.Priority(260)
+        preview.isCollapsed = !model.previewEnabled
+        split.addSplitViewItem(preview); previewItem = preview
+        root.addChild(split)
+        for view in [header, split.view, status] { view.translatesAutoresizingMaskIntoConstraints = false; root.view.addSubview(view) }
+        NSLayoutConstraint.activate([
+            header.topAnchor.constraint(equalTo: root.view.topAnchor), header.leadingAnchor.constraint(equalTo: root.view.leadingAnchor),
+            header.trailingAnchor.constraint(equalTo: root.view.trailingAnchor), header.heightAnchor.constraint(equalToConstant: 68),
+            split.view.topAnchor.constraint(equalTo: header.bottomAnchor), split.view.leadingAnchor.constraint(equalTo: root.view.leadingAnchor, constant: 16),
+            split.view.trailingAnchor.constraint(equalTo: root.view.trailingAnchor, constant: -16), split.view.bottomAnchor.constraint(equalTo: status.topAnchor),
+            status.leadingAnchor.constraint(equalTo: root.view.leadingAnchor), status.trailingAnchor.constraint(equalTo: root.view.trailingAnchor),
+            status.bottomAnchor.constraint(equalTo: root.view.bottomAnchor), status.heightAnchor.constraint(equalToConstant: 34)
+        ])
+        window.contentViewController = root
+        // Installing the controller adopts its initial view size; apply the opening size afterward.
+        window.setContentSize(NSSize(width: 1000, height: 720))
+        window.center()
+        subscription = model.$previewEnabled.removeDuplicates().sink { [weak self] visible in
+            guard let self else { return }
+            self.previewItem?.isCollapsed = !visible
+            if visible {
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, self.model.previewEnabled else { return }
+                    self.window?.contentView?.layoutSubtreeIfNeeded()
+                    if self.split.splitView.bounds.width > 600 {
+                        self.split.splitView.setPosition(self.split.splitView.bounds.width - 280 - self.split.splitView.dividerThickness, ofDividerAt: 1)
+                    }
+                }
+            }
+        }
+    }
+    required init?(coder: NSCoder) { nil }
+    func present() {
+        guard let window else { return }
+        NSApp.activate(ignoringOtherApps: true)
+        window.makeKeyAndOrderFront(nil)
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.window?.contentView?.layoutSubtreeIfNeeded()
+            self.split.splitView.setPosition(200, ofDividerAt: 0)
+            self.model.focusInput?()
+        }
+    }
+    func stop() { subscription?.cancel(); subscription = nil; model.stop() }
+    func windowWillClose(_ notification: Notification) { stop(); onClose?() }
+}
+
+private final class FileSearchWindow: NSWindow {
+    var onPreview: (() -> Void)?
+    var onFocusSearch: (() -> Void)?
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if (firstResponder as? NSTextView)?.hasMarkedText() != true {
+            let modifiers = event.modifierFlags.intersection([.command, .option, .control, .shift])
+            if modifiers == .option, event.charactersIgnoringModifiers?.lowercased() == "p" { onPreview?(); return true }
+            if modifiers == .command, event.charactersIgnoringModifiers?.lowercased() == "f" { onFocusSearch?(); return true }
+        }
+        return super.performKeyEquivalent(with: event)
+    }
+}
+
+private struct FileSearchHeader: View {
+    @ObservedObject var model: LauncherFileResultsModel
+    var body: some View {
+        HStack(spacing: 12) {
+            FileSearchInput(model: model)
+            LauncherLogo(searching: model.isSearching).frame(width: 24, height: 24)
+        }
+        .padding(.horizontal, 16).frame(height: 44)
+        .background(ThemeToken.standaloneSearchBackground.color)
+        .overlay(RoundedRectangle(cornerRadius: 4).stroke(ThemeToken.standaloneBorder.color, lineWidth: 1))
+        .padding(.horizontal, 16).padding(.vertical, 12)
+        .background(ThemeToken.standaloneBackground.color)
+    }
+}
+
+private struct FileSearchSidebar: View {
+    @ObservedObject var model: LauncherFileResultsModel
+    @State private var showAllFilters = false
+    @State private var datesExpanded = true
+    @State private var advancedExpanded = true
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 2) {
+                HStack {
+                    Text("筛选").font(.system(size: 12, weight: .medium))
+                    Spacer()
+                    Button { model.openConfiguration() } label: { Image(systemName: "square.and.pencil").font(.system(size: 13)) }
+                        .buttonStyle(.plain).help("编辑筛选条件")
+                }.padding(.horizontal, 8).frame(height: 28)
+                filterRow("全部", icon: "doc.on.doc", keyword: nil)
+                ForEach(Array((showAllFilters ? model.filters : Array(model.filters.prefix(6))).enumerated()), id: \.offset) { _, filter in
+                    filterRow(filter.title, icon: icon(filter.keyword), keyword: filter.keyword)
+                }
+                if model.filters.count > 6 {
+                    Button(showAllFilters ? "收起" : "更多") { showAllFilters.toggle() }
+                        .buttonStyle(.plain).font(.system(size: 13)).frame(height: 28).padding(.leading, 32)
+                }
+                DisclosureGroup("最近修改", isExpanded: $datesExpanded) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        dateRow("不限时间", days: nil)
+                        ForEach([UInt32(1), 7, 30, 90], id: \.self) { days in dateRow("最近 \(days) 天", days: days) }
+                    }
+                }.disclosureGroupStyle(FileSearchDisclosureStyle()).padding(.top, 12)
+                DisclosureGroup("高级", isExpanded: $advancedExpanded) {
+                    Toggle(isOn: Binding(get: { model.includeUncommon }, set: model.setIncludeUncommon)) {
+                        Label("不常用文件", systemImage: "archivebox").font(.system(size: 13))
+                    }.toggleStyle(.checkbox).tint(ThemeToken.primaryAccent.color).padding(.horizontal, 10).frame(height: 28)
+                }.disclosureGroupStyle(FileSearchDisclosureStyle()).padding(.top, 12)
+                Spacer(minLength: 12)
+            }.padding(.horizontal, 8)
+        }.background(ThemeToken.standaloneGridBackground.color)
+            .foregroundColor(ThemeToken.standaloneForeground.color)
+    }
+    private func filterRow(_ title: String, icon: String, keyword: String?) -> some View {
+        Button { model.setFilter(keyword) } label: {
+            HStack(spacing: 6) {
+                RoundedRectangle(cornerRadius: 2).fill(model.filterKeyword == keyword ? ThemeToken.primaryAccent.color : ThemeToken.clear.color)
+                    .frame(width: 2, height: 16).frame(width: 4)
+                Image(systemName: icon).frame(width: 18, height: 18)
+                Text(title).lineLimit(1).truncationMode(.tail)
+                Spacer(minLength: 0)
+            }.font(.system(size: 13)).frame(height: 28).padding(.trailing, 6)
+                .background(model.filterKeyword == keyword ? ThemeToken.standaloneFilterSelected.color : ThemeToken.clear.color)
+                .clipShape(RoundedRectangle(cornerRadius: 4))
+        }.buttonStyle(.plain)
+    }
+    private func dateRow(_ title: String, days: UInt32?) -> some View {
+        Button { model.setModifiedWithinDays(days) } label: {
+            HStack(spacing: 6) {
+                Color.clear.frame(width: 4)
+                Image(systemName: model.modifiedWithinDays == days ? "largecircle.fill.circle" : "circle").font(.system(size: 12)).frame(width: 18, height: 18)
+                Text(title).font(.system(size: 13)).lineLimit(1); Spacer(minLength: 0)
+            }.foregroundColor(ThemeToken.standaloneForeground.color).frame(height: 28)
+        }.buttonStyle(.plain)
+    }
+    private func icon(_ keyword: String) -> String {
+        switch keyword {
+        case "folder": "folder"
+        case "pic": "photo"
+        case "video": "film"
+        case "audio": "music.note"
+        default: "doc"
+        }
+    }
+}
+
+private struct FileSearchDisclosureStyle: DisclosureGroupStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Button { configuration.isExpanded.toggle() } label: {
+                HStack {
+                    configuration.label
+                    Spacer(minLength: 0)
+                    Image(systemName: configuration.isExpanded ? "chevron.down" : "chevron.right")
+                        .font(.system(size: 10, weight: .medium))
+                }.font(.system(size: 12)).foregroundColor(ThemeToken.standaloneHeaderForeground.color)
+                    .padding(.horizontal, 8).frame(height: 28).contentShape(Rectangle())
+            }.buttonStyle(.plain).accessibilityValue(configuration.isExpanded ? "已展开" : "已折叠")
+            if configuration.isExpanded { configuration.content }
+        }
+    }
+}
+
+private struct FileSearchResults: View {
+    @ObservedObject var model: LauncherFileResultsModel
+    var body: some View {
+        VStack(spacing: 0) {
+            FileSearchTable(model: model)
+                .overlay {
+                    if model.rows.isEmpty && !model.isSearching { emptyState }
+                }
+            if model.hasMore {
+                Button("加载更多（已显示 \(model.rows.count) / \(model.total)）") { model.loadMore() }
+                    .buttonStyle(.plain).font(.system(size: 12)).frame(height: 30)
+            }
+        }.background(ThemeToken.standaloneGridBackground.color)
+    }
+    private var emptyState: some View {
+        VStack(spacing: 30) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 12).fill(ThemeToken.standaloneFilterSelected.color).frame(width: 156, height: 116).rotationEffect(.degrees(-8))
+                Image(systemName: "folder").font(.system(size: 100, weight: .ultraLight)).foregroundColor(ThemeToken.iconSecondary.color)
+                Image(systemName: "magnifyingglass").font(.system(size: 60, weight: .light)).foregroundColor(ThemeToken.primaryAccent.color).offset(x: 46, y: 27)
+            }.frame(width: 200, height: 150)
+            VStack(spacing: 10) {
+                Text(model.query.isEmpty ? "输入关键词开始搜索吧～" : "没有找到相关结果。换个关键词再试试？")
+                    .font(.system(size: 13)).multilineTextAlignment(.center)
+                if !model.query.isEmpty && !model.includeUncommon {
+                    Button("包含不常用文件") { model.setIncludeUncommon(true) }.buttonStyle(.link)
+                }
+            }.foregroundColor(ThemeToken.standaloneGridSecondary.color)
+        }.padding(20).frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(ThemeToken.standaloneGridBackground.color)
+    }
+}
+
+private struct FileSearchStatus: View {
+    @ObservedObject var model: LauncherFileResultsModel
+    var body: some View {
+        HStack(spacing: 12) {
+            Text(model.errorMessage ?? "\(model.total) 个项目").font(.system(size: 12)).lineLimit(1).help(model.errorMessage ?? "")
+            Spacer(minLength: 0)
+            if model.isSearching { ProgressView().controlSize(.small) }
+            Menu {
+                Button("相关性") { model.setSort(.relevance, ascending: true) }
+                Button("名称：升序") { model.setSort(.name, ascending: true) }
+                Button("名称：降序") { model.setSort(.name, ascending: false) }
+                Button("修改时间：最新在前") { model.setSort(.modified, ascending: false) }
+                Button("修改时间：最早在前") { model.setSort(.modified, ascending: true) }
+            } label: { Image(systemName: "arrow.up.arrow.down") }.menuStyle(.borderlessButton).fixedSize().help("排序")
+            Button { model.previewEnabled.toggle() } label: {
+                Image(systemName: "sidebar.right").foregroundColor(model.previewEnabled ? ThemeToken.primaryAccent.color : ThemeToken.standaloneGridSecondary.color)
+                    .frame(width: 32, height: 32)
+            }.buttonStyle(.plain).help("切换预览（⌥P）")
+        }.padding(.horizontal, 16).frame(height: 34)
+            .foregroundColor(ThemeToken.standaloneGridSecondary.color).background(ThemeToken.standaloneBackground.color)
+    }
+}
+
+private struct FileSearchPreview: View {
+    @ObservedObject var model: PreviewModel
+    var body: some View {
+        GeometryReader { geometry in
+            if let item = model.item {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 12) {
+                        if let image = model.image {
+                            Image(nsImage: image).resizable().scaledToFit().frame(maxWidth: .infinity)
+                                .frame(height: min(300, max(128, geometry.size.height * 0.32)))
+                        }
+                        Text(item.title).font(.system(size: 15, weight: .medium)).lineSpacing(3)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)
+                        Text(item.target).font(.system(size: 12)).lineLimit(3).truncationMode(.middle)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .foregroundColor(ThemeToken.standaloneGridSecondary.color).textSelection(.enabled).help(item.target)
+                        Rectangle().fill(ThemeToken.standaloneBorder.color).frame(height: 1)
+                        attribute(L10n.fileSize, model.fileSize ?? "—")
+                        attribute(L10n.created, model.created.map { $0.formatted(date: .numeric, time: .shortened) } ?? "—")
+                        attribute(L10n.modified, model.modified.map { $0.formatted(date: .numeric, time: .shortened) } ?? "—")
+                        if let error = model.errorMessage { Text(error).font(.system(size: 12)).foregroundColor(ThemeToken.standaloneGridSecondary.color) }
+                    }.frame(width: max(0, geometry.size.width - 40), alignment: .leading).padding(20)
+                }
+            } else {
+                Text("选择文件查看预览").font(.system(size: 13)).foregroundColor(ThemeToken.standaloneGridSecondary.color)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }.foregroundColor(ThemeToken.standaloneForeground.color).background(ThemeToken.standaloneGridBackground.color)
+    }
+    private func attribute(_ name: String, _ value: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(name).font(.system(size: 12)).foregroundColor(ThemeToken.standaloneHeaderForeground.color)
+            Text(value).font(.system(size: 13)).textSelection(.enabled)
+        }
+    }
+}
+
+private struct FileSearchInput: NSViewRepresentable {
+    @ObservedObject var model: LauncherFileResultsModel
+    func makeCoordinator() -> Coordinator { Coordinator(model: model) }
+    func makeNSView(context: Context) -> NSSearchField {
+        let field = NSSearchField()
+        field.isBordered = false; field.drawsBackground = false; field.focusRingType = .none
+        field.font = .systemFont(ofSize: 14); field.textColor = ThemeToken.standaloneForeground.nsColor
+        field.placeholderString = "搜索文件"; field.delegate = context.coordinator
+        field.stringValue = model.query
+        model.focusInput = { [weak field] in
+            guard let field else { return }; field.window?.makeFirstResponder(field)
+        }
+        return field
+    }
+    func updateNSView(_ field: NSSearchField, context: Context) {
+        if (field.currentEditor() as? NSTextView)?.hasMarkedText() != true, field.stringValue != model.query { field.stringValue = model.query }
+    }
+    @MainActor final class Coordinator: NSObject, NSSearchFieldDelegate {
+        let model: LauncherFileResultsModel
+        init(model: LauncherFileResultsModel) { self.model = model }
+        func controlTextDidChange(_ notification: Notification) {
+            guard let field = notification.object as? NSSearchField, (field.currentEditor() as? NSTextView)?.hasMarkedText() != true else { return }
+            model.setQuery(field.stringValue)
+        }
+        func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+            guard !textView.hasMarkedText() else { return false }
+            if commandSelector == #selector(NSResponder.moveDown(_:)) { model.focusResults?(); return true }
+            if commandSelector == #selector(NSResponder.insertNewline(_:)), let id = model.selectedID,
+               let row = model.rows.firstIndex(where: { $0.item.id == id }) { model.open(row); return true }
+            return false
+        }
+    }
+}
