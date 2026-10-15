@@ -166,7 +166,7 @@ final class DialogSearchController: NSObject, NSWindowDelegate, NSMenuDelegate {
             let result = await Task.detached(priority: .userInitiated) { () -> (OpenSavePanelAdapter, DialogLocation)? in
                 let panel: OpenSavePanelAdapter?
                 if let current, current.pid == pid, OpenSavePanelAdapter.activePanelMatches(current) { panel = current.refreshedIfNeeded() }
-                else { panel = OpenSavePanelAdapter.discover(pid: pid, sourceApp: name, bundleIdentifier: bundle) }
+                else { panel = OpenSavePanelAdapter.discover(pid: pid, sourceApp: name, bundleIdentifier: bundle, reusing: known) }
                 guard let panel, let location = panel.readLocation() else { return nil }
                 return (panel, location)
             }.value

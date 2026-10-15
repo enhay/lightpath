@@ -91,9 +91,11 @@ final class FinderSearchController: NSObject, NSWindowDelegate, NSMenuDelegate {
         let currentGeneration = generation
         let pid = front.processIdentifier
         let name = front.localizedName ?? "Finder"
+        let previous = adapter
         refreshTask = Task { [weak self] in
             let result = await Task.detached(priority: .userInitiated) { () -> (FinderAdapter, FinderLocation)? in
-                guard let adapter = FinderAdapter.discover(pid: pid, sourceApp: name), let location = adapter.readLocation() else { return nil }
+                guard let adapter = FinderAdapter.discover(pid: pid, sourceApp: name, reusing: previous),
+                      let location = adapter.readLocation() else { return nil }
                 return (adapter, location)
             }.value
             guard let self, !Task.isCancelled else { return }

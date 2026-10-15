@@ -29,14 +29,25 @@ final class FocusTracker {
     private var observedApplication: AXUIElement?
     private var observedWindow: AXUIElement?
     private var workspaceObserver: NSObjectProtocol?
+    private var refreshScheduled = false
 
     func start() {
         workspaceObserver = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
         ) { [weak self] _ in
-            Task { @MainActor in self?.refresh() }
+            Task { @MainActor in self?.scheduleRefresh() }
         }
         refresh()
+    }
+
+    // Moving or resizing a window posts a burst of notifications; one refresh per burst is enough.
+    func scheduleRefresh() {
+        guard !refreshScheduled else { return }
+        refreshScheduled = true
+        Task { @MainActor in
+            self.refreshScheduled = false
+            self.refresh()
+        }
     }
 
     func refresh() {
@@ -86,7 +97,7 @@ final class FocusTracker {
         let callback: AXObserverCallback = { _, _, _, context in
             guard let context else { return }
             let tracker = Unmanaged<FocusTracker>.fromOpaque(context).takeUnretainedValue()
-            Task { @MainActor in tracker.refresh() }
+            Task { @MainActor in tracker.scheduleRefresh() }
         }
         guard AXObserverCreate(pid, callback, &newObserver) == .success, let newObserver else { return }
         observer = newObserver

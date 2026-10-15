@@ -65,10 +65,11 @@ final class GlobalEventMonitor {
     func rebuild() {
         stop()
         guard AXIsProcessTrusted() else { return }
+        // An active tap holds every matching event until the main thread returns, so pointer motion and
+        // scrolling stay out of it; button presses are enough to break the double-⌘ gesture.
         let types: [CGEventType] = [.keyDown, .keyUp, .flagsChanged, .leftMouseDown,
                                   .leftMouseUp, .rightMouseDown, .rightMouseUp,
-                                  .otherMouseDown, .otherMouseUp, .mouseMoved,
-                                  .leftMouseDragged, .rightMouseDragged, .otherMouseDragged, .scrollWheel]
+                                  .otherMouseDown, .otherMouseUp]
         let mask = types.reduce(CGEventMask(0)) { $0 | (CGEventMask(1) << $1.rawValue) }
         let callback: CGEventTapCallBack = { _, type, event, context in
             guard let context else { return Unmanaged.passUnretained(event) }
@@ -132,7 +133,7 @@ final class GlobalEventMonitor {
            onEscape?() == true { resetGesture(); return false }
         guard launcherBinding == nil else { return true }
         guard type == .flagsChanged else {
-            // Any keyboard or mouse activity between the presses invalidates the gesture.
+            // Any key or mouse button activity between the presses invalidates the gesture.
             invalidPress = true
             previousPressAt = nil
             return true

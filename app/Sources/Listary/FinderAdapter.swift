@@ -21,16 +21,42 @@ final class FinderAdapter: FileWindowAdapter, @unchecked Sendable {
         self.pid = pid; self.windowID = windowID; self.window = window; self.fileList = fileList; self.sourceApp = sourceApp
     }
 
-    static func discover(pid: pid_t, sourceApp: String) -> FinderAdapter? {
+    static func discover(pid: pid_t, sourceApp: String, reusing previous: FinderAdapter? = nil) -> FinderAdapter? {
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, 0.2)
+        // This runs after every click and key release in Finder. A full window scan costs about 150 ms of
+        // Finder's main thread, so the focus chain and the previous list are tried first.
         guard let window = PlatformProbeSupport.element(app, kAXFocusedWindowAttribute),
               OpenSavePanelAdapter.string(window, kAXIdentifierAttribute) == "FinderWindow",
-              let list = OpenSavePanelAdapter.nodes(window, limit: 180, descendIntoFiles: false).first(where: FocusTracker.isFileListContainer),
               let id = try? runScript("tell application \"Finder\" to return id of front Finder window as text"),
-              let windowID = Int(id), OpenSavePanelAdapter.frontPID() == pid,
+              let windowID = Int(id),
+              let list = focusedFileList(app, window: window)
+                ?? reusableFileList(previous, window: window, windowID: windowID)
+                ?? OpenSavePanelAdapter.nodes(window, limit: 180, descendIntoFiles: false).first(where: FocusTracker.isFileListContainer),
+              OpenSavePanelAdapter.frontPID() == pid,
               let current = PlatformProbeSupport.element(app, kAXFocusedWindowAttribute), CFEqual(window, current) else { return nil }
         return FinderAdapter(pid: pid, windowID: windowID, window: window, fileList: list, sourceApp: sourceApp)
+    }
+
+    private static func focusedFileList(_ app: AXUIElement, window: AXUIElement) -> AXUIElement? {
+        var node = PlatformProbeSupport.element(app, kAXFocusedUIElementAttribute)
+        var list: AXUIElement?
+        for _ in 0..<32 {
+            guard let current = node else { return nil }
+            if CFEqual(current, window) { return list }
+            // Keep the outermost match, as the top-down window scan would.
+            if FocusTracker.isFileListContainer(current) { list = current }
+            node = PlatformProbeSupport.element(current, kAXParentAttribute)
+        }
+        return nil
+    }
+
+    // Each Finder tab has its own window id, so a matching id means the same tab and view.
+    private static func reusableFileList(_ previous: FinderAdapter?, window: AXUIElement, windowID: Int) -> AXUIElement? {
+        guard let previous, previous.windowID == windowID, CFEqual(previous.window, window),
+              FocusTracker.isFileListContainer(previous.fileList),
+              OpenSavePanelAdapter.hasAncestor(previous.fileList, window) else { return nil }
+        return previous.fileList
     }
 
     func isActive() -> Bool {

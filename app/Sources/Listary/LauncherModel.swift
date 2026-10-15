@@ -256,6 +256,8 @@ final class LauncherModel: ObservableObject {
         actionReturnState = nil
         webMode = nil
         actions = []
+        // Drop the old rows now so a hidden panel never reappears with them before the new search lands.
+        replaceItems([])
         setQuery("")
     }
     func recordPathVisit(_ path: String, isFolder: Bool, sourceApp: String) throws {

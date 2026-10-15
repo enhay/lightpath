@@ -87,7 +87,8 @@ final class AppWindows: NSObject, NSWindowDelegate {
         presentLauncher()
     }
 
-    private func presentLauncher() {
+    /// Builds the launcher window and its SwiftUI tree at startup so the first hotkey press only orders it front.
+    func prepareLauncher() {
         if launcher == nil {
             let panel = LauncherPanel(contentRect: NSRect(x: 0, y: 0, width: 582, height: launcherModel.contentHeight + 12),
                                       styleMask: [.borderless, .nonactivatingPanel],
@@ -111,8 +112,20 @@ final class AppWindows: NSObject, NSWindowDelegate {
             }
             panel.contentView = NSHostingView(rootView: LauncherView(model: launcherModel,
                 showFileSearch: { [weak self] in self?.showFileSearch() }))
+            panel.contentView?.layoutSubtreeIfNeeded()
+            // Render once while fully transparent so the window surface and first frame already exist.
+            panel.alphaValue = 0
+            panel.orderFrontRegardless()
+            panel.displayIfNeeded()
+            CATransaction.flush()
+            panel.orderOut(nil)
+            panel.alphaValue = 1
             launcher = panel
         }
+    }
+
+    private func presentLauncher() {
+        prepareLauncher()
         guard let panel = launcher else { return }
         launcherModel.setPresented(true)
         resizeLauncher()
@@ -142,6 +155,8 @@ final class AppWindows: NSObject, NSWindowDelegate {
 
     func dismissLauncher() -> Bool {
         guard launcher?.isVisible == true else { return false }
+        // Every close returns to an empty root search, as the original launcher does.
+        launcherModel.reset()
         launcherModel.setPresented(false)
         previewPanel?.orderOut(nil)
         previewModel.clear()
