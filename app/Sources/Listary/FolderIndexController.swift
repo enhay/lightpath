@@ -245,9 +245,9 @@ final class FolderIndexController: ObservableObject {
     }
 
     nonisolated static func hasFullDiskAccess() -> Bool {
-        // Opening the protected database checks access without reading private contents.
-        let path = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/com.apple.TCC/TCC.db").path
-        let descriptor = Darwin.open(path, O_RDONLY)
+        // Opening the protected database checks access without reading private contents. macOS 27 has no
+        // per-user TCC.db; the system one fails with EPERM unless Full Disk Access is granted.
+        let descriptor = Darwin.open("/Library/Application Support/com.apple.TCC/TCC.db", O_RDONLY)
         guard descriptor >= 0 else { return false }
         Darwin.close(descriptor)
         return true
@@ -271,7 +271,7 @@ final class FolderIndexController: ObservableObject {
                                   styleMask: [.titled, .closable], backing: .buffered, defer: false)
             window.title = "开启增强索引"
             window.isReleasedWhenClosed = false
-            let text = NSTextField(wrappingLabelWithString: "请在“完全磁盘访问”中添加并开启 Listary。授权后将索引配置中的目录，支持文件名拼音首字母和模糊搜索。")
+            let text = NSTextField(wrappingLabelWithString: "点下面的按钮，会打开“完全磁盘访问”设置，并在 Finder 中选中 Listary。把 Listary 拖进列表并打开开关即可。授权后自动索引配置中的目录，支持文件名拼音首字母和模糊搜索。")
             text.frame = NSRect(x: 24, y: 70, width: 392, height: 80)
             let button = NSButton(title: "前往完全磁盘访问", target: self, action: #selector(openPrivacySettings))
             button.bezelStyle = .rounded
@@ -288,6 +288,8 @@ final class FolderIndexController: ObservableObject {
         if !NSWorkspace.shared.open(url), let fallback = URL(string: "x-apple.systempreferences:com.apple.preference.security") {
             NSWorkspace.shared.open(fallback)
         }
+        // The list has no entry until the app is added, and ~/Applications is not where the add dialog opens.
+        NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL])
     }
 
     nonisolated private static func failure(_ message: String) -> NSError {

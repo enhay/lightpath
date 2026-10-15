@@ -79,5 +79,8 @@ INSTALL_PATH="$HOME/Applications/Listary.app"
 mkdir -p "$HOME/Applications"
 ditto "$APP" "$INSTALL_PATH"
 codesign --verify --strict --verbose=2 "$INSTALL_PATH"
+# ditto keeps the bundle's old mtime, so LaunchServices would keep serving a cached (possibly blank) icon.
+touch "$INSTALL_PATH"
+/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$INSTALL_PATH"
 echo "已安装：$INSTALL_PATH"
 echo '请通过 open "$HOME/Applications/Listary.app" 启动，使系统权限归属 Listary。'
