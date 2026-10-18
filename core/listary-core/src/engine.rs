@@ -120,24 +120,44 @@ impl SearchEngine {
     }
 
     pub fn ingest_candidates(&self, session: u64, query_id: u64, items: Vec<Candidate>) {
+        self.merge_into(session, query_id, |request| {
+            for mut item in items {
+                let Some(path) = normalize_path(&item.path) else { continue; };
+                item.path = path.clone();
+                match request.candidates.get_mut(&path) {
+                    Some(existing) => merge_candidate(existing, item),
+                    None => { request.candidates.insert(path, item); },
+                }
+            }
+        });
+    }
+
+    /// Merges enhanced-index matches into a search already started with `search` or
+    /// `search_files`, so its other results never wait for the index scan. Returns
+    /// whether the published results changed.
+    pub fn search_index(&self, session: u64, query_id: u64) -> bool {
         let (current, sources) = {
             let state = self.state.lock().expect("search state");
             let Some(current) = state.sessions.get(&session).filter(|request| request.query_id == Some(query_id)
-                && !request.cancelled.load(Ordering::Acquire)) else { return; };
+                && !request.cancelled.load(Ordering::Acquire)) else { return false; };
             (current.clone(), state.sources())
         };
-        let mut request = (*current).clone();
-        let late = request.started.elapsed() > Duration::from_millis(100);
-        for mut item in items {
-            let Some(path) = normalize_path(&item.path) else { continue; };
-            item.path = path.clone();
-            match request.candidates.get_mut(&path) {
-                Some(existing) => merge_candidate(existing, item),
-                None => { request.candidates.insert(path, item); },
+        let parsed = sources.files.prepare(&effective_query(&current));
+        let history: HashSet<String> = sources.history.iter()
+            .filter(|entry| matches!(entry.key.kind, SearchItemKind::File | SearchItemKind::Folder))
+            .map(|entry| entry.key.id.clone()).collect();
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).expect("clock after Unix epoch").as_secs() as i64;
+        let (index_generation, indexed) = self.folder_index.query(&parsed, &sources.files, current.file_options.as_ref(), &history, now, &current.cancelled);
+        if indexed.is_empty() || self.folder_index.generation() != index_generation { return false; }
+        self.merge_into(session, query_id, |request| {
+            for (candidate, matched) in indexed {
+                request.indexed_matches.insert(candidate.path.clone(), matched);
+                match request.candidates.get_mut(&candidate.path) {
+                    Some(existing) => merge_candidate(existing, candidate),
+                    None => { request.candidates.insert(candidate.path.clone(), candidate); },
+                }
             }
-        }
-        update_results(&sources, &mut request, late);
-        self.publish_request(session, request);
+        })
     }
 
     pub fn get_search_results(&self, session: u64, query_id: u64, offset: u32, limit: u32) -> Results {
@@ -219,20 +239,26 @@ impl SearchEngine {
                 modified_at: None, last_used_at: Some((visit.visited_at / 1_000_000_000) as i64), use_count: 0,
             });
         }
-        let parsed = sources.files.prepare(&effective_query(&request));
-        let hide_low = request.file_options.as_ref().is_some_and(|options| !options.include_uncommon);
-        let now = SystemTime::now().duration_since(UNIX_EPOCH).expect("clock after Unix epoch").as_secs() as i64;
-        let (index_generation, indexed) = self.folder_index.query(&parsed, &sources.files, hide_low, now, &request.cancelled);
-        for (candidate, matched) in indexed {
-            request.indexed_matches.insert(candidate.path.clone(), matched);
-            match request.candidates.get_mut(&candidate.path) {
-                Some(existing) => merge_candidate(existing, candidate),
-                None => { request.candidates.insert(candidate.path.clone(), candidate); },
-            }
-        }
-        if request.cancelled.load(Ordering::Acquire) || self.folder_index.generation() != index_generation { return; }
         update_results(&sources, &mut request, false);
-        if self.folder_index.generation() == index_generation { self.publish_request(session, request); }
+        self.publish_request(session, request);
+    }
+
+    // Spotlight and the index merge into the same request from separate tasks. Holding the
+    // lock from read to publish keeps one merge from dropping the other's candidates.
+    fn merge_into(&self, session: u64, query_id: u64, merge: impl FnOnce(&mut Session)) -> bool {
+        let mut state = self.state.lock().expect("search state");
+        let Some(current) = state.sessions.get(&session).filter(|request| request.query_id == Some(query_id)
+            && !request.cancelled.load(Ordering::Acquire)) else { return false; };
+        let mut request = (**current).clone();
+        let sources = state.sources();
+        let late = request.started.elapsed() > Duration::from_millis(100);
+        merge(&mut request);
+        update_results(&sources, &mut request, late);
+        if request.cancelled.load(Ordering::Acquire) { return false; }
+        let previous = state.sessions.insert(session, Arc::new(request));
+        drop(state);
+        drop(previous);
+        true
     }
 
     fn publish_request(&self, session: u64, request: Session) {
