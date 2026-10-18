@@ -3,6 +3,7 @@ use crate::matcher::letter_mask;
 use crate::query::ParsedQuery;
 use crate::{Candidate, FileSearchOptions, FileSearchSort, FolderIndexConfig, FolderIndexEvent, FolderIndexStatus, PriorityLevel, SearchError};
 use memmap2::{Mmap, MmapOptions};
+use rayon::prelude::*;
 use rkyv::{Archive, Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::fs::{File, OpenOptions};
@@ -27,6 +28,7 @@ const MOUNT_CHANGED: u32 = 64 | 128;
 // TODO(zhaohua): the file search window cannot page past this many index matches; page inside the
 // index if a query ever needs more of them.
 const RESULT_LIMIT: usize = 2000;
+const QUERY_CHUNK: usize = 16384;
 
 fn error(message: impl ToString) -> SearchError { SearchError::Index { message: message.to_string() } }
 
@@ -472,26 +474,30 @@ impl FolderIndex {
         let hide_low = options.is_some_and(|options| !options.include_uncommon);
         let modified_since = options.and_then(|options| options.modified_within_days)
             .map(|days| now.saturating_sub(i64::from(days) * 86400));
-        let mut kept = Vec::new();
-        let mut ranked = Vec::new();
         let matcher = IndexedNameMatcher::new(query);
-        for index in 0..table.len() {
-            if index % 64 == 0 && (cancelled.load(Ordering::Acquire) || !self.current(generation)) {
-                return (generation, Vec::new());
+        let chunks: Option<Vec<_>> = (0..table.len().div_ceil(QUERY_CHUNK)).into_par_iter().map(|chunk| {
+            let mut kept = Vec::new();
+            let mut ranked = Vec::new();
+            for index in chunk * QUERY_CHUNK..((chunk + 1) * QUERY_CHUNK).min(table.len()) {
+                if index % 64 == 0 && (cancelled.load(Ordering::Acquire) || !self.current(generation)) { return None; }
+                let node = table.node(index);
+                if node.flags & DELETED != 0 || node.letters & required != required { continue; }
+                let modified_at = (node.mtime != 0).then_some(i64::from(node.mtime));
+                if modified_since.is_some_and(|since| !modified_at.is_some_and(|time| time >= since)) { continue; }
+                let stored_name = table.name(&node);
+                let name = if node.parent == ROOT { Path::new(stored_name).file_name().and_then(|name| name.to_str()).unwrap_or(stored_name) } else { stored_name };
+                let Some(filename) = matcher.matched(name) else { continue; };
+                let matched = IndexedMatch { filename, hidden: node.flags & HIDDEN != 0 };
+                let candidate = empty_candidate(table.path(index), name.to_owned(), node.flags & DIRECTORY != 0, modified_at);
+                let Some(file_match) = files.matched_indexed(&candidate, query, now, hide_low, &matched) else { continue; };
+                if history.contains(&candidate.path) { kept.push((candidate, matched)); }
+                else { ranked.push((candidate, matched, file_match.engine_score)); }
             }
-            let node = table.node(index);
-            if node.flags & DELETED != 0 || node.letters & required != required { continue; }
-            let modified_at = (node.mtime != 0).then_some(i64::from(node.mtime));
-            if modified_since.is_some_and(|since| !modified_at.is_some_and(|time| time >= since)) { continue; }
-            let stored_name = table.name(&node);
-            let name = if node.parent == ROOT { Path::new(stored_name).file_name().and_then(|name| name.to_str()).unwrap_or(stored_name) } else { stored_name };
-            let Some(filename) = matcher.matched(name) else { continue; };
-            let matched = IndexedMatch { filename, hidden: node.flags & HIDDEN != 0 };
-            let candidate = empty_candidate(table.path(index), name.to_owned(), node.flags & DIRECTORY != 0, modified_at);
-            let Some(file_match) = files.matched_indexed(&candidate, query, now, hide_low, &matched) else { continue; };
-            if history.contains(&candidate.path) { kept.push((candidate, matched)); }
-            else { ranked.push((candidate, matched, file_match.engine_score)); }
-        }
+            Some((kept, ranked))
+        }).collect();
+        let Some(chunks) = chunks else { return (generation, Vec::new()); };
+        let (mut kept, mut ranked) = (Vec::new(), Vec::new());
+        for (chunk_kept, chunk_ranked) in chunks { kept.extend(chunk_kept); ranked.extend(chunk_ranked); }
         if ranked.len() > RESULT_LIMIT {
             let sort = options.map_or(FileSearchSort::Relevance, |options| options.sort);
             let ascending = options.is_some_and(|options| options.ascending);
