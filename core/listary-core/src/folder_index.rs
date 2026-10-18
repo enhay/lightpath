@@ -5,13 +5,16 @@ use crate::{Candidate, FileSearchOptions, FileSearchSort, FolderIndexConfig, Fol
 use memmap2::{Mmap, MmapOptions};
 use rayon::prelude::*;
 use rkyv::{Archive, Deserialize, Serialize};
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
+use std::ffi::{CString, OsStr};
 use std::fs::{File, OpenOptions};
 use std::io::Write;
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::UNIX_EPOCH;
 use unicode_normalization::UnicodeNormalization;
 
@@ -284,69 +287,20 @@ impl FolderIndex {
         let root_name = Path::new(path).file_name().and_then(|name| name.to_str()).unwrap_or(path);
         if root_metadata.is_dir() && config.excluded_directory_names.iter().any(|name| name == root_name) { return Ok(()); }
         if files.priority(&empty_candidate(path.to_owned(), root_name.to_owned(), root_metadata.is_dir(), None)) == PriorityLevel::NoIndex { return Ok(()); }
-        // jwalk follows its root symlink even when follow_links(false), so root
-        // links (including a file-event rescan target) must bypass the walker.
-        if root_metadata.is_symlink() {
-            let name = if parent == ROOT { path } else { root_name };
-            let mtime = root_metadata.modified().ok().and_then(|time| time.duration_since(UNIX_EPOCH).ok())
-                .map(|time| time.as_secs().min(u64::from(u32::MAX)) as u32).unwrap_or(0);
-            let hidden = root_name.starts_with('.') || metadata_hidden(&root_metadata)
-                || (parent != ROOT && snapshot.nodes[parent as usize].flags & HIDDEN != 0);
-            snapshot.push(parent, name, SYMLINK | if hidden { HIDDEN } else { 0 }, mtime)?;
-            return Ok(());
-        }
-        let excluded: HashSet<_> = config.excluded_directory_names.iter().cloned().collect();
-        let callback_files = files.clone();
-        let token = self.generation.clone();
-        let root_path = path.to_owned();
-        let walk = jwalk::WalkDir::new(path).skip_hidden(false).follow_links(false).sort(true)
-            .process_read_dir(move |_, _, _, children| {
-                if token.load(Ordering::Acquire) != generation { children.clear(); return; }
-                children.retain(|entry| match entry {
-                    Ok(entry) => {
-                        let raw_path = entry.path();
-                        let Some(path) = raw_path.to_str().and_then(normalize_path) else { return false; };
-                        if within(&path, &own_directory) { return false; }
-                        let name = entry.file_name.to_string_lossy().nfc().collect::<String>();
-                        if entry.file_type.is_dir() && excluded.contains(&name) { return false; }
-                        if entry.file_type.is_dir() && raw_path.symlink_metadata().is_ok_and(|metadata| metadata.dev() != device) { return false; }
-                        let candidate = empty_candidate(path, name, entry.file_type.is_dir(), None);
-                        callback_files.priority(&candidate) != PriorityLevel::NoIndex
-                    },
-                    Err(_) => true,
-                });
-            });
-        for entry in walk {
-            if !self.current(generation) { return Ok(()); }
-            let entry = match entry {
-                Ok(entry) => entry,
-                Err(failure) if failure.io_error().is_some_and(|failure| failure.kind() == std::io::ErrorKind::NotFound) => continue,
-                Err(failure) => return Err(error(failure)),
-            };
-            let raw_path = entry.path();
-            let Some(path) = raw_path.to_str().and_then(normalize_path) else { continue; };
-            let metadata = match std::fs::symlink_metadata(&raw_path) {
-                Ok(metadata) => metadata,
-                Err(failure) if failure.kind() == std::io::ErrorKind::NotFound => continue,
-                Err(failure) => return Err(error(failure)),
-            };
-            let parent_id = if path == root_path { parent } else {
-                let Some(id) = Path::new(&path).parent().and_then(|path| path.to_str()).and_then(|path| directories.get(path)).copied() else { continue; };
-                id
-            };
-            if directories.contains_key(&path) { continue; }
-            let name = if parent_id == ROOT { path.clone() } else { entry.file_name.to_string_lossy().nfc().collect() };
-            let candidate = empty_candidate(path.clone(), entry.file_name.to_string_lossy().nfc().collect(), metadata.is_dir(), None);
-            if files.priority(&candidate) == PriorityLevel::NoIndex { continue; }
-            let flags = if metadata.is_dir() { DIRECTORY } else { 0 }
-                | if entry.file_name.to_string_lossy().starts_with('.') || metadata_hidden(&metadata)
-                    || (parent_id != ROOT && snapshot.nodes[parent_id as usize].flags & HIDDEN != 0) { HIDDEN } else { 0 }
-                | if metadata.is_symlink() { SYMLINK } else { 0 };
-            let mtime = metadata.modified().ok().and_then(|time| time.duration_since(UNIX_EPOCH).ok()).map(|time| time.as_secs().min(u64::from(u32::MAX)) as u32).unwrap_or(0);
-            let id = snapshot.push(parent_id, &name, flags, mtime)?;
-            if metadata.is_dir() { directories.insert(path, id); }
-        }
-        Ok(())
+        let name = if parent == ROOT { path } else { root_name };
+        let mtime = root_metadata.modified().ok().and_then(|time| time.duration_since(UNIX_EPOCH).ok())
+            .map(|time| time.as_secs().min(u64::from(u32::MAX)) as u32).unwrap_or(0);
+        let hidden = root_name.starts_with('.') || metadata_hidden(&root_metadata)
+            || (parent != ROOT && snapshot.nodes[parent as usize].flags & HIDDEN != 0);
+        let flags = if root_metadata.is_dir() { DIRECTORY } else { 0 } | if root_metadata.is_symlink() { SYMLINK } else { 0 }
+            | if hidden { HIDDEN } else { 0 };
+        let id = snapshot.push(parent, name, flags, mtime)?;
+        if !root_metadata.is_dir() { return Ok(()); }
+        directories.insert(path.to_owned(), id);
+        let walk = Walk { index: self, generation, config, files, own_directory, device,
+            output: Mutex::new((snapshot, directories)), failure: Mutex::new(None) };
+        scan_pool().scope(|scope| walk.read(scope, path.as_bytes().to_vec(), path.to_owned(), id, hidden));
+        walk.failure.into_inner().expect("scan failure").map_or(Ok(()), Err)
     }
 
     pub fn apply(&self, generation: u64, events: Vec<FolderIndexEvent>) -> Result<FolderIndexStatus, SearchError> {
@@ -518,6 +472,143 @@ impl FolderIndex {
         }
         kept.extend(ranked.into_iter().map(|(candidate, matched, _)| (candidate, matched)));
         (generation, kept)
+    }
+}
+
+// Directory reads block in the kernel. A pool of their own keeps a rebuild from
+// starving queries, which match on the global pool.
+fn scan_pool() -> &'static rayon::ThreadPool {
+    static POOL: OnceLock<rayon::ThreadPool> = OnceLock::new();
+    POOL.get_or_init(|| rayon::ThreadPoolBuilder::new().thread_name(|index| format!("listary-index-scan-{index}"))
+        .build().expect("index scan pool"))
+}
+
+// getattrlistbulk(2) attribute bit and vnode types that libc does not export.
+const ATTR_CMN_ERROR: u32 = 0x2000_0000;
+const VDIR: u32 = 2;
+const VLNK: u32 = 5;
+
+thread_local! {
+    static ATTRIBUTE_BUFFER: RefCell<Vec<u8>> = RefCell::new(vec![0; 256 * 1024]);
+}
+
+fn field<T: Copy>(record: &[u8], offset: usize) -> Option<T> {
+    let bytes = record.get(offset..offset.checked_add(size_of::<T>())?)?;
+    // Attribute records are only 4-byte aligned.
+    Some(unsafe { std::ptr::read_unaligned(bytes.as_ptr().cast()) })
+}
+
+struct Listed { name: String, flags: u8, mtime: u32, directory: Option<(Vec<u8>, String)> }
+
+struct Walk<'a> {
+    index: &'a FolderIndex,
+    generation: u64,
+    config: &'a FolderIndexConfig,
+    files: &'a FileConfig,
+    own_directory: String,
+    device: u64,
+    output: Mutex<(&'a mut Snapshot, &'a mut HashMap<String, u32>)>,
+    failure: Mutex<Option<SearchError>>,
+}
+
+impl Walk<'_> {
+    // Publishes a directory's entries before reading any subdirectory, so every row
+    // follows its parent. An unreadable directory keeps its own row and gets no children.
+    fn read<'s>(&'s self, scope: &rayon::Scope<'s>, raw: Vec<u8>, path: String, id: u32, hidden: bool) {
+        if !self.index.current(self.generation) || self.failure.lock().expect("scan failure").is_some() { return; }
+        let listed = self.list(&raw, &path, hidden);
+        let mut subdirectories = Vec::new();
+        {
+            let mut output = self.output.lock().expect("scan output");
+            let (snapshot, directories) = &mut *output;
+            for entry in listed {
+                if entry.directory.as_ref().is_some_and(|(_, path)| directories.contains_key(path)) { continue; }
+                let child = match snapshot.push(id, &entry.name, entry.flags, entry.mtime) {
+                    Ok(child) => child,
+                    Err(failure) => { *self.failure.lock().expect("scan failure") = Some(failure); return; },
+                };
+                if let Some((raw, path)) = entry.directory {
+                    directories.insert(path.clone(), child);
+                    subdirectories.push((raw, path, child, entry.flags & HIDDEN != 0));
+                }
+            }
+        }
+        for (raw, path, child, hidden) in subdirectories {
+            scope.spawn(move |scope| self.read(scope, raw, path, child, hidden));
+        }
+    }
+
+    fn list(&self, raw: &[u8], path: &str, hidden: bool) -> Vec<Listed> {
+        let mut listed = Vec::new();
+        let Ok(c_path) = CString::new(raw) else { return listed; };
+        let descriptor = unsafe { libc::open(c_path.as_ptr(), libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC) };
+        if descriptor < 0 { return listed; }
+        let mut request = libc::attrlist { bitmapcount: libc::ATTR_BIT_MAP_COUNT, reserved: 0,
+            commonattr: libc::ATTR_CMN_RETURNED_ATTRS | ATTR_CMN_ERROR | libc::ATTR_CMN_NAME | libc::ATTR_CMN_OBJTYPE
+                | libc::ATTR_CMN_MODTIME | libc::ATTR_CMN_FLAGS,
+            volattr: 0, dirattr: libc::ATTR_DIR_MOUNTSTATUS, fileattr: 0, forkattr: 0 };
+        ATTRIBUTE_BUFFER.with_borrow_mut(|buffer| loop {
+            let count = unsafe { libc::getattrlistbulk(descriptor, &mut request as *mut libc::attrlist as *mut libc::c_void,
+                buffer.as_mut_ptr().cast(), buffer.len(), 0) };
+            if count < 0 && std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted { continue; }
+            if count <= 0 { break; }
+            let mut offset = 0;
+            for _ in 0..count {
+                let Some(length) = field::<u32>(buffer, offset).map(|length| length as usize) else { break; };
+                let Some(record) = buffer.get(offset..offset + length) else { break; };
+                if let Some(entry) = self.entry(record, raw, path, hidden) { listed.push(entry); }
+                offset += length;
+            }
+        });
+        unsafe { libc::close(descriptor) };
+        listed
+    }
+
+    // Fields follow the returned-attribute set in bit order, common before directory ones.
+    fn entry(&self, record: &[u8], raw: &[u8], path: &str, hidden: bool) -> Option<Listed> {
+        let returned: libc::attribute_set_t = field(record, 4)?;
+        let mut offset = 4 + size_of::<libc::attribute_set_t>();
+        if returned.commonattr & ATTR_CMN_ERROR != 0 {
+            if field::<u32>(record, offset)? != 0 { return None; }
+            offset += 4;
+        }
+        if returned.commonattr & libc::ATTR_CMN_NAME == 0 || returned.commonattr & libc::ATTR_CMN_OBJTYPE == 0 { return None; }
+        let reference: libc::attrreference_t = field(record, offset)?;
+        let start = offset.checked_add_signed(reference.attr_dataoffset as isize)?;
+        let raw_name = record.get(start..start.checked_add(reference.attr_length as usize)?)?.split(|byte| *byte == 0).next()?;
+        offset += size_of::<libc::attrreference_t>();
+        let kind: u32 = field(record, offset)?;
+        offset += 4;
+        let mut mtime = 0;
+        if returned.commonattr & libc::ATTR_CMN_MODTIME != 0 {
+            mtime = field::<i64>(record, offset)?.clamp(0, i64::from(u32::MAX)) as u32;
+            offset += size_of::<libc::timespec>();
+        }
+        let mut file_flags = 0;
+        if returned.commonattr & libc::ATTR_CMN_FLAGS != 0 {
+            file_flags = field::<u32>(record, offset)?;
+            offset += 4;
+        }
+        let mount_point = returned.dirattr & libc::ATTR_DIR_MOUNTSTATUS != 0
+            && field::<u32>(record, offset)? & libc::DIR_MNTSTATUS_MNTPOINT != 0;
+
+        let name = std::str::from_utf8(raw_name).ok()?;
+        let name: String = if name.is_ascii() { name.to_owned() } else { name.nfc().collect() };
+        let is_directory = kind == VDIR;
+        let child = if path == "/" { format!("/{name}") } else { format!("{path}/{name}") };
+        if within(&child, &self.own_directory) { return None; }
+        if is_directory && self.config.excluded_directory_names.contains(&name) { return None; }
+        let mut raw_child = raw.to_vec();
+        raw_child.push(b'/');
+        raw_child.extend_from_slice(raw_name);
+        // A mount point reports the covered directory's device; only an lstat sees the mounted volume.
+        if mount_point && std::fs::symlink_metadata(OsStr::from_bytes(&raw_child)).is_ok_and(|metadata| metadata.dev() != self.device) {
+            return None;
+        }
+        if self.files.priority(&empty_candidate(child.clone(), name.clone(), is_directory, None)) == PriorityLevel::NoIndex { return None; }
+        let hidden = hidden || name.starts_with('.') || file_flags & libc::UF_HIDDEN != 0;
+        let flags = if is_directory { DIRECTORY } else { 0 } | if kind == VLNK { SYMLINK } else { 0 } | if hidden { HIDDEN } else { 0 };
+        Some(Listed { name, flags, mtime, directory: is_directory.then_some((raw_child, child)) })
     }
 }
 
