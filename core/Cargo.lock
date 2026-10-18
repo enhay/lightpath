@@ -412,6 +412,7 @@ version = "0.1.0"
 dependencies = [
  "jwalk",
  "memmap2",
+ "rayon",
  "regex",
  "rkyv",
  "serde",
