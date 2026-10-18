@@ -1,6 +1,7 @@
 use crate::files::{normalize_path, within, FileConfig, IndexedMatch, IndexedNameMatcher};
+use crate::matcher::letter_mask;
 use crate::query::ParsedQuery;
-use crate::{Candidate, FolderIndexConfig, FolderIndexEvent, FolderIndexStatus, PriorityLevel, SearchError};
+use crate::{Candidate, FileSearchOptions, FileSearchSort, FolderIndexConfig, FolderIndexEvent, FolderIndexStatus, PriorityLevel, SearchError};
 use memmap2::{Mmap, MmapOptions};
 use rkyv::{Archive, Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -23,6 +24,9 @@ const DROPPED: u32 = 2 | 4 | 8;
 const HISTORY_DONE: u32 = 16;
 const ROOT_CHANGED: u32 = 32;
 const MOUNT_CHANGED: u32 = 64 | 128;
+// TODO(zhaohua): the file search window cannot page past this many index matches; page inside the
+// index if a query ever needs more of them.
+const RESULT_LIMIT: usize = 2000;
 
 fn error(message: impl ToString) -> SearchError { SearchError::Index { message: message.to_string() } }
 
@@ -33,6 +37,7 @@ struct Node {
     name_len: u32,
     flags: u8,
     mtime: u32,
+    letters: u64,
 }
 
 #[derive(Clone, Archive, Serialize, Deserialize)]
@@ -46,7 +51,7 @@ struct Snapshot {
 
 impl Snapshot {
     fn new(config_key: String, event_id: u64) -> Self {
-        Self { version: 2, config_key, event_id, nodes: Vec::new(), names: Vec::new() }
+        Self { version: 3, config_key, event_id, nodes: Vec::new(), names: Vec::new() }
     }
 
     fn push(&mut self, parent: u32, name: &str, flags: u8, mtime: u32) -> Result<u32, SearchError> {
@@ -57,7 +62,7 @@ impl Snapshot {
         let name_len = u32::try_from(name.len()).map_err(error)?;
         name_offset.checked_add(name_len).ok_or_else(|| error("索引名称池超出容量"))?;
         self.names.extend_from_slice(name.as_bytes());
-        self.nodes.push(Node { parent, name_offset, name_len, flags, mtime });
+        self.nodes.push(Node { parent, name_offset, name_len, flags, mtime, letters: letter_mask(&name) });
         Ok(id)
     }
 
@@ -98,6 +103,7 @@ impl Table {
             _ => { let node = &self.archived().unwrap().nodes[index]; Node {
                 parent: node.parent.to_native(), name_offset: node.name_offset.to_native(),
                 name_len: node.name_len.to_native(), flags: node.flags, mtime: node.mtime.to_native(),
+                letters: node.letters.to_native(),
             } },
         }
     }
@@ -138,7 +144,7 @@ impl Table {
         // mutates a published file. Maps hold the old inode across replacement.
         let mapping = unsafe { MmapOptions::new().map(&file) }.map_err(error)?;
         let archived = rkyv::access::<ArchivedSnapshot, rkyv::rancor::Error>(&mapping).map_err(error)?;
-        if archived.version.to_native() != 2 { return Err(error("索引快照版本不兼容，请重建索引")); }
+        if archived.version.to_native() != 3 { return Err(error("索引快照版本不兼容，请重建索引")); }
         for (index, node) in archived.nodes.iter().enumerate() {
             let parent = node.parent.to_native();
             if parent != ROOT && parent as usize >= index { return Err(error("索引快照父节点无效")); }
@@ -448,33 +454,64 @@ impl FolderIndex {
         Ok(self.status_locked(&state))
     }
 
-    pub fn query(&self, query: &ParsedQuery, files: &FileConfig, hide_low: bool, now: i64,
-        cancelled: &AtomicBool) -> (u64, Vec<(Candidate, IndexedMatch)>) {
+    /// Returns the best `RESULT_LIMIT` matches in the order the caller will sort by, plus every
+    /// match in `history`, whose ranking comes from execution history rather than the engine score.
+    pub fn query(&self, query: &ParsedQuery, files: &FileConfig, options: Option<&FileSearchOptions>, history: &HashSet<String>,
+        now: i64, cancelled: &AtomicBool) -> (u64, Vec<(Candidate, IndexedMatch)>) {
         let (generation, table) = {
             let state = self.state.lock().expect("index state");
             (self.generation(), state.table.clone())
         };
         let Some(table) = table else { return (generation, Vec::new()); };
-        if query.filename_words.is_empty() && query.path_groups.is_empty() && query.filters.is_empty() {
+        if query.path_groups.is_empty() && query.filters.is_empty()
+            && query.filename_words.iter().all(|word| word.chars().count() < 2) {
+            // Spotlight recall skips the same queries: a lone character matches most of the index.
             return (generation, Vec::new());
         }
-        let mut candidates = Vec::new();
+        let required = query.filename_words.iter().fold(0, |mask, word| mask | letter_mask(word));
+        let hide_low = options.is_some_and(|options| !options.include_uncommon);
+        let modified_since = options.and_then(|options| options.modified_within_days)
+            .map(|days| now.saturating_sub(i64::from(days) * 86400));
+        let mut kept = Vec::new();
+        let mut ranked = Vec::new();
         let matcher = IndexedNameMatcher::new(query);
         for index in 0..table.len() {
             if index % 64 == 0 && (cancelled.load(Ordering::Acquire) || !self.current(generation)) {
                 return (generation, Vec::new());
             }
             let node = table.node(index);
-            if node.flags & DELETED != 0 { continue; }
+            if node.flags & DELETED != 0 || node.letters & required != required { continue; }
+            let modified_at = (node.mtime != 0).then_some(i64::from(node.mtime));
+            if modified_since.is_some_and(|since| !modified_at.is_some_and(|time| time >= since)) { continue; }
             let stored_name = table.name(&node);
             let name = if node.parent == ROOT { Path::new(stored_name).file_name().and_then(|name| name.to_str()).unwrap_or(stored_name) } else { stored_name };
             let Some(filename) = matcher.matched(name) else { continue; };
             let matched = IndexedMatch { filename, hidden: node.flags & HIDDEN != 0 };
-            let candidate = empty_candidate(table.path(index), name.to_owned(), node.flags & DIRECTORY != 0,
-                (node.mtime != 0).then_some(i64::from(node.mtime)));
-            if files.matched_indexed(&candidate, query, now, hide_low, &matched).is_some() { candidates.push((candidate, matched)); }
+            let candidate = empty_candidate(table.path(index), name.to_owned(), node.flags & DIRECTORY != 0, modified_at);
+            let Some(file_match) = files.matched_indexed(&candidate, query, now, hide_low, &matched) else { continue; };
+            if history.contains(&candidate.path) { kept.push((candidate, matched)); }
+            else { ranked.push((candidate, matched, file_match.engine_score)); }
         }
-        (generation, candidates)
+        if ranked.len() > RESULT_LIMIT {
+            let sort = options.map_or(FileSearchSort::Relevance, |options| options.sort);
+            let ascending = options.is_some_and(|options| options.ascending);
+            let directed = |order: std::cmp::Ordering| if ascending { order } else { order.reverse() };
+            ranked.select_nth_unstable_by(RESULT_LIMIT - 1, |left, right| {
+                let order = match sort {
+                    FileSearchSort::Relevance => right.2.cmp(&left.2),
+                    FileSearchSort::Name => directed(left.0.name.to_lowercase().cmp(&right.0.name.to_lowercase())),
+                    // Undated entries sort last in either direction, as the window does.
+                    FileSearchSort::Modified => match (left.0.modified_at, right.0.modified_at) {
+                        (Some(left), Some(right)) => directed(left.cmp(&right)),
+                        (left, right) => left.is_none().cmp(&right.is_none()),
+                    },
+                };
+                order.then_with(|| left.0.path.cmp(&right.0.path))
+            });
+            ranked.truncate(RESULT_LIMIT);
+        }
+        kept.extend(ranked.into_iter().map(|(candidate, matched, _)| (candidate, matched)));
+        (generation, kept)
     }
 }
 

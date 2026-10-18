@@ -34,6 +34,8 @@ final class LauncherFileResultsModel: ObservableObject {
     private var loadedLimit: UInt32 = 200
     private var requestTask: Task<Void, Never>?
     private var resultTask: Task<Void, Never>?
+    private var indexTask: Task<Void, Never>?
+    private var pendingSources = 0
     private var stopped = false
 
     init(engine: SearchEngine, executor: ItemExecutor, configuration: ConfigurationStore, query: String) {
@@ -80,7 +82,7 @@ final class LauncherFileResultsModel: ObservableObject {
     }
 
     func reload() {
-        spotlight.cancel(); requestTask?.cancel(); resultTask?.cancel()
+        spotlight.cancel(); requestTask?.cancel(); resultTask?.cancel(); indexTask?.cancel()
         guard !stopped, let session else { return }
         let previous = queryID
         let engine = engine
@@ -107,14 +109,23 @@ final class LauncherFileResultsModel: ObservableObject {
             guard let self, !Task.isCancelled, self.session == session, self.queryID == generation, let (results, terms) = result else { return }
             self.applyResults(results)
             if self.loadedLimit != limit { self.readResults() }
-            self.isSearching = !terms.isEmpty
+            // The enhanced index and Spotlight each merge in later; neither waits for the other.
+            self.pendingSources = terms.isEmpty ? 1 : 2
+            self.indexTask = Task { [weak self] in
+                let changed = await Task.detached(priority: .userInitiated) {
+                    engine.searchIndex(session: session, queryId: generation)
+                }.value
+                guard let self, !Task.isCancelled, self.session == session, self.queryID == generation else { return }
+                self.finishSource()
+                if changed { self.readResults() }
+            }
             guard !terms.isEmpty else { return }
             self.spotlight.search(terms: terms) { [weak self] result in
                 guard let self, self.session == session, self.queryID == generation else { return }
                 switch result {
                 case .success(let candidates): self.readResults(candidates: candidates)
                 case .failure(let error):
-                    self.isSearching = false; self.errorMessage = "无法查询文件：\(error.localizedDescription)"
+                    self.finishSource(); self.errorMessage = "无法查询文件：\(error.localizedDescription)"
                 }
             }
         }
@@ -132,13 +143,17 @@ final class LauncherFileResultsModel: ObservableObject {
             }
             let result = await withTaskCancellationHandler(operation: { await work.value }, onCancel: { work.cancel() })
             guard let self, !Task.isCancelled, self.session == session, self.queryID == generation, let result else { return }
-            if candidates != nil { self.isSearching = false }
+            if candidates != nil { self.finishSource() }
             guard self.loadedLimit == limit else {
                 if candidates != nil { self.readResults() }
                 return
             }
             self.applyResults(result)
         }
+    }
+    private func finishSource() {
+        pendingSources -= 1
+        isSearching = pendingSources > 0
     }
     private func applyResults(_ result: FileSearchResults) {
         guard result.queryId == queryID else { return }
@@ -161,7 +176,7 @@ final class LauncherFileResultsModel: ObservableObject {
     }
     func stop() {
         stopped = true
-        spotlight.cancel(); requestTask?.cancel(); resultTask?.cancel(); preview.clear(); subscriptions.removeAll()
+        spotlight.cancel(); requestTask?.cancel(); resultTask?.cancel(); indexTask?.cancel(); preview.clear(); subscriptions.removeAll()
         if let session { let engine = engine; Task.detached { engine.releaseSession(session: session) } }
         session = nil
     }

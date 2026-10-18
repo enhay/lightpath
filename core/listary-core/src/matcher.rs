@@ -31,6 +31,23 @@ fn normalized_character(character: char) -> String {
     }
 }
 
+/// Letters and digits that `text` can supply to a match, through its own spelling or any
+/// pinyin reading. A target can match a query only when it covers the query's mask.
+pub(crate) fn letter_mask(text: &str) -> u64 {
+    fn bit(character: char) -> u64 {
+        match character {
+            'a'..='z' => 1 << (character as u32 - 'a' as u32),
+            '0'..='9' => 1 << (26 + character as u32 - '0' as u32),
+            _ => 0,
+        }
+    }
+    text.chars().fold(0, |mask, character| {
+        if character.is_ascii() { return mask | bit(character.to_ascii_lowercase()); }
+        let readings = transliteration().pinyin.get(&character).copied().unwrap_or("");
+        normalized_character(character).chars().chain(readings.chars()).fold(mask, |mask, letter| mask | bit(letter))
+    })
+}
+
 fn normalize(text: &str) -> Vec<char> {
     text.chars().flat_map(|c| normalized_character(c).chars().collect::<Vec<_>>()).collect()
 }
@@ -232,9 +249,18 @@ impl PreparedFuzzy {
     pub fn new(query: &str, allow_prefix: bool) -> Self { Self { query: normalize(query), allow_prefix } }
 
     pub fn matched(&self, target: &str) -> Option<Match> {
-        let target: Vec<char> = target.chars().collect();
         let query = &self.query;
         if query.is_empty() { return Some(Match { score: 1, positions: Vec::new() }); }
+        if target.is_ascii() {
+            // ASCII characters consume only themselves, so `subsequence` reduces to this
+            // greedy scan; rejecting here skips its allocations for most index entries.
+            let mut pending = query.iter().peekable();
+            for byte in target.bytes() {
+                if pending.peek().is_some_and(|next| **next == char::from(byte.to_ascii_lowercase())) { pending.next(); }
+            }
+            if pending.peek().is_some() { return None; }
+        }
+        let target: Vec<char> = target.chars().collect();
         if target.iter().all(char::is_ascii) {
             let positions = subsequence(&target, query)?;
             Some(score_alignment(&target, query, None, positions))
