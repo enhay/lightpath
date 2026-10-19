@@ -25,6 +25,7 @@ final class FocusTracker {
     private(set) var focusedWindow: AXUIElement?
     private(set) var focusedElement: AXUIElement?
     private(set) var lastFinderWindow: AXUIElement?
+    private(set) var finderLocationRevision: UInt64 = 0
     private var observer: AXObserver?
     private var observedApplication: AXUIElement?
     private var observedWindow: AXUIElement?
@@ -35,13 +36,14 @@ final class FocusTracker {
         workspaceObserver = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
         ) { [weak self] _ in
-            Task { @MainActor in self?.scheduleRefresh() }
+            Task { @MainActor in self?.scheduleRefresh(finderLocationChanged: true) }
         }
         refresh()
     }
 
     // Moving or resizing a window posts a burst of notifications; one refresh per burst is enough.
-    func scheduleRefresh() {
+    func scheduleRefresh(finderLocationChanged: Bool = false) {
+        if finderLocationChanged { finderLocationRevision &+= 1 }
         guard !refreshScheduled else { return }
         refreshScheduled = true
         Task { @MainActor in
@@ -94,10 +96,14 @@ final class FocusTracker {
     private func installAXObserver(_ application: AXUIElement, pid: pid_t) {
         removeAXObserver()
         var newObserver: AXObserver?
-        let callback: AXObserverCallback = { _, _, _, context in
+        let callback: AXObserverCallback = { _, _, notification, context in
             guard let context else { return }
             let tracker = Unmanaged<FocusTracker>.fromOpaque(context).takeUnretainedValue()
-            Task { @MainActor in tracker.scheduleRefresh() }
+            // Same-named folders can change without AXTitleChanged. Focus changes
+            // still invalidate the directory; moving/resizing the window does not.
+            let locationChanged = [kAXFocusedWindowChangedNotification,
+                kAXFocusedUIElementChangedNotification, kAXTitleChangedNotification].contains(notification as String)
+            Task { @MainActor in tracker.scheduleRefresh(finderLocationChanged: locationChanged) }
         }
         guard AXObserverCreate(pid, callback, &newObserver) == .success, let newObserver else { return }
         observer = newObserver

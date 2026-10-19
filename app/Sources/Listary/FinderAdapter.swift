@@ -21,21 +21,23 @@ final class FinderAdapter: FileWindowAdapter, @unchecked Sendable {
         self.pid = pid; self.windowID = windowID; self.window = window; self.fileList = fileList; self.sourceApp = sourceApp
     }
 
-    static func discover(pid: pid_t, sourceApp: String, reusing previous: FinderAdapter? = nil) async -> FinderAdapter? {
+    static func discover(pid: pid_t, sourceApp: String, reusing previous: FinderAdapter? = nil) async -> (FinderAdapter, FinderLocation)? {
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, 0.2)
         // This runs after every click and key release in Finder. A full window scan costs about 150 ms of
         // Finder's main thread, so the focus chain and the previous list are tried first.
         guard let window = PlatformProbeSupport.element(app, kAXFocusedWindowAttribute),
               OpenSavePanelAdapter.string(window, kAXIdentifierAttribute) == "FinderWindow",
-              let id = try? await runScript("tell application \"Finder\" to return id of front Finder window as text"),
-              let windowID = Int(id),
+              let report = try? await readReport(),
+              let windowID = report.split(separator: "\0").first.flatMap({ Int($0) }),
               let list = focusedFileList(app, window: window)
                 ?? reusableFileList(previous, window: window, windowID: windowID)
                 ?? OpenSavePanelAdapter.nodes(window, limit: 180, descendIntoFiles: false).first(where: FocusTracker.isFileListContainer),
               OpenSavePanelAdapter.frontPID() == pid,
               let current = PlatformProbeSupport.element(app, kAXFocusedWindowAttribute), CFEqual(window, current) else { return nil }
-        return FinderAdapter(pid: pid, windowID: windowID, window: window, fileList: list, sourceApp: sourceApp)
+        let adapter = FinderAdapter(pid: pid, windowID: windowID, window: window, fileList: list, sourceApp: sourceApp)
+        guard let location = adapter.location(from: report) else { return nil }
+        return (adapter, location)
     }
 
     private static func focusedFileList(_ app: AXUIElement, window: AXUIElement) -> AXUIElement? {
@@ -67,6 +69,32 @@ final class FinderAdapter: FileWindowAdapter, @unchecked Sendable {
     }
 
     func readLocation() async -> FinderLocation? {
+        guard isActive(), let report = try? await Self.readReport(windowID: windowID) else { return nil }
+        return location(from: report)
+    }
+
+    private static func readReport(windowID: Int? = nil) async throws -> String {
+        let check = windowID.map { "if (id of w) is not \($0) then error \"Finder window changed\"" } ?? ""
+        return try await runScript("""
+        tell application "Finder"
+            set w to front Finder window
+            \(check)
+            set folderPath to ""
+            try
+                set folderPath to POSIX path of (target of w as alias)
+            end try
+            set report to (id of w as text) & (ASCII character 0) & folderPath & (ASCII character 0)
+            repeat with selectedItem in (get selection)
+                try
+                    set report to report & (POSIX path of (selectedItem as alias)) & (ASCII character 0)
+                end try
+            end repeat
+            return report
+        end tell
+        """)
+    }
+
+    private func location(from report: String) -> FinderLocation? {
         guard isActive(), FocusTracker.isFileListContainer(fileList), let windowFrame = OpenSavePanelAdapter.frame(window),
               var bounds = OpenSavePanelAdapter.frame(fileList) else { return nil }
         var ancestor = PlatformProbeSupport.element(fileList, kAXParentAttribute)
@@ -77,26 +105,10 @@ final class FinderAdapter: FileWindowAdapter, @unchecked Sendable {
         }
         bounds = bounds.intersection(windowFrame)
         guard !bounds.isEmpty, !bounds.isNull else { return nil }
-        let script = """
-        tell application "Finder"
-            if (id of front Finder window) is not \(windowID) then error "Finder window changed"
-            set folderPath to ""
-            try
-                set folderPath to POSIX path of (target of Finder window id \(windowID) as alias)
-            end try
-            set report to folderPath & (ASCII character 0)
-            repeat with selectedItem in (get selection)
-                try
-                    set report to report & (POSIX path of (selectedItem as alias)) & (ASCII character 0)
-                end try
-            end repeat
-            return report
-        end tell
-        """
-        guard let result = try? await Self.runScript(script), isActive() else { return nil }
-        let parts = result.split(separator: "\0", omittingEmptySubsequences: false).map(String.init)
-        let folder = parts.first.flatMap { $0.hasPrefix("/") ? URL(fileURLWithPath: $0).standardizedFileURL.path : nil }
-        let selected = parts.dropFirst().filter { $0.hasPrefix("/") }.map { URL(fileURLWithPath: $0).standardizedFileURL.path }
+        let parts = report.split(separator: "\0", omittingEmptySubsequences: false).map(String.init)
+        guard parts.count >= 2, Int(parts[0]) == windowID else { return nil }
+        let folder = parts[1].hasPrefix("/") ? URL(fileURLWithPath: parts[1]).standardizedFileURL.path : nil
+        let selected = parts.dropFirst(2).filter { $0.hasPrefix("/") }.map { URL(fileURLWithPath: $0).standardizedFileURL.path }
         let focus = PlatformProbeSupport.element(AXUIElementCreateSystemWide(), kAXFocusedUIElementAttribute)
         let listFocused = focus.map { OpenSavePanelAdapter.hasAncestor($0, window) && FocusTracker.hasFileListAncestor($0) } ?? false
         return FinderLocation(folder: folder, selectedPaths: selected, bounds: bounds, listFocused: listFocused)

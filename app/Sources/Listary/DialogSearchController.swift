@@ -25,6 +25,7 @@ final class DialogSearchController: NSObject, NSWindowDelegate, NSMenuDelegate {
     private var lastActiveIdentity: String?
     private var lastFrontPID: pid_t?
     private var lastFinderWindowHash: CFHashCode?
+    private var lastFinderLocationRevision: UInt64?
     private var finderWindowID: Int?
     private(set) var finderFolder: String?
     private var cachedListFocused = false
@@ -130,12 +131,16 @@ final class DialogSearchController: NSObject, NSWindowDelegate, NSMenuDelegate {
         if bundle == "com.apple.finder" {
             cachedDialogActive = false
             cachedListFocused = false
-            if lastFrontPID != pid || lastFinderWindowHash != focusTracker.snapshot.windowHash { pendingQuickSwitch = true }
+            let finderChanged = lastFrontPID != pid || lastFinderWindowHash != focusTracker.snapshot.windowHash
+            if finderChanged { pendingQuickSwitch = true }
             lastFinderWindowHash = focusTracker.snapshot.windowHash
             lastFrontPID = pid
             suppressedIdentity = nil
             lastActiveIdentity = nil
-            refreshFinder()
+            if finderChanged || lastFinderLocationRevision != focusTracker.finderLocationRevision {
+                lastFinderLocationRevision = focusTracker.finderLocationRevision
+                refreshFinder()
+            }
             scheduleHide()
             return
         }

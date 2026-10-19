@@ -94,9 +94,7 @@ final class FinderSearchController: NSObject, NSWindowDelegate, NSMenuDelegate {
         let previous = adapter
         refreshTask = Task { [weak self] in
             let result = await Task.detached(priority: .userInitiated) { () async -> (FinderAdapter, FinderLocation)? in
-                guard let adapter = await FinderAdapter.discover(pid: pid, sourceApp: name, reusing: previous),
-                      let location = await adapter.readLocation() else { return nil }
-                return (adapter, location)
+                await FinderAdapter.discover(pid: pid, sourceApp: name, reusing: previous)
             }.value
             guard let self, !Task.isCancelled else { return }
             self.refreshTask = nil
