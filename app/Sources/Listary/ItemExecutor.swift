@@ -150,7 +150,7 @@ final class ItemExecutor {
         case "shutdown", "reboot":
             let source = command == "shutdown" ? "tell application \"System Events\" to shut down"
                 : "tell application \"System Events\" to restart"
-            let result = await Task.detached { Self.runAppleScript(source) }.value
+            let result = await Self.runAppleScript(source)
             if let result { throw ItemExecutionError(message: result) }
         case "term":
             let folder = try currentDirectory(context)
@@ -288,11 +288,8 @@ final class ItemExecutor {
         }
     }
 
-    nonisolated private static func runAppleScript(_ source: String) -> String? {
-        guard let script = NSAppleScript(source: source) else { return "无法创建系统命令" }
-        var error: NSDictionary?
-        _ = script.executeAndReturnError(&error)
-        guard let error else { return nil }
-        return "系统命令未完成：\(error)"
+    nonisolated private static func runAppleScript(_ source: String) async -> String? {
+        do { _ = try await PlatformProbeSupport.runAppleScript(source); return nil }
+        catch { return "系统命令未完成：\(error.localizedDescription)" }
     }
 }
