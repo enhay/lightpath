@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 import Combine
+import QuickLookUI
 import ListaryCore
 
 @MainActor
@@ -36,7 +37,7 @@ final class FileSearchWindowController: NSWindowController, NSWindowDelegate {
         results.holdingPriority = .defaultLow
         split.addSplitViewItem(results)
         let preview = NSSplitViewItem(viewController: NSHostingController(rootView: FileSearchPreview(model: model.preview)))
-        preview.minimumThickness = 200; preview.maximumThickness = 400; preview.canCollapse = true
+        preview.minimumThickness = 200; preview.maximumThickness = 700; preview.canCollapse = true
         preview.holdingPriority = NSLayoutConstraint.Priority(260)
         preview.isCollapsed = !model.previewEnabled
         split.addSplitViewItem(preview); previewItem = preview
@@ -61,8 +62,8 @@ final class FileSearchWindowController: NSWindowController, NSWindowDelegate {
                 DispatchQueue.main.async { [weak self] in
                     guard let self, self.model.previewEnabled else { return }
                     self.window?.contentView?.layoutSubtreeIfNeeded()
-                    if self.split.splitView.bounds.width > 600 {
-                        self.split.splitView.setPosition(self.split.splitView.bounds.width - 280 - self.split.splitView.dividerThickness, ofDividerAt: 1)
+                    if self.split.splitView.bounds.width > 740 {
+                        self.split.splitView.setPosition(self.split.splitView.bounds.width - 420 - self.split.splitView.dividerThickness, ofDividerAt: 1)
                     }
                 }
             }
@@ -260,7 +261,25 @@ private struct FileSearchPreview: View {
     @ObservedObject var model: PreviewModel
     var body: some View {
         GeometryReader { geometry in
-            if let item = model.item {
+            if let item = model.item, item.kind == .file, item.isPathItem {
+                VStack(alignment: .leading, spacing: 0) {
+                    QuickLookPreview(url: URL(fileURLWithPath: item.target)).id(item.target)
+                    Rectangle().fill(ThemeToken.standaloneBorder.color).frame(height: 1)
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(item.title).font(.system(size: 15, weight: .medium)).lineLimit(2)
+                            .frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled).help(item.title)
+                        Text(item.target).font(.system(size: 12)).lineLimit(2).truncationMode(.middle)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .foregroundColor(ThemeToken.standaloneGridSecondary.color).textSelection(.enabled).help(item.target)
+                        Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 4) {
+                            row(L10n.fileSize, model.fileSize ?? "—")
+                            row(L10n.created, model.created.map { $0.formatted(date: .numeric, time: .shortened) } ?? "—")
+                            row(L10n.modified, model.modified.map { $0.formatted(date: .numeric, time: .shortened) } ?? "—")
+                        }.padding(.top, 4)
+                        if let error = model.errorMessage { Text(error).font(.system(size: 12)).foregroundColor(ThemeToken.standaloneGridSecondary.color) }
+                    }.padding(16)
+                }
+            } else if let item = model.item {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 12) {
                         if let image = model.image {
@@ -293,6 +312,28 @@ private struct FileSearchPreview: View {
             Text(value).font(.system(size: 13)).textSelection(.enabled)
         }
     }
+    private func row(_ name: String, _ value: String) -> some View {
+        GridRow {
+            Text(name).font(.system(size: 12)).foregroundColor(ThemeToken.standaloneHeaderForeground.color)
+            Text(value).font(.system(size: 12)).lineLimit(1).textSelection(.enabled)
+        }
+    }
+}
+
+/// System Quick Look rendering, so documents keep their layout and media stays playable.
+/// Callers give each file its own view identity: swapping the item of a live QLPreviewView between
+/// file types raises a KVO exception inside QuickLookUI when its scrollers are rebuilt.
+private struct QuickLookPreview: NSViewRepresentable {
+    let url: URL
+    func makeNSView(context: Context) -> QLPreviewView {
+        let view: QLPreviewView = QLPreviewView(frame: .zero, style: .normal)
+        view.shouldCloseWithWindow = false
+        view.previewItem = url as NSURL
+        return view
+    }
+    func updateNSView(_ view: QLPreviewView, context: Context) {}
+    // A view torn down while its window stays open is never closed by the window.
+    static func dismantleNSView(_ view: QLPreviewView, coordinator: ()) { view.close() }
 }
 
 private struct FileSearchInput: NSViewRepresentable {

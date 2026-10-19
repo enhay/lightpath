@@ -17,7 +17,7 @@ final class LauncherFileResultsModel: ObservableObject {
     @Published private(set) var ascending = true
     @Published var previewEnabled = false { didSet { updatePreview() } }
     @Published private(set) var selectedID: String?
-    let preview = PreviewModel()
+    let preview = PreviewModel(generatesThumbnails: false)
     var focusInput: (() -> Void)?
     var focusResults: (() -> Void)?
     var items: [SearchItem] { rows.map(\.item) }
