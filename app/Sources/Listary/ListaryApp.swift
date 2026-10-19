@@ -224,7 +224,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             return currentPath & (ASCII character 0) & selectedPath
         end tell
         """
-        let report = await Task.detached { PlatformProbeSupport.appleScript(source) }.value
+        let report = await PlatformProbeSupport.appleScript(source)
         let parts = report.split(separator: "\0", maxSplits: 1, omittingEmptySubsequences: false)
         guard parts.count == 2, parts[0].hasPrefix("/") else { return ExecutionContext() }
         return ExecutionContext(currentFolder: String(parts[0]), selectedFile: parts[1].isEmpty ? nil : String(parts[1]))

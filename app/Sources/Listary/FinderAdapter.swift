@@ -21,14 +21,14 @@ final class FinderAdapter: FileWindowAdapter, @unchecked Sendable {
         self.pid = pid; self.windowID = windowID; self.window = window; self.fileList = fileList; self.sourceApp = sourceApp
     }
 
-    static func discover(pid: pid_t, sourceApp: String, reusing previous: FinderAdapter? = nil) -> FinderAdapter? {
+    static func discover(pid: pid_t, sourceApp: String, reusing previous: FinderAdapter? = nil) async -> FinderAdapter? {
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, 0.2)
         // This runs after every click and key release in Finder. A full window scan costs about 150 ms of
         // Finder's main thread, so the focus chain and the previous list are tried first.
         guard let window = PlatformProbeSupport.element(app, kAXFocusedWindowAttribute),
               OpenSavePanelAdapter.string(window, kAXIdentifierAttribute) == "FinderWindow",
-              let id = try? runScript("tell application \"Finder\" to return id of front Finder window as text"),
+              let id = try? await runScript("tell application \"Finder\" to return id of front Finder window as text"),
               let windowID = Int(id),
               let list = focusedFileList(app, window: window)
                 ?? reusableFileList(previous, window: window, windowID: windowID)
@@ -66,7 +66,7 @@ final class FinderAdapter: FileWindowAdapter, @unchecked Sendable {
         return true
     }
 
-    func readLocation() -> FinderLocation? {
+    func readLocation() async -> FinderLocation? {
         guard isActive(), FocusTracker.isFileListContainer(fileList), let windowFrame = OpenSavePanelAdapter.frame(window),
               var bounds = OpenSavePanelAdapter.frame(fileList) else { return nil }
         var ancestor = PlatformProbeSupport.element(fileList, kAXParentAttribute)
@@ -93,7 +93,7 @@ final class FinderAdapter: FileWindowAdapter, @unchecked Sendable {
             return report
         end tell
         """
-        guard let result = try? Self.runScript(script), isActive() else { return nil }
+        guard let result = try? await Self.runScript(script), isActive() else { return nil }
         let parts = result.split(separator: "\0", omittingEmptySubsequences: false).map(String.init)
         let folder = parts.first.flatMap { $0.hasPrefix("/") ? URL(fileURLWithPath: $0).standardizedFileURL.path : nil }
         let selected = parts.dropFirst().filter { $0.hasPrefix("/") }.map { URL(fileURLWithPath: $0).standardizedFileURL.path }
@@ -122,7 +122,7 @@ final class FinderAdapter: FileWindowAdapter, @unchecked Sendable {
     }
 
     func getCurrentFolder() async throws -> String? {
-        await Task.detached { self.readLocation()?.folder }.value
+        await Task.detached { await self.readLocation()?.folder }.value
     }
 
     func getTabs() async throws -> [FileWindowTab] {
@@ -131,7 +131,7 @@ final class FinderAdapter: FileWindowAdapter, @unchecked Sendable {
 
     static func openedFolders() async throws -> [FileWindowTab] {
         try await Task.detached {
-            let report = try Self.runScript("""
+            let report = try await Self.runScript("""
             tell application "Finder"
                 set windowList to get Finder windows
                 set report to ""
@@ -207,7 +207,7 @@ final class FinderAdapter: FileWindowAdapter, @unchecked Sendable {
             end tell
             """
             try Task.checkCancellation()
-            let actual = try Self.runScript(script).split(separator: "\0").map { URL(fileURLWithPath: String($0)).standardizedFileURL.path }
+            let actual = try await Self.runScript(script).split(separator: "\0").map { URL(fileURLWithPath: String($0)).standardizedFileURL.path }
             guard actual.first == URL(fileURLWithPath: path).resolvingSymlinksInPath().path else {
                 throw ItemExecutionError(message: "Finder 未返回目标文件夹")
             }
@@ -218,11 +218,7 @@ final class FinderAdapter: FileWindowAdapter, @unchecked Sendable {
         try await withTaskCancellationHandler(operation: { try await operation.value }, onCancel: { operation.cancel() })
     }
 
-    private static func runScript(_ source: String) throws -> String {
-        guard let script = NSAppleScript(source: source) else { throw ItemExecutionError(message: "无法创建 Finder 命令") }
-        var error: NSDictionary?
-        let result = script.executeAndReturnError(&error)
-        if let error { throw ItemExecutionError(message: error[NSAppleScript.errorMessage] as? String ?? "Finder 命令执行失败") }
-        return result.stringValue ?? ""
+    private static func runScript(_ source: String) async throws -> String {
+        try await PlatformProbeSupport.runAppleScript(source)
     }
 }

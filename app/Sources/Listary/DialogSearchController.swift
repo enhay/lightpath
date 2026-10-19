@@ -18,6 +18,7 @@ final class DialogSearchController: NSObject, NSWindowDelegate, NSMenuDelegate {
     private var needsRefresh = false
     private var hideTask: Task<Void, Never>?
     private var finderTask: Task<Void, Never>?
+    private var needsFinderRefresh = false
     private var knownPanels: [String: OpenSavePanelAdapter] = [:]
     private var pendingQuickSwitch = false
     private var automaticSwitchPending = false
@@ -223,17 +224,23 @@ final class DialogSearchController: NSObject, NSWindowDelegate, NSMenuDelegate {
     }
 
     private func refreshFinder() {
-        finderTask?.cancel()
+        guard finderTask == nil else { needsFinderRefresh = true; return }
         finderTask = Task { [weak self] in
-            let result = await Task.detached { Self.readFinderFolder(windowID: nil) }.value
-            guard let self, !Task.isCancelled, NSWorkspace.shared.frontmostApplication?.bundleIdentifier == "com.apple.finder" else { return }
+            let result = await Self.readFinderFolder(windowID: nil)
+            guard let self else { return }
+            self.finderTask = nil
+            guard !Task.isCancelled, self.running else { return }
+            let refreshAgain = self.needsFinderRefresh
+            self.needsFinderRefresh = false
+            guard NSWorkspace.shared.frontmostApplication?.bundleIdentifier == "com.apple.finder" else { return }
             self.finderWindowID = result?.id
             self.finderFolder = result?.path
             self.model.refreshResults()
+            if refreshAgain { self.refreshFinder() }
         }
     }
 
-    nonisolated private static func readFinderFolder(windowID: Int?) -> (id: Int, path: String)? {
+    nonisolated private static func readFinderFolder(windowID: Int?) async -> (id: Int, path: String)? {
         let target = windowID.map { "Finder window id \($0)" } ?? "front Finder window"
         let script = """
         tell application "Finder"
@@ -242,7 +249,7 @@ final class DialogSearchController: NSObject, NSWindowDelegate, NSMenuDelegate {
             return (id of w as text) & (ASCII character 0) & (POSIX path of (target of w as alias))
         end tell
         """
-        let result = PlatformProbeSupport.appleScript(script).split(separator: "\0", maxSplits: 1)
+        let result = await PlatformProbeSupport.appleScript(script).split(separator: "\0", maxSplits: 1)
         guard result.count == 2, let id = Int(result[0]), result[1].hasPrefix("/") else { return nil }
         return (id, URL(fileURLWithPath: String(result[1])).standardizedFileURL.path)
     }
@@ -259,7 +266,7 @@ final class DialogSearchController: NSObject, NSWindowDelegate, NSMenuDelegate {
                 self.refresh()
             }
             let windowID = self.finderWindowID
-            let latest = await Task.detached { Self.readFinderFolder(windowID: windowID) }.value
+            let latest = await Self.readFinderFolder(windowID: windowID)
             guard self.adapter?.identity == identity else { return }
             guard let latest else { self.model.reportError("最近的 Finder 窗口没有可用的文件夹"); return }
             self.finderWindowID = latest.id

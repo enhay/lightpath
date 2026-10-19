@@ -93,9 +93,9 @@ final class FinderSearchController: NSObject, NSWindowDelegate, NSMenuDelegate {
         let name = front.localizedName ?? "Finder"
         let previous = adapter
         refreshTask = Task { [weak self] in
-            let result = await Task.detached(priority: .userInitiated) { () -> (FinderAdapter, FinderLocation)? in
-                guard let adapter = FinderAdapter.discover(pid: pid, sourceApp: name, reusing: previous),
-                      let location = adapter.readLocation() else { return nil }
+            let result = await Task.detached(priority: .userInitiated) { () async -> (FinderAdapter, FinderLocation)? in
+                guard let adapter = await FinderAdapter.discover(pid: pid, sourceApp: name, reusing: previous),
+                      let location = await adapter.readLocation() else { return nil }
                 return (adapter, location)
             }.value
             guard let self, !Task.isCancelled else { return }
@@ -132,7 +132,7 @@ final class FinderSearchController: NSObject, NSWindowDelegate, NSMenuDelegate {
 
     func executionContext() async -> ExecutionContext {
         guard let adapter = executionTarget ?? adapter else { return ExecutionContext() }
-        let fresh = await Task.detached { adapter.readLocation() }.value
+        let fresh = await Task.detached { await adapter.readLocation() }.value
         return ExecutionContext(currentFolder: fresh?.folder, selectedFile: fresh?.selectedPaths.first,
                                 navigateFolder: { [weak self] path in
             guard let self else { throw ItemExecutionError(message: "文件窗口已关闭") }
@@ -223,7 +223,7 @@ final class FinderSearchController: NSObject, NSWindowDelegate, NSMenuDelegate {
 
     private func executeAction(_ action: CommandDefinition, in adapter: FinderAdapter) {
         Task { [weak self] in
-            let fresh = await Task.detached { adapter.readLocation() }.value
+            let fresh = await Task.detached { await adapter.readLocation() }.value
             guard let self, let path = fresh?.selectedPaths.first, self.adapter?.windowID == adapter.windowID else { return }
             let directory = await Task.detached { (try? URL(fileURLWithPath: path).resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true }.value
             self.executionTarget = adapter
