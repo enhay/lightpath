@@ -264,7 +264,14 @@ final class DialogSearchController: NSObject, NSWindowDelegate, NSMenuDelegate {
             guard let latest else { self.model.reportError("最近的 Finder 窗口没有可用的文件夹"); return }
             self.finderWindowID = latest.id
             self.finderFolder = latest.path
-            self.model.executeMenuItem(Self.pathItem(latest.path, isFolder: true))
+            if automatically {
+                // Returning from Finder updates the dialog without dismissing its search bar.
+                do { try await self.navigate(latest.path, isFolder: true) }
+                catch is CancellationError { }
+                catch { self.model.reportError(error.localizedDescription) }
+            } else {
+                self.model.executeMenuItem(Self.pathItem(latest.path, isFolder: true))
+            }
         }
     }
 
