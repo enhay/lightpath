@@ -62,13 +62,14 @@ struct LauncherView: View {
                 Text(title)
                     .font(.system(size: 20))
                     .foregroundColor(ThemeToken.foregroundLabel.color)
-                    .lineLimit(1).frame(maxWidth: 180).padding(.horizontal, 10)
+                    .lineLimit(1).frame(maxWidth: 180).fixedSize(horizontal: true, vertical: false)
+                    .padding(.horizontal, 10)
                 Rectangle().fill(ThemeToken.divider.color).frame(width: 1, height: 30)
             }
             LauncherInput(model: model)
                 .frame(height: 34).padding(.leading, model.modeTitle == nil ? 20 : 10)
                 .padding(.trailing, 10)
-            LauncherLogo(searching: model.isSearching)
+            SearchLogo(searching: model.isSearching)
                 .frame(width: 32, height: 32)
                 .overlay(LauncherDragHandle())
                 .padding(.leading, 14).padding(.trailing, 18)
@@ -191,6 +192,41 @@ private struct LauncherResultRow: View {
                 .resizable().scaledToFit().padding(3)
                 .foregroundColor((selected ? ThemeToken.highlightForegroundPrimary : .foregroundPrimary).color)
         }
+    }
+}
+
+struct SearchLogo: View {
+    let searching: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var pulsing = false
+
+    var body: some View {
+        GeometryReader { geometry in
+            ZStack {
+                Path { path in
+                    path.addEllipse(in: CGRect(x: 3, y: 3, width: 20, height: 20))
+                    path.move(to: CGPoint(x: 20.5, y: 20.5))
+                    path.addLine(to: CGPoint(x: 29, y: 29))
+                }.stroke(ThemeToken.primaryAccent.color, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
+                Path { path in
+                    path.move(to: CGPoint(x: 14.2, y: 7.8))
+                    path.addLine(to: CGPoint(x: 9.8, y: 13.8))
+                    path.addLine(to: CGPoint(x: 12.8, y: 13.8))
+                    path.addLine(to: CGPoint(x: 11.8, y: 18.2))
+                    path.addLine(to: CGPoint(x: 16.2, y: 12.2))
+                    path.addLine(to: CGPoint(x: 13.2, y: 12.2))
+                    path.closeSubpath()
+                }.fill(ThemeToken.logoLightning.color)
+                    .opacity(pulsing && !reduceMotion ? 0.4 : 1)
+                    .animation(pulsing && !reduceMotion ? .easeInOut(duration: 0.65).repeatForever(autoreverses: true) : .default,
+                               value: pulsing && !reduceMotion)
+            }
+            .frame(width: 32, height: 32)
+            .scaleEffect(min(geometry.size.width, geometry.size.height) / 32)
+            .position(x: geometry.size.width / 2, y: geometry.size.height / 2)
+        }
+        .onAppear { pulsing = searching }
+        .onChange(of: searching) { _, value in pulsing = value }
     }
 }
 
