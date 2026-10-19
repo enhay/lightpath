@@ -19,6 +19,10 @@ final class PreviewModel: ObservableObject {
     private var generation = 0
     private var request: QLThumbnailGenerator.Request?
     private var metadataTask: Task<Void, Never>?
+    /// The file search column renders file content itself, so it only needs icons.
+    private let generatesThumbnails: Bool
+
+    init(generatesThumbnails: Bool = true) { self.generatesThumbnails = generatesThumbnails }
 
     func load(_ next: SearchItem?) {
         if item?.id == next?.id, item?.kind == next?.kind, item?.target == next?.target { return }
@@ -51,6 +55,7 @@ final class PreviewModel: ObservableObject {
                 self.errorMessage = "无法读取文件属性：\(error.localizedDescription)"
             }
         }
+        guard generatesThumbnails else { return }
         let request = QLThumbnailGenerator.Request(fileAt: URL(fileURLWithPath: path),
             size: CGSize(width: 252, height: 180), scale: NSScreen.main?.backingScaleFactor ?? 2, representationTypes: .all)
         self.request = request
