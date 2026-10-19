@@ -4,9 +4,6 @@ import Carbon
 
 struct EventMonitorSnapshot {
     var isRunning = false
-    var keyDownCount = 0
-    var flagsChangedCount = 0
-    var mouseDownCount = 0
 }
 
 @MainActor
@@ -17,8 +14,6 @@ final class GlobalEventMonitor {
 
     private(set) var snapshot = EventMonitorSnapshot()
     var dialogInterceptor: ((CGEventType, CGEvent) -> Bool)?
-    var diagnosticObserver: ((CGEventType, CGEvent) -> Void)?
-    var diagnosticInterceptor: ((CGEventType, CGEvent) -> Bool)?
     var onDoubleCommand: (() -> Void)?
     var onEscape: (() -> Bool)?
     private let focusTracker: FocusTracker
@@ -107,15 +102,7 @@ final class GlobalEventMonitor {
             resetGesture()
             return true
         }
-        switch type {
-        case .keyDown: snapshot.keyDownCount += 1
-        case .flagsChanged: snapshot.flagsChangedCount += 1
-        case .leftMouseDown, .rightMouseDown, .otherMouseDown: snapshot.mouseDownCount += 1
-        default: break
-        }
-        diagnosticObserver?(type, event)
         if dialogInterceptor?(type, event) == true { resetGesture(); return false }
-        if diagnosticInterceptor?(type, event) == true { resetGesture(); return false }
         let keyCode = UInt16(truncatingIfNeeded: event.getIntegerValueField(.keyboardEventKeycode))
         if type == .keyUp, heldLauncherKey == keyCode {
             heldLauncherKey = nil

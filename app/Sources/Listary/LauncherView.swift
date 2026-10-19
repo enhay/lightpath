@@ -200,23 +200,51 @@ struct SearchLogo: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var pulsing = false
 
+    private static var magnifierPath: Path {
+        Path { path in
+            path.addEllipse(in: CGRect(x: 3, y: 3, width: 20, height: 20))
+            path.move(to: CGPoint(x: 20.5, y: 20.5))
+            path.addLine(to: CGPoint(x: 29, y: 29))
+        }
+    }
+
+    private static var lightningPath: Path {
+        Path { path in
+            path.move(to: CGPoint(x: 14.2, y: 7.8))
+            path.addLine(to: CGPoint(x: 9.8, y: 13.8))
+            path.addLine(to: CGPoint(x: 12.8, y: 13.8))
+            path.addLine(to: CGPoint(x: 11.8, y: 18.2))
+            path.addLine(to: CGPoint(x: 16.2, y: 12.2))
+            path.addLine(to: CGPoint(x: 13.2, y: 12.2))
+            path.closeSubpath()
+        }
+    }
+
+    static let menuBarImage: NSImage = {
+        let magnifier = magnifierPath.cgPath, lightning = lightningPath.cgPath
+        let image = NSImage(size: NSSize(width: 18, height: 18), flipped: true) { bounds in
+            guard let context = NSGraphicsContext.current?.cgContext else { return false }
+            context.scaleBy(x: bounds.width / 32, y: bounds.height / 32)
+            context.setStrokeColor(NSColor.black.cgColor)
+            context.setLineWidth(2.5)
+            context.setLineCap(.round)
+            context.addPath(magnifier)
+            context.strokePath()
+            context.setFillColor(NSColor.black.cgColor)
+            context.addPath(lightning)
+            context.fillPath()
+            return true
+        }
+        image.isTemplate = true
+        image.accessibilityDescription = "Listary"
+        return image
+    }()
+
     var body: some View {
         GeometryReader { geometry in
             ZStack {
-                Path { path in
-                    path.addEllipse(in: CGRect(x: 3, y: 3, width: 20, height: 20))
-                    path.move(to: CGPoint(x: 20.5, y: 20.5))
-                    path.addLine(to: CGPoint(x: 29, y: 29))
-                }.stroke(ThemeToken.primaryAccent.color, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
-                Path { path in
-                    path.move(to: CGPoint(x: 14.2, y: 7.8))
-                    path.addLine(to: CGPoint(x: 9.8, y: 13.8))
-                    path.addLine(to: CGPoint(x: 12.8, y: 13.8))
-                    path.addLine(to: CGPoint(x: 11.8, y: 18.2))
-                    path.addLine(to: CGPoint(x: 16.2, y: 12.2))
-                    path.addLine(to: CGPoint(x: 13.2, y: 12.2))
-                    path.closeSubpath()
-                }.fill(ThemeToken.logoLightning.color)
+                Self.magnifierPath.stroke(ThemeToken.primaryAccent.color, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
+                Self.lightningPath.fill(ThemeToken.logoLightning.color)
                     .opacity(pulsing && !reduceMotion ? 0.4 : 1)
                     .animation(pulsing && !reduceMotion ? .easeInOut(duration: 0.65).repeatForever(autoreverses: true) : .default,
                                value: pulsing && !reduceMotion)

@@ -310,9 +310,9 @@ private struct PermissionContent: View {
             }
             VStack(alignment: .leading, spacing: 4) {
                 Text("\(L10n.inputMonitoring)：\(state.inputMonitoring ? L10n.granted : L10n.notGranted)")
-                Text(L10n.inputMonitoringPending).font(.system(size: 12))
+                Text(L10n.inputMonitoringExplanation).font(.system(size: 12))
                 if state.accessibility && !state.eventTapRunning {
-                    Text("键盘监听未建立，请打开菜单中的平台验证。").font(.system(size: 12))
+                    Text("快捷键暂不可用，请在系统设置中重新开启 Listary 的辅助功能权限。").font(.system(size: 12))
                 }
             }
             .foregroundColor(ThemeToken.foregroundSecondary.color)
