@@ -16,7 +16,7 @@ enum AppTheme: String, CaseIterable {
 // Values are from docs/design-rules.md. Views only refer to these semantic tokens.
 enum ThemeToken {
     case primaryAccent, foregroundPrimary, foregroundSecondary, foregroundCue
-    case iconSecondary, border, solidBackground, standaloneBackground, clear
+    case iconSecondary, logoLightning, border, solidBackground, standaloneBackground, clear
     case divider, foregroundLabel, foregroundHotkey, backgroundLabel, highlightBackground
     case highlightForegroundPrimary, highlightForegroundSecondary, hoverBackground
     case previewBackground, previewPrimary, previewSecondary, previewDivider
@@ -33,6 +33,7 @@ enum ThemeToken {
             case .foregroundSecondary: return Self.rgb(dark ? 0xFFFFFF : 0x000000, alpha: dark ? 0.6 : 136.0 / 255)
             case .foregroundCue: return Self.rgb(dark ? 0xFFFFFF : 0x000000, alpha: (dark ? 0.4 : 80.0 / 255) * 0.8)
             case .iconSecondary: return Self.rgb(dark ? 0xEEEEEE : 0xCCCCCC, alpha: dark ? 0.9 : 1)
+            case .logoLightning: return Self.rgb(0xF2B183)
             case .border: return Self.rgb(0x757575, alpha: 0.2)
             case .solidBackground: return Self.rgb(dark ? 0x161C24 : 0xF5F8FC)
             case .standaloneBackground: return Self.rgb(dark ? 0x202020 : 0xEAF0F8)

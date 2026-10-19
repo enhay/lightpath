@@ -103,7 +103,8 @@ private struct FileSearchHeader: View {
     var body: some View {
         HStack(spacing: 12) {
             FileSearchInput(model: model)
-            LauncherLogo(searching: model.isSearching).frame(width: 24, height: 24)
+            SearchLogo(searching: model.isSearching).frame(width: 24, height: 24)
+                .accessibilityHidden(true)
         }
         .padding(.horizontal, 16).frame(height: 44)
         .background(ThemeToken.standaloneSearchBackground.color)
@@ -342,6 +343,8 @@ private struct FileSearchInput: NSViewRepresentable {
     func makeNSView(context: Context) -> NSSearchField {
         let field = NSSearchField()
         field.isBordered = false; field.drawsBackground = false; field.focusRingType = .none
+        // The header already has a search logo; leave the placeholder's leading edge clear.
+        (field.cell as? NSSearchFieldCell)?.searchButtonCell = nil
         field.font = .systemFont(ofSize: 14); field.textColor = ThemeToken.standaloneForeground.nsColor
         field.placeholderString = "搜索文件"; field.delegate = context.coordinator
         field.stringValue = model.query
