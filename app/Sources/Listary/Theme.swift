@@ -104,6 +104,5 @@ enum L10n {
     static let grant = "去授权"
     static let permissionExplanation = "允许 Listary 读取当前窗口并响应双击 ⌘。授权后会自动启用，无需重启。"
     static let inputMonitoring = "输入监控"
-    static let inputMonitoringPending = "是否需要此权限，待平台验证确认"
-    static let platformDiagnostics = "平台验证"
+    static let inputMonitoringExplanation = "快捷键使用辅助功能权限，无需另行开启输入监控。"
 }

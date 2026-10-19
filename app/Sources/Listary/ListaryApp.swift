@@ -54,9 +54,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                                       focusTracker: focusTracker, openConfiguration: { [weak self] in self?.openConfiguration() })
     }()
     private let permissionWindow = PermissionWindow()
-    private lazy var diagnostics = PlatformDiagnostics(eventMonitor: eventMonitor,
-                                                       focusTracker: focusTracker,
-                                                       showLauncher: { [weak self] in self?.windows.showLauncher() })
     private var statusItem: NSStatusItem?
     private var statusAppearance: (warning: Bool, toolTip: String)?
     private var permissionTimer: Timer?
@@ -148,13 +145,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         } else {
             let hotkey = configuration.value.hotkeys.launcher
             let hint = hotkey.lowercased() == "doublecommand" ? "双击 ⌘" : hotkey
-            toolTip = warning ? "Listary：打开菜单查看权限和平台验证" : "Listary — \(hint)"
+            toolTip = warning ? "Listary：打开菜单查看权限" : "Listary — \(hint)"
         }
         // This runs every second; redraw the menu bar item only when its state changes.
         guard let button = statusItem?.button, statusAppearance?.warning != warning || statusAppearance?.toolTip != toolTip else { return }
         statusAppearance = (warning, toolTip)
-        button.image = NSImage(systemSymbolName: warning ? "exclamationmark.triangle" : "magnifyingglass",
-                               accessibilityDescription: warning ? "Listary：打开菜单查看问题" : "Listary")
+        button.image = warning
+            ? NSImage(systemSymbolName: "exclamationmark.triangle", accessibilityDescription: "Listary：打开菜单查看问题")
+            : SearchLogo.menuBarImage
         button.toolTip = toolTip
     }
 
@@ -185,9 +183,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         menu.addItem(.separator())
         add(L10n.permissions, action: #selector(showPermissions), to: menu)
-        let diagnosticItem = NSMenuItem(title: L10n.platformDiagnostics, action: nil, keyEquivalent: "")
-        diagnosticItem.submenu = diagnostics.makeMenu()
-        menu.addItem(diagnosticItem)
         let version = NSMenuItem(title: "Listary \(coreVersion())", action: nil, keyEquivalent: "")
         version.isEnabled = false
         menu.addItem(version)
