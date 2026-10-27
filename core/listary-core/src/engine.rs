@@ -233,6 +233,8 @@ impl SearchEngine {
         };
         drop(previous);
         for visit in path_history {
+            // Visits outlive their files; only existing paths can be recalled as search results.
+            if !std::path::Path::new(&visit.path).exists() { continue; }
             let name = std::path::Path::new(&visit.path).file_name().and_then(|name| name.to_str()).unwrap_or("/").to_owned();
             request.candidates.insert(visit.path.clone(), Candidate {
                 path: visit.path, name, is_folder: visit.is_folder, content_types: Vec::new(),
@@ -591,6 +593,49 @@ fn url_target(query: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Recalling Finder/dialog history must not resurrect deleted paths after a new search.
+    #[test]
+    fn path_history_search_skips_deleted_files_and_folders() {
+        let directory = std::env::temp_dir().join(format!("listary-history-{}-{}", std::process::id(),
+            SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()));
+        let file = directory.join("license.jpeg");
+        let folder = directory.join("license-folder");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(&file, b"license").unwrap();
+        let engine = SearchEngine::new(directory.to_str().unwrap().to_owned()).unwrap();
+        for (path, is_folder) in [(&file, false), (&folder, true)] {
+            engine.record_path_visit(path.to_str().unwrap().to_owned(), is_folder, "com.apple.finder".into()).unwrap();
+        }
+        let contexts = [SearchContext::Launcher, SearchContext::FileSearch, SearchContext::Dialog, SearchContext::FileManager];
+        let session = engine.open_session();
+        let mut query_id = 0;
+        for expected in [2, 0, 2] {
+            for context in &contexts {
+                query_id += 1;
+                engine.search(session, query_id, "license".into(), context.clone());
+                let results = engine.get_search_results(session, query_id, 0, 50);
+                assert_eq!(results.total, expected);
+                let paths: HashSet<_> = results.items.iter().map(|item| item.target.as_str()).collect();
+                let expected_paths: HashSet<_> = if expected == 0 { HashSet::new() }
+                    else { [file.to_str().unwrap(), folder.to_str().unwrap()].into_iter().collect() };
+                assert_eq!(paths, expected_paths);
+                if matches!(context, SearchContext::FileSearch) {
+                    let results = engine.get_file_search_results(session, query_id, 0, 50);
+                    assert_eq!(results.total, u64::from(expected));
+                    assert_eq!(results.rows.iter().map(|row| row.item.target.as_str()).collect::<HashSet<_>>(), expected_paths);
+                }
+            }
+            if expected == 0 {
+                std::fs::create_dir(&folder).unwrap();
+                std::fs::write(&file, b"license").unwrap();
+            } else {
+                std::fs::remove_file(&file).unwrap();
+                std::fs::remove_dir(&folder).unwrap();
+            }
+        }
+        std::fs::remove_dir_all(directory).unwrap();
+    }
 
     // App-index refreshes must preserve selection learning over a stronger name score.
     #[test]
