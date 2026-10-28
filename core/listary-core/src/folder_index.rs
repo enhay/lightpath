@@ -1,7 +1,7 @@
 use crate::files::{normalize_path, within, FileConfig, IndexedMatch, IndexedNameMatcher};
 use crate::matcher::letter_mask;
 use crate::query::ParsedQuery;
-use crate::{Candidate, FileSearchOptions, FileSearchSort, FolderIndexConfig, FolderIndexEvent, FolderIndexStatus, PriorityLevel, SearchError};
+use crate::{Candidate, FileSearchOptions, FolderIndexConfig, FolderIndexEvent, FolderIndexStatus, PriorityLevel, SearchError};
 use memmap2::{Mmap, MmapOptions};
 use rayon::prelude::*;
 use rkyv::{Archive, Deserialize, Serialize};
@@ -28,8 +28,6 @@ const DROPPED: u32 = 2 | 4 | 8;
 const HISTORY_DONE: u32 = 16;
 const ROOT_CHANGED: u32 = 32;
 const MOUNT_CHANGED: u32 = 64 | 128;
-// TODO(zhaohua): the file search window cannot page past this many index matches; page inside the
-// index if a query ever needs more of them.
 const RESULT_LIMIT: usize = 2000;
 const QUERY_CHUNK: usize = 16384;
 
@@ -410,8 +408,8 @@ impl FolderIndex {
         Ok(self.status_locked(&state))
     }
 
-    /// Returns the best `RESULT_LIMIT` matches in the order the caller will sort by, plus every
-    /// match in `history`, whose ranking comes from execution history rather than the engine score.
+    /// File search windows page through all matches. Other contexts retain the best
+    /// `RESULT_LIMIT` matches plus history matches, which have their own ranking.
     pub fn query(&self, query: &ParsedQuery, files: &FileConfig, options: Option<&FileSearchOptions>, history: &HashSet<String>,
         now: i64, cancelled: &AtomicBool) -> (u64, Vec<(Candidate, IndexedMatch)>) {
         let (generation, table) = {
@@ -452,21 +450,9 @@ impl FolderIndex {
         let Some(chunks) = chunks else { return (generation, Vec::new()); };
         let (mut kept, mut ranked) = (Vec::new(), Vec::new());
         for (chunk_kept, chunk_ranked) in chunks { kept.extend(chunk_kept); ranked.extend(chunk_ranked); }
-        if ranked.len() > RESULT_LIMIT {
-            let sort = options.map_or(FileSearchSort::Relevance, |options| options.sort);
-            let ascending = options.is_some_and(|options| options.ascending);
-            let directed = |order: std::cmp::Ordering| if ascending { order } else { order.reverse() };
+        if options.is_none() && ranked.len() > RESULT_LIMIT {
             ranked.select_nth_unstable_by(RESULT_LIMIT - 1, |left, right| {
-                let order = match sort {
-                    FileSearchSort::Relevance => right.2.cmp(&left.2),
-                    FileSearchSort::Name => directed(left.0.name.to_lowercase().cmp(&right.0.name.to_lowercase())),
-                    // Undated entries sort last in either direction, as the window does.
-                    FileSearchSort::Modified => match (left.0.modified_at, right.0.modified_at) {
-                        (Some(left), Some(right)) => directed(left.cmp(&right)),
-                        (left, right) => left.is_none().cmp(&right.is_none()),
-                    },
-                };
-                order.then_with(|| left.0.path.cmp(&right.0.path))
+                right.2.cmp(&left.2).then_with(|| left.0.path.cmp(&right.0.path))
             });
             ranked.truncate(RESULT_LIMIT);
         }
@@ -648,3 +634,30 @@ fn metadata_hidden(metadata: &std::fs::Metadata) -> bool {
 
 #[cfg(not(target_os = "macos"))]
 fn metadata_hidden(_: &std::fs::Metadata) -> bool { false }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Later candidate-selection optimizations must preserve every match for window pagination.
+    #[test]
+    fn file_search_window_retains_all_index_matches() {
+        let index = FolderIndex::new("/tmp/listary-window-index-test");
+        let mut snapshot = Snapshot::new(String::new(), 0);
+        let root = snapshot.push(ROOT, "/reports", DIRECTORY, 0).unwrap();
+        let expected: HashSet<_> = (0..3072).map(|number| {
+            let name = format!("风控报告-{number}.pdf");
+            snapshot.push(root, &name, 0, 0).unwrap();
+            format!("/reports/{name}")
+        }).collect();
+        snapshot.push(root, "说明.txt", 0, 0).unwrap();
+        index.state.lock().unwrap().table = Some(Arc::new(Table::Owned(snapshot)));
+        let files = FileConfig::empty();
+        let options = FileSearchOptions::default();
+        for text in [".pdf", "风控 .pdf"] {
+            let (_, matches) = index.query(&crate::query::parse(text), &files, Some(&options),
+                &HashSet::new(), 0, &AtomicBool::new(false));
+            assert_eq!(matches.into_iter().map(|(candidate, _)| candidate.path).collect::<HashSet<_>>(), expected);
+        }
+    }
+}
