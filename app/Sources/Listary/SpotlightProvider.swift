@@ -56,7 +56,6 @@ final class SpotlightProvider: NSObject {
             return
         }
         MDQuerySetSearchScope(query, localVolumes as CFArray, 0)
-        MDQuerySetMaxCount(query, 300)
         CFNotificationCenterAddObserver(CFNotificationCenterGetLocalCenter(), Unmanaged.passUnretained(self).toOpaque(),
                                         { _, observer, _, object, _ in
             guard let observer, let object else { return }
@@ -76,7 +75,9 @@ final class SpotlightProvider: NSObject {
     private func queryFinished(_ source: UnsafeRawPointer) {
         guard let query, source == UnsafeRawPointer(Unmanaged.passUnretained(query).toOpaque()) else { return }
         MDQueryDisableUpdates(query)
-        let items = (0..<min(MDQueryGetResultCount(query), 300)).compactMap { index -> MDItem? in
+        // Filter and rank the complete recall in the engine; a source cap can be filled by
+        // system files before any user files reach the search window.
+        let items = (0..<MDQueryGetResultCount(query)).compactMap { index -> MDItem? in
             guard let pointer = MDQueryGetResultAtIndex(query, index) else { return nil }
             return Unmanaged<MDItem>.fromOpaque(pointer).takeUnretainedValue()
         }
