@@ -66,6 +66,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         configuration.start()
         windows.prepareLauncher()
         folderIndex?.start()
+        windows.launcherModel.currentApplicationPath = { [weak self] in
+            guard let pid = self?.focusTracker.snapshot.pid else { return nil }
+            return NSRunningApplication(processIdentifier: pid)?.bundleURL?.standardizedFileURL.path
+        }
+        focusTracker.onApplicationActivated = { [weak self] application in
+            self?.windows.launcherModel.recordApplicationActivation(application)
+        }
         focusTracker.start()
         dialogs?.start()
         finder?.start()

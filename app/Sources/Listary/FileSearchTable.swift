@@ -12,7 +12,7 @@ struct FileSearchTable: NSViewRepresentable {
         table.rowHeight = 28; table.intercellSpacing = NSSize(width: 0, height: 0)
         table.headerView?.frame.size.height = 28
         table.columnAutoresizingStyle = .noColumnAutoresizing
-        table.allowsMultipleSelection = false; table.allowsEmptySelection = true
+        table.allowsMultipleSelection = true; table.allowsEmptySelection = true
         table.backgroundColor = ThemeToken.standaloneGridBackground.nsColor
         table.target = context.coordinator; table.doubleAction = #selector(Coordinator.openSelected)
         table.onOpen = { [weak model] row in model?.open(row) }
@@ -50,13 +50,13 @@ struct FileSearchTable: NSViewRepresentable {
         let coordinator = context.coordinator
         coordinator.updating = true
         defer { coordinator.updating = false }
-        let selection = model.selectedID.flatMap { id in model.rows.firstIndex { $0.item.id == id } }
+        let selection = IndexSet(model.rows.indices.filter { model.selectedIDs.contains(model.rows[$0].item.id) })
         if coordinator.previousRows != model.rows {
             coordinator.previousRows = model.rows
             table.reloadData()
         }
-        if table.selectedRow != (selection ?? -1) {
-            table.selectRowIndexes(selection.map { IndexSet(integer: $0) } ?? IndexSet(), byExtendingSelection: false)
+        if table.selectedRowIndexes != selection {
+            table.selectRowIndexes(selection, byExtendingSelection: false)
         }
         let key = model.sort == .name ? "name" : model.sort == .modified ? "modified" : nil
         let descriptors = key.map { [NSSortDescriptor(key: $0, ascending: model.ascending)] } ?? []
@@ -97,7 +97,7 @@ struct FileSearchTable: NSViewRepresentable {
         }
         func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? { FileResultRowView() }
         func tableViewSelectionDidChange(_ notification: Notification) {
-            guard !updating, let table else { return }; model.select(table.selectedRow)
+            guard !updating, let table else { return }; model.select(table.selectedRowIndexes, primary: table.selectedRow)
         }
         func tableView(_ tableView: NSTableView, sortDescriptorsDidChange oldDescriptors: [NSSortDescriptor]) {
             guard !updating else { return }
@@ -112,7 +112,8 @@ struct FileSearchTable: NSViewRepresentable {
         func contextMenu() -> NSMenu {
             let menu = NSMenu()
             let open = NSMenuItem(title: "打开", action: #selector(openSelected), keyEquivalent: "")
-            open.target = self; menu.addItem(open); menu.addItem(.separator())
+            open.target = self
+            if model.selectedIDs.count == 1 { menu.addItem(open); menu.addItem(.separator()) }
             for action in model.availableActions() {
                 let item = NSMenuItem(title: action.builtin == "cut" && action.title == "剪切" ? L10n.prepareMove : action.title,
                                       action: #selector(performAction(_:)), keyEquivalent: "")
@@ -153,7 +154,7 @@ private final class FileResultsTableView: NSTableView {
     override func menu(for event: NSEvent) -> NSMenu? {
         let clicked = row(at: convert(event.locationInWindow, from: nil))
         guard clicked >= 0 else { return nil }
-        selectRowIndexes(IndexSet(integer: clicked), byExtendingSelection: false)
+        if !selectedRowIndexes.contains(clicked) { selectRowIndexes(IndexSet(integer: clicked), byExtendingSelection: false) }
         return makeContextMenu?()
     }
 }

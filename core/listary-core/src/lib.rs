@@ -138,7 +138,6 @@ pub struct Results {
     pub query_id: u64,
     pub items: Vec<SearchItem>,
     pub total: u32,
-    pub append_only: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]

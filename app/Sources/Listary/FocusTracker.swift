@@ -18,6 +18,7 @@ struct FocusSnapshot {
 @MainActor
 final class FocusTracker {
     private(set) var snapshot = FocusSnapshot()
+    var onApplicationActivated: ((NSRunningApplication) -> Void)?
     var onChange: (() -> Void)?
     var onWillChange: (() -> Void)?
     var onFinderChange: (() -> Void)?
@@ -35,8 +36,12 @@ final class FocusTracker {
     func start() {
         workspaceObserver = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
-        ) { [weak self] _ in
-            Task { @MainActor in self?.scheduleRefresh(finderLocationChanged: true) }
+        ) { [weak self] notification in
+            let application = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+            Task { @MainActor in
+                if let application { self?.onApplicationActivated?(application) }
+                self?.scheduleRefresh(finderLocationChanged: true)
+            }
         }
         refresh()
     }

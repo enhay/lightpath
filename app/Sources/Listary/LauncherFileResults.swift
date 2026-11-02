@@ -16,11 +16,13 @@ final class LauncherFileResultsModel: ObservableObject {
     @Published private(set) var sort: FileSearchSort = .relevance
     @Published private(set) var ascending = true
     @Published var previewEnabled = false { didSet { updatePreview() } }
+    @Published private(set) var selectedIDs = Set<String>()
     @Published private(set) var selectedID: String?
     let preview = PreviewModel(generatesThumbnails: false)
     var focusInput: (() -> Void)?
     var focusResults: (() -> Void)?
     var items: [SearchItem] { rows.map(\.item) }
+    var selectedItems: [SearchItem] { rows.map(\.item).filter { selectedIDs.contains($0.id) } }
     var selectedItem: SearchItem? { rows.first { $0.item.id == selectedID }?.item }
     var hasMore: Bool { UInt64(rows.count) < total }
     private let engine: SearchEngine
@@ -36,6 +38,11 @@ final class LauncherFileResultsModel: ObservableObject {
     private var resultTask: Task<Void, Never>?
     private var indexTask: Task<Void, Never>?
     private var pendingSources = 0
+    private var restoringSelection: Set<String>?
+    private var restoringPrimaryID: String?
+    private var selectionChangedDuringReload = false
+    private var readSequence: UInt64 = 0
+    private var appliedReadSequence: UInt64 = 0
     private var stopped = false
 
     init(engine: SearchEngine, executor: ItemExecutor, configuration: ConfigurationStore, query: String) {
@@ -90,37 +97,41 @@ final class LauncherFileResultsModel: ObservableObject {
         queryID += 1
         let generation = queryID
         errorMessage = nil
-        guard !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            rows = []; total = 0; selectedID = nil; isSearching = false; updatePreview(); return
+        if restoringSelection == nil {
+            restoringSelection = selectedIDs
+            restoringPrimaryID = selectedID
+            selectionChangedDuringReload = false
+        }
+        guard !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || filterKeyword != nil || modifiedWithinDays != nil else {
+            rows = []; total = 0; selectedIDs = []; selectedID = nil; restoringSelection = nil; restoringPrimaryID = nil; isSearching = false; updatePreview(); return
         }
         let options = FileSearchOptions(filterKeyword: filterKeyword, modifiedWithinDays: modifiedWithinDays,
                                         includeUncommon: includeUncommon, sort: sort, ascending: ascending)
         let text = query, limit = loadedLimit
         isSearching = true
         requestTask = Task { [weak self] in
-            let work = Task.detached(priority: .userInitiated) { () -> (FileSearchResults, [String])? in
+            let work = Task.detached(priority: .userInitiated) { () -> (FileSearchResults, String?)? in
                 guard !Task.isCancelled else { return nil }
                 engine.searchFiles(session: session, queryId: generation, query: text, options: options)
                 guard !Task.isCancelled else { return nil }
                 return (engine.getFileSearchResults(session: session, queryId: generation, offset: 0, limit: limit),
-                        engine.getRecallTerms(session: session, queryId: generation))
+                        engine.getSpotlightQuery(session: session, queryId: generation))
             }
             let result = await withTaskCancellationHandler(operation: { await work.value }, onCancel: { work.cancel() })
-            guard let self, !Task.isCancelled, self.session == session, self.queryID == generation, let (results, terms) = result else { return }
+            guard let self, !Task.isCancelled, self.session == session, self.queryID == generation, let (results, expression) = result else { return }
+            // Keep selection pending until both asynchronous recall sources have been consumed.
+            self.pendingSources = expression == nil ? 1 : 2
             self.applyResults(results)
             if self.loadedLimit != limit { self.readResults() }
-            // The enhanced index and Spotlight each merge in later; neither waits for the other.
-            self.pendingSources = terms.isEmpty ? 1 : 2
             self.indexTask = Task { [weak self] in
-                let changed = await Task.detached(priority: .userInitiated) {
+                _ = await Task.detached(priority: .userInitiated) {
                     engine.searchIndex(session: session, queryId: generation)
                 }.value
                 guard let self, !Task.isCancelled, self.session == session, self.queryID == generation else { return }
-                self.finishSource()
-                if changed { self.readResults() }
+                self.readResults(finishesSource: true)
             }
-            guard !terms.isEmpty else { return }
-            self.spotlight.search(terms: terms) { [weak self] result in
+            guard let expression else { return }
+            self.spotlight.search(expression: expression) { [weak self] result in
                 guard let self, self.session == session, self.queryID == generation else { return }
                 switch result {
                 case .success(let candidates): self.readResults(candidates: candidates)
@@ -131,9 +142,11 @@ final class LauncherFileResultsModel: ObservableObject {
         }
     }
 
-    private func readResults(candidates: [Candidate]? = nil) {
+    private func readResults(candidates: [Candidate]? = nil, finishesSource: Bool = false, final: Bool = false) {
         guard !stopped, let session else { return }
         let engine = engine, generation = queryID, limit = loadedLimit
+        readSequence += 1
+        let sequence = readSequence
         resultTask = Task { [weak self] in
             let work = Task.detached(priority: .userInitiated) { () -> FileSearchResults? in
                 guard !Task.isCancelled else { return nil }
@@ -143,23 +156,46 @@ final class LauncherFileResultsModel: ObservableObject {
             }
             let result = await withTaskCancellationHandler(operation: { await work.value }, onCancel: { work.cancel() })
             guard let self, !Task.isCancelled, self.session == session, self.queryID == generation, let result else { return }
-            if candidates != nil { self.finishSource() }
+            if candidates != nil || finishesSource {
+                self.finishSource()
+                if self.pendingSources == 0 { return }
+            }
             guard self.loadedLimit == limit else {
-                if candidates != nil { self.readResults() }
+                self.readResults(final: final)
                 return
             }
-            self.applyResults(result)
+            if sequence < self.appliedReadSequence {
+                if final {
+                    self.applyResults(FileSearchResults(queryId: generation, rows: self.rows, total: self.total), final: true)
+                }
+                return
+            }
+            self.appliedReadSequence = sequence
+            self.applyResults(result, final: final)
         }
     }
     private func finishSource() {
         pendingSources -= 1
-        isSearching = pendingSources > 0
+        if pendingSources == 0 { readResults(final: true) }
     }
-    private func applyResults(_ result: FileSearchResults) {
+    private func applyResults(_ result: FileSearchResults, final: Bool = false) {
         guard result.queryId == queryID else { return }
         resultsQueryID = queryID
         rows = result.rows; total = result.total
-        if !rows.contains(where: { $0.item.id == selectedID }) { selectedID = rows.first?.item.id }
+        let desired = restoringSelection ?? selectedIDs
+        selectedIDs = desired.intersection(rows.map { $0.item.id })
+        let primary = restoringSelection == nil ? selectedID : restoringPrimaryID
+        if selectedIDs.isEmpty, (restoringSelection == nil || !selectionChangedDuringReload && (final || desired.isEmpty)), let first = rows.first {
+            selectedIDs.insert(first.item.id)
+            if restoringSelection != nil, desired.isEmpty {
+                restoringSelection = selectedIDs
+                restoringPrimaryID = first.item.id
+            }
+        }
+        selectedID = primary.flatMap { selectedIDs.contains($0) ? $0 : nil } ?? selectedItems.first?.id
+        if final {
+            restoringSelection = nil; restoringPrimaryID = nil; isSearching = false
+        }
         updatePreview()
     }
     func loadMore() {
@@ -167,7 +203,16 @@ final class LauncherFileResultsModel: ObservableObject {
         loadedLimit += 200; readResults()
     }
     func select(_ index: Int) {
-        selectedID = rows.indices.contains(index) ? rows[index].item.id : nil
+        select(rows.indices.contains(index) ? IndexSet(integer: index) : IndexSet(), primary: index)
+    }
+    func select(_ indexes: IndexSet, primary: Int) {
+        selectedIDs = Set(indexes.filter { rows.indices.contains($0) }.map { rows[$0].item.id })
+        if rows.indices.contains(primary), selectedIDs.contains(rows[primary].item.id) { selectedID = rows[primary].item.id }
+        else { selectedID = selectedItems.first?.id }
+        if restoringSelection != nil {
+            restoringSelection = selectedIDs; restoringPrimaryID = selectedID
+            selectionChangedDuringReload = true
+        }
         updatePreview()
     }
     private func updatePreview() {
@@ -181,10 +226,10 @@ final class LauncherFileResultsModel: ObservableObject {
         session = nil
     }
     func openConfiguration() { NSWorkspace.shared.open(configuration.url) }
-    func availableActions() -> [CommandDefinition] { selectedItem.map { executor.availableActions(for: $0) } ?? [] }
+    func availableActions() -> [CommandDefinition] { executor.availableActions(for: selectedItems) }
 
     func open(_ index: Int) {
-        guard resultsQueryID == queryID, rows.indices.contains(index) else { return }
+        guard selectedIDs.count == 1, resultsQueryID == queryID, rows.indices.contains(index) else { return }
         let item = rows[index].item
         let usedQuery = query
         Task { [weak self] in
@@ -197,14 +242,17 @@ final class LauncherFileResultsModel: ObservableObject {
         }
     }
     func executeAction(_ action: CommandDefinition) {
-        guard resultsQueryID == queryID, let item = selectedItem else { return }
+        guard resultsQueryID == queryID, !selectedItems.isEmpty, availableActions().contains(where: { $0.id == action.id }) else { return }
+        let items = selectedItems
         let usedQuery = query
         Task { [weak self] in
             guard let self else { return }
             do {
-                try await self.executor.executeAction(action, for: item, context: ExecutionContext())
+                try await self.executor.executeAction(action, for: items, context: ExecutionContext())
                 let engine = self.engine
-                try await Task.detached { try engine.recordExecution(key: item.historyKey, usedQuery: usedQuery, parameters: item.parameters) }.value
+                try await Task.detached {
+                    for item in items { try engine.recordExecution(key: item.historyKey, usedQuery: usedQuery, parameters: item.parameters) }
+                }.value
                 if action.builtin == "cut" { self.errorMessage = L10n.movePrepared }
             } catch { self.errorMessage = error.localizedDescription }
         }
