@@ -104,6 +104,38 @@ impl FileConfig {
         self.expand(query).expect("validated filter configuration")
     }
 
+    /// Recall uses the expanded filters; the engine still applies every condition to results.
+    pub fn spotlight_query(&self, query: &ParsedQuery, options: Option<&crate::FileSearchOptions>) -> Option<String> {
+        fn escaped(value: &str) -> String {
+            value.replace('\\', "\\\\").replace('"', "\\\"").replace('*', "\\*").replace('?', "\\?")
+        }
+        let mut clauses: Vec<String> = query.filename_words.iter().filter(|word| word.chars().count() >= 2)
+            .map(|word| format!("kMDItemFSName == \"*{}*\"cd", escaped(word))).collect();
+        let mut days = options.and_then(|options| options.modified_within_days);
+        for keyword in &query.filters {
+            let filter = self.filters.iter().find(|filter| filter.keyword.eq_ignore_ascii_case(keyword))?;
+            match (filter.search_for_files, filter.search_for_folders) {
+                (false, false) => return None,
+                (false, true) => clauses.push("kMDItemContentTypeTree == \"public.folder\"".into()),
+                (true, false) => clauses.push("kMDItemContentTypeTree != \"public.folder\"".into()),
+                _ => {},
+            }
+            if !filter.extensions.is_empty() {
+                clauses.push(format!("({})", filter.extensions.iter().map(|extension|
+                    format!("kMDItemFSName == \"*.{}\"cd", escaped(extension.trim_start_matches('.')))).collect::<Vec<_>>().join(" || ")));
+            }
+            // kMDItemPath is not reliably queryable. Keep the existing volume scope and
+            // enforce configured directories in matched_source after complete recall.
+            if let Some(limit) = filter.modified_within_days { days = Some(days.map_or(limit, |days| days.min(limit))); }
+        }
+        if let Some(days) = days { clauses.push(format!("kMDItemFSContentChangeDate >= $time.now(-{})", u64::from(days) * 86400)); }
+        if clauses.is_empty() {
+            if query.filters.is_empty() { return None; }
+            clauses.push("kMDItemFSName == \"*\"".into());
+        }
+        Some(clauses.join(" && "))
+    }
+
     pub fn priority(&self, candidate: &Candidate) -> PriorityLevel { self.priority_with_hidden(candidate, false) }
 
     fn priority_with_hidden(&self, candidate: &Candidate, hidden: bool) -> PriorityLevel {

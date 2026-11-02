@@ -75,6 +75,32 @@ final class ItemExecutor {
         return configuration.value.actions.filter(\.enabled)
     }
 
+    func availableActions(for items: [SearchItem]) -> [CommandDefinition] {
+        guard let first = items.first else { return [] }
+        return availableActions(for: first).filter { action in
+            (items.count == 1 || ["copy", "copyPath"].contains(action.builtin ?? "")) &&
+                items.allSatisfy { availableActions(for: $0).contains(where: { $0.id == action.id }) }
+        }
+    }
+
+    func executeAction(_ action: CommandDefinition, for items: [SearchItem], context: ExecutionContext) async throws {
+        guard let first = items.first, let current = availableActions(for: items).first(where: { $0.id == action.id }) else {
+            throw ItemExecutionError(message: "此动作不适用于当前选择")
+        }
+        if items.count == 1 { try await executeAction(current, for: first, context: context); return }
+        try copyItems(items, pathsOnly: current.builtin == "copyPath", to: .general)
+    }
+
+    func copyItems(_ items: [SearchItem], pathsOnly: Bool, to pasteboard: NSPasteboard) throws {
+        let urls = try items.map { try existingItemURL($0) }
+        guard !urls.isEmpty else { return }
+        pasteboard.clearContents()
+        let written = pathsOnly
+            ? pasteboard.setString(urls.map(\.path).joined(separator: "\n"), forType: .string)
+            : pasteboard.writeObjects(urls.map { $0 as NSURL })
+        guard written else { throw ItemExecutionError(message: "无法写入剪贴板") }
+    }
+
     func executeAction(_ action: CommandDefinition, for item: SearchItem, context: ExecutionContext) async throws {
         guard let current = availableActions(for: item).first(where: { $0.id == action.id }) else {
             throw ItemExecutionError(message: "此动作已删除、停用或不适用于当前条目")

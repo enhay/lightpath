@@ -23,27 +23,20 @@ final class SpotlightProvider: NSObject {
         }
     }
 
-    func search(terms: [String], completion: @escaping (Result<[Candidate], Error>) -> Void) {
+    func search(expression: String, completion: @escaping (Result<[Candidate], Error>) -> Void) {
         cancel()
-        let usable = terms.filter { $0.count > 1 }
-        guard !usable.isEmpty else { completion(.success([])); return }
+        guard !expression.isEmpty else { completion(.success([])); return }
         self.completion = completion
         pending = Task { [weak self] in
             do { try await Task.sleep(for: .milliseconds(30)) }
             catch { return }
             guard !Task.isCancelled else { return }
-            self?.begin(terms: usable)
+            self?.begin(expression: expression)
         }
     }
 
-    private func begin(terms: [String]) {
+    private func begin(expression: String) {
         pending = nil
-        let expression = terms.map { term in
-            let escaped = term.replacingOccurrences(of: "\\", with: "\\\\")
-                .replacingOccurrences(of: "\"", with: "\\\"")
-                .replacingOccurrences(of: "*", with: "\\*")
-            return "kMDItemFSName == \"*\(escaped)*\"cd"
-        }.joined(separator: " && ")
         guard let query = MDQueryCreate(kCFAllocatorDefault, expression as CFString, nil, nil) else {
             finish(.failure(ItemExecutionError(message: "无法创建文件搜索")))
             return

@@ -20,6 +20,9 @@ final class LauncherModel: ObservableObject {
     private(set) var isComposing = false
     private var isPresented = false
     let searchContext: SearchContext
+    var currentApplicationPath: () -> String? = { nil }
+    private var recentApplications: RecentApplications?
+    private var recentApplicationsError: String?
     var defaultItems: () -> [SearchItem] = { [] }
     var pathExecutor: ((SearchItem) async throws -> Void)?
     var onDismiss: (() -> Void)?
@@ -50,6 +53,10 @@ final class LauncherModel: ObservableObject {
         self.configuration = configuration
         self.executor = executor
         self.searchContext = searchContext
+        if searchContext == .launcher {
+            do { recentApplications = try RecentApplications(directory: configuration.url.deletingLastPathComponent()) }
+            catch { recentApplicationsError = "无法读取最近应用：\(error.localizedDescription)" }
+        }
         do {
             let engine = try sharedEngine ?? SearchEngine(historyDir: configuration.url.deletingLastPathComponent().path)
             self.engine = engine
@@ -252,6 +259,13 @@ final class LauncherModel: ObservableObject {
         performAction(action, target: target)
     }
 
+    func recordApplicationActivation(_ application: NSRunningApplication) {
+        do {
+            if try recentApplications?.record(application) == true { recentApplicationsError = nil }
+        } catch { recentApplicationsError = "无法保存最近应用：\(error.localizedDescription)" }
+        if query.isEmpty, webMode == nil, actionTarget == nil { search() }
+    }
+
     func refreshResults() { search() }
     func executeMenuItem(_ item: SearchItem) { execute(item) }
     func reset() {
@@ -351,30 +365,36 @@ final class LauncherModel: ObservableObject {
     private func search() {
         cancelPendingSearch()
         guard !isComposing, let engine, let session else { return }
-        errorMessage = configurationError
+        errorMessage = configurationError ?? recentApplicationsError
         statusMessage = nil
         queryID += 1
         if let actionTarget { searchActions(for: actionTarget); return }
         if let webMode { searchWeb(webMode, generation: queryID); return }
         if searchContext == .dialog, query.isEmpty { resultsQueryID = queryID; replaceItems(defaultItems()); return }
+        if searchContext == .launcher, query.isEmpty {
+            resultsQueryID = queryID
+            replaceItems(RecentApplications.items(applications: recentApplications?.entries ?? [],
+                directories: pathHistory(sourceApp: nil, limit: 2000), excluding: currentApplicationPath()))
+            return
+        }
         let generation = queryID, text = query, context = searchContext
         isSearching = true
         engineTask = Task { [weak self] in
-            let work = Task.detached(priority: .userInitiated) { () -> (Results, [String])? in
+            let work = Task.detached(priority: .userInitiated) { () -> (Results, String?)? in
                 guard !Task.isCancelled else { return nil }
                 engine.search(session: session, queryId: generation, query: text, context: context)
                 guard !Task.isCancelled else { return nil }
                 return (engine.getSearchResults(session: session, queryId: generation, offset: 0, limit: 52),
-                        engine.getRecallTerms(session: session, queryId: generation))
+                        engine.getSpotlightQuery(session: session, queryId: generation))
             }
             let result = await withTaskCancellationHandler(operation: { await work.value }, onCancel: { work.cancel() })
             guard let self, !Task.isCancelled, self.session == session, self.queryID == generation, !self.isComposing,
-                  let (results, terms) = result else { return }
+                  let (results, expression) = result else { return }
             self.resultsQueryID = generation
             self.replaceItems(results.items)
             guard self.isPresented else { self.isSearching = false; return }
             // The enhanced index and Spotlight each merge in later; neither waits for the other.
-            self.pendingFileSources = terms.isEmpty ? 1 : 2
+            self.pendingFileSources = expression == nil ? 1 : 2
             self.indexTask = Task { [weak self] in
                 let work = Task.detached(priority: .userInitiated) { () -> Results? in
                     guard !Task.isCancelled, engine.searchIndex(session: session, queryId: generation), !Task.isCancelled else { return nil }
@@ -383,11 +403,11 @@ final class LauncherModel: ObservableObject {
                 let updated = await withTaskCancellationHandler(operation: { await work.value }, onCancel: { work.cancel() })
                 guard let self, !Task.isCancelled, self.session == session, self.queryID == generation,
                       !self.isComposing, self.isPresented else { return }
-                if let updated { self.replaceItems(updated.items, preservingSelection: updated.appendOnly) }
+                if let updated { self.replaceItems(updated.items, preservingSelection: true) }
                 self.finishFileSource()
             }
-            guard !terms.isEmpty else { return }
-            self.spotlight.search(terms: terms) { [weak self] result in
+            guard let expression else { return }
+            self.spotlight.search(expression: expression) { [weak self] result in
                 guard let self, self.queryID == generation, !self.isComposing,
                       self.actionTarget == nil, self.webMode == nil, self.isPresented else { return }
                 switch result {
@@ -403,7 +423,7 @@ final class LauncherModel: ObservableObject {
                         guard let self, !Task.isCancelled, self.session == session, self.queryID == generation,
                               !self.isComposing, self.isPresented, let updated else { return }
                         self.finishFileSource()
-                        self.replaceItems(updated.items, preservingSelection: updated.appendOnly)
+                        self.replaceItems(updated.items, preservingSelection: true)
                     }
                 case .failure(let error):
                     self.finishFileSource(); self.errorMessage = "无法查询文件：\(error.localizedDescription)"

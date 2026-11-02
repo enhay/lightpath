@@ -418,6 +418,7 @@ impl FolderIndex {
         };
         let Some(table) = table else { return (generation, Vec::new()); };
         if query.path_groups.is_empty() && query.filters.is_empty()
+            && options.and_then(|options| options.modified_within_days).is_none()
             && query.filename_words.iter().all(|word| word.chars().count() < 2) {
             // Spotlight recall skips the same queries: a lone character matches most of the index.
             return (generation, Vec::new());
@@ -443,7 +444,7 @@ impl FolderIndex {
                 let candidate = empty_candidate(table.path(index), name.to_owned(), node.flags & DIRECTORY != 0, modified_at);
                 let Some(file_match) = files.matched_indexed(&candidate, query, now, hide_low, &matched) else { continue; };
                 if history.contains(&candidate.path) { kept.push((candidate, matched)); }
-                else { ranked.push((candidate, matched, file_match.engine_score)); }
+                else { ranked.push((candidate, matched, (file_match.match_score, file_match.engine_score))); }
             }
             Some((kept, ranked))
         }).collect();
@@ -638,6 +639,31 @@ fn metadata_hidden(_: &std::fs::Metadata) -> bool { false }
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Removing the short-query guard must enable condition browsing without recalling empty input.
+    #[test]
+    fn empty_query_recalls_index_by_category_or_date_and_prepares_spotlight() {
+        let index = FolderIndex::new("/tmp/listary-condition-index-test");
+        let mut snapshot = Snapshot::new(String::new(), 0);
+        let root = snapshot.push(ROOT, "/reports", DIRECTORY, 0).unwrap();
+        snapshot.push(root, "report.pdf", 0, 100000).unwrap();
+        snapshot.push(root, "old.pdf", 0, 1).unwrap();
+        snapshot.push(root, "note.txt", 0, 100000).unwrap();
+        index.state.lock().unwrap().table = Some(Arc::new(Table::Owned(snapshot)));
+        let files = FileConfig::new(&crate::SearchConfig { keywords: Vec::new(), priority_rules: Vec::new(), home_path: "/Users/test".into(),
+            filters: vec![crate::SearchFilter { keyword: "pdf".into(), title: "PDF".into(), search_for_files: true, search_for_folders: false,
+                extensions: vec!["pdf".into()], search_in_folders: Vec::new(), extra_query: String::new(), modified_within_days: None }] }).unwrap();
+        for (text, days, expected) in [("", None, vec![]), ("pdf:", None, vec!["old.pdf", "report.pdf"]),
+            ("", Some(1), vec!["note.txt", "report.pdf"]), ("pdf:", Some(1), vec!["report.pdf"])] {
+            let options = FileSearchOptions { modified_within_days: days, ..FileSearchOptions::default() };
+            let parsed = files.prepare(text);
+            let (_, matches) = index.query(&parsed, &files, Some(&options), &HashSet::new(), 100001, &AtomicBool::new(false));
+            let mut names: Vec<_> = matches.into_iter().map(|(candidate, _)| candidate.name).collect();
+            names.sort();
+            assert_eq!(names, expected);
+            assert_eq!(files.spotlight_query(&parsed, Some(&options)).is_some(), !expected.is_empty());
+        }
+    }
 
     // Later candidate-selection optimizations must preserve every match for window pagination.
     #[test]
