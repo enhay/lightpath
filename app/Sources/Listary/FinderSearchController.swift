@@ -6,7 +6,7 @@ import SwiftUI
 import ListaryCore
 
 @MainActor
-final class FinderSearchController: NSObject, NSWindowDelegate, NSMenuDelegate {
+final class FinderSearchController: NSObject, NSWindowDelegate {
     let model: LauncherModel
     private(set) var adapter: FinderAdapter?
     private(set) var location: FinderLocation?
@@ -27,7 +27,7 @@ final class FinderSearchController: NSObject, NSWindowDelegate, NSMenuDelegate {
     private var updateScheduled = false
     private var infoHeight: CGFloat = 0
     private var visits = Set<String>()
-    private var menuFolders: [ObjectIdentifier: String] = [:]
+    private var visitedFolder: String?
     private var lastClick: (time: TimeInterval, point: CGPoint, window: Int)?
     private let previewModel = PreviewModel()
     private var previewPanel: PreviewPanel?
@@ -101,7 +101,7 @@ final class FinderSearchController: NSObject, NSWindowDelegate, NSMenuDelegate {
             if self.generation == currentGeneration, NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
                self.panel?.isKeyWindow != true {
                 if let (adapter, location) = result {
-                    if self.adapter?.windowID != adapter.windowID { self.visits = []; self.lastClick = nil }
+                    if self.adapter?.windowID != adapter.windowID { self.visits = []; self.visitedFolder = nil; self.lastClick = nil }
                     self.adapter = adapter; self.location = location
                     self.cachedListFocused = location.listFocused
                     if self.model.fileWindowFolder != location.folder { self.model.fileWindowFolder = location.folder }
@@ -115,13 +115,19 @@ final class FinderSearchController: NSObject, NSWindowDelegate, NSMenuDelegate {
     private func recordVisits(_ adapter: FinderAdapter, location: FinderLocation) {
         var current = Set(location.selectedPaths)
         if let folder = location.folder { current.insert(folder) }
-        let newPaths = current.subtracting(visits)
+        var newPaths = current.subtracting(visits)
+        if let folder = location.folder, folder != visitedFolder { newPaths.insert(folder) }
+        visitedFolder = location.folder
         visits = current
         guard !newPaths.isEmpty else { return }
+        let pathsToCheck = newPaths
         Task {
-            let paths = await Task.detached { newPaths.compactMap { path -> (String, Bool)? in
+            let paths = await Task.detached { pathsToCheck.compactMap { path -> (String, Bool)? in
                 var directory: ObjCBool = false
-                return FileManager.default.fileExists(atPath: path, isDirectory: &directory) ? (path, directory.boolValue) : nil
+                guard FileManager.default.fileExists(atPath: path, isDirectory: &directory) else { return nil }
+                // Selecting a folder is not a visit; only entering it belongs in recent directories.
+                guard !directory.boolValue || path == location.folder else { return nil }
+                return (path, directory.boolValue)
             } }.value
             do { for (path, directory) in paths { try model.recordPathVisit(path, isFolder: directory, sourceApp: adapter.sourceApp) } }
             catch { model.reportError("无法保存访问历史：\(error.localizedDescription)") }
@@ -326,41 +332,91 @@ final class FinderSearchController: NSObject, NSWindowDelegate, NSMenuDelegate {
         let target = adapter
         menuTracking = true
         Task { [weak self] in
+            guard let self else { return }
+            defer { self.menuTracking = false; self.refresh() }
+            let currentFolder: String?
+            if let target {
+                guard let fresh = await Task.detached(operation: { await target.readLocation() }).value else { return }
+                currentFolder = fresh.folder
+            } else { currentFolder = nil }
             var tabs: [FileWindowTab] = []
             var tabsIssue: String?
             do { tabs = try await FinderAdapter.openedFolders() }
             catch { tabsIssue = error.localizedDescription }
-            guard let self else { return }
-            defer { self.menuTracking = false; self.menuFolders.removeAll(); self.refresh() }
+            let history = self.model.pathHistory(sourceApp: nil, limit: 2000)
+            let recent = await Task.detached {
+                FinderRecentDirectories.paths(history: history, excluding: currentFolder)
+            }.value
             if let target {
                 guard await Task.detached(operation: { target.isActive() }).value else { return }
             }
             self.executionTarget = target
             let menu = NSMenu(); menu.font = .systemFont(ofSize: 13); menu.autoenablesItems = false
-            for favorite in self.configuration.value.favorites {
-                self.addFolder((favorite.path as NSString).expandingTildeInPath, title: favorite.title, to: menu)
+            if let currentFolder {
+                let parent = URL(fileURLWithPath: currentFolder).deletingLastPathComponent().path
+                if parent != currentFolder {
+                    self.addPath(parent, isFolder: true, title: "返回上级：\(self.folderName(parent))", to: menu)
+                    menu.addItem(.separator())
+                }
             }
-            menu.addItem(.separator())
-            let history = self.submenu("历史", in: menu)
-            for visit in self.model.pathHistory(sourceApp: nil) {
-                if visit.isFolder { self.addFolder(visit.path, title: URL(fileURLWithPath: visit.path).lastPathComponent, to: history) }
-                else { self.addPath(visit.path, isFolder: false, title: URL(fileURLWithPath: visit.path).lastPathComponent, to: history) }
+            if !recent.isEmpty {
+                let heading = NSMenuItem(title: "最近访问", action: nil, keyEquivalent: "")
+                heading.isEnabled = false; menu.addItem(heading)
+                for path in recent.prefix(3) { self.addFolder(path, among: recent, to: menu) }
+                if recent.count > 3 {
+                    let more = self.submenu("更多最近目录", in: menu)
+                    for path in recent.dropFirst(3) { self.addFolder(path, among: recent, to: more) }
+                }
             }
-            let opened = self.submenu("当前打开的文件夹", in: menu)
-            for tab in tabs { self.addFolder(tab.path, title: tab.title, to: opened) }
-            if let tabsIssue {
-                let issue = NSMenuItem(title: tabsIssue, action: nil, keyEquivalent: "")
-                issue.isEnabled = false; opened.addItem(issue)
+            var seen = Set<String>()
+            let openedPaths = tabs.map { URL(fileURLWithPath: $0.path).standardizedFileURL.path }
+                .filter { $0 != currentFolder && seen.insert($0).inserted }
+            if !openedPaths.isEmpty || tabsIssue != nil {
+                let opened = self.submenu("其他已打开的目录", in: menu)
+                for path in openedPaths { self.addFolder(path, among: openedPaths, to: opened) }
+                if let tabsIssue {
+                    let issue = NSMenuItem(title: "无法读取已打开的目录", action: nil, keyEquivalent: "")
+                    issue.toolTip = tabsIssue; issue.isEnabled = false; opened.addItem(issue)
+                }
             }
-            menu.addItem(.separator())
-            if let terminal = self.configuration.value.commands.first(where: { $0.enabled && $0.builtin == "term" }) {
-                self.add("打开终端", to: menu) { [weak self] in self?.executeCommand(terminal) }
+            if !self.configuration.value.favorites.isEmpty {
+                let favorites = self.submenu("收藏目录", in: menu)
+                for favorite in self.configuration.value.favorites {
+                    self.addPath((favorite.path as NSString).expandingTildeInPath, isFolder: true, title: favorite.title, to: favorites)
+                }
             }
-            let commands = self.submenu("命令", in: menu)
-            for command in self.configuration.value.commands where command.enabled {
-                self.add(command.title, to: commands) { [weak self] in self?.executeCommand(command) }
+            if let currentFolder {
+                if !menu.items.isEmpty { menu.addItem(.separator()) }
+                if let terminal = self.configuration.value.commands.first(where: { $0.enabled && $0.builtin == "term" }) {
+                    self.add("在此处打开终端", to: menu) { [weak self] in self?.executeCommand(terminal) }
+                }
+                self.add("复制当前目录路径", to: menu) {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(currentFolder, forType: .string)
+                }
+                let isFavorite = self.configuration.value.favorites.contains {
+                    URL(fileURLWithPath: ($0.path as NSString).expandingTildeInPath).standardizedFileURL.path == currentFolder
+                }
+                if !isFavorite {
+                    self.add("收藏当前目录", to: menu) { [weak self] in
+                        guard let self else { return }
+                        do { try self.configuration.addFavorite(path: currentFolder) }
+                        catch { self.model.reportError("无法收藏目录：\(error.localizedDescription)") }
+                    }
+                }
             }
-            menu.addItem(.separator()); self.add("选项", to: menu, action: self.openConfiguration)
+            // Keep configured commands available, without repeating the direct navigation actions.
+            let commands = self.configuration.value.commands.filter {
+                $0.enabled && !(currentFolder != nil && ["..", "term"].contains($0.builtin ?? ""))
+            }
+            if !menu.items.isEmpty { menu.addItem(.separator()) }
+            if !commands.isEmpty {
+                let submenu = self.submenu("命令", in: menu)
+                for command in commands {
+                    self.add(command.title, to: submenu) { [weak self] in self?.executeCommand(command) }
+                }
+            }
+            self.add("设置…", to: menu, action: self.openConfiguration)
             let screenTop = NSScreen.screens.first?.frame.maxY ?? 0
             let position = point.map { NSPoint(x: $0.x, y: screenTop - $0.y) } ?? NSEvent.mouseLocation
             menu.popUp(positioning: nil, at: position, in: nil)
@@ -369,28 +425,17 @@ final class FinderSearchController: NSObject, NSWindowDelegate, NSMenuDelegate {
 
     private func submenu(_ title: String, in parent: NSMenu) -> NSMenu {
         let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
-        let menu = NSMenu(title: title); item.submenu = menu; parent.addItem(item); return menu
+        let menu = NSMenu(title: title); menu.autoenablesItems = false
+        item.submenu = menu; parent.addItem(item); return menu
     }
-    private func addFolder(_ path: String, title: String, to menu: NSMenu) {
-        let children = submenu(title, in: menu)
-        addPath(path, isFolder: true, title: "打开此文件夹", to: children)
-        children.delegate = self; menuFolders[ObjectIdentifier(children)] = path
+    private func folderName(_ path: String) -> String {
+        path == "/" ? "/" : URL(fileURLWithPath: path).lastPathComponent
     }
-    func menuNeedsUpdate(_ menu: NSMenu) {
-        guard let path = menuFolders.removeValue(forKey: ObjectIdentifier(menu)) else { return }
-        Task { [weak self, weak menu] in
-            let entries = await Task.detached { () -> [(String, Bool)] in
-                guard let urls = try? FileManager.default.contentsOfDirectory(at: URL(fileURLWithPath: path), includingPropertiesForKeys: [.isDirectoryKey], options: [.skipsHiddenFiles]) else { return [] }
-                return urls.sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
-                    .map { ($0.path, (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true) }
-            }.value
-            guard let self, let menu else { return }
-            if !entries.isEmpty { menu.addItem(.separator()) }
-            for (path, folder) in entries {
-                if folder { self.addFolder(path, title: URL(fileURLWithPath: path).lastPathComponent, to: menu) }
-                else { self.addPath(path, isFolder: false, title: URL(fileURLWithPath: path).lastPathComponent, to: menu) }
-            }
-        }
+    private func addFolder(_ path: String, among paths: [String], to menu: NSMenu) {
+        let name = folderName(path)
+        let duplicate = paths.contains { $0 != path && folderName($0) == name }
+        let parent = (URL(fileURLWithPath: path).deletingLastPathComponent().path as NSString).abbreviatingWithTildeInPath
+        addPath(path, isFolder: true, title: duplicate ? "\(name) — \(parent)" : name, to: menu)
     }
     private func addPath(_ path: String, isFolder: Bool, title: String, to menu: NSMenu) {
         add(title, to: menu) { [weak self] in self?.model.executeMenuItem(DialogSearchController.pathItem(path, isFolder: isFolder)) }
@@ -405,4 +450,21 @@ final class FinderSearchController: NSObject, NSWindowDelegate, NSMenuDelegate {
 @MainActor private final class FinderMenuAction {
     let action: () -> Void
     init(_ action: @escaping () -> Void) { self.action = action }
+}
+
+// Input is newest-first from the shared history; filter before limiting so files do not consume slots.
+enum FinderRecentDirectories {
+    static func paths(history: [PathHistoryEntry], excluding currentFolder: String?) -> [String] {
+        var seen = Set<String>()
+        var paths: [String] = []
+        for entry in history where entry.isFolder {
+            let path = URL(fileURLWithPath: entry.path).standardizedFileURL.path
+            guard path != currentFolder, seen.insert(path).inserted else { continue }
+            var directory: ObjCBool = false
+            guard FileManager.default.fileExists(atPath: path, isDirectory: &directory), directory.boolValue else { continue }
+            paths.append(path)
+            if paths.count == 10 { break }
+        }
+        return paths
+    }
 }

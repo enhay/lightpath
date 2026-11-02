@@ -266,8 +266,8 @@ final class LauncherModel: ObservableObject {
     func recordPathVisit(_ path: String, isFolder: Bool, sourceApp: String) throws {
         try engine?.recordPathVisit(path: path, isFolder: isFolder, sourceApp: sourceApp)
     }
-    func pathHistory(sourceApp: String?) -> [PathHistoryEntry] {
-        engine?.getPathHistory(limit: 100, sourceApp: sourceApp) ?? []
+    func pathHistory(sourceApp: String?, limit: UInt32 = 100) -> [PathHistoryEntry] {
+        engine?.getPathHistory(limit: limit, sourceApp: sourceApp) ?? []
     }
 
     func makeFileResultsModel() -> LauncherFileResultsModel? {

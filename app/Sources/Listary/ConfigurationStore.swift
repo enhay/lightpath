@@ -236,6 +236,26 @@ final class ConfigurationStore: ObservableObject {
         reload()
     }
 
+    func addFavorite(path: String) throws {
+        let data = try Data(contentsOf: url)
+        let current = try Self.decode(data)
+        let path = URL(fileURLWithPath: path).standardizedFileURL.path
+        guard !current.favorites.contains(where: {
+            URL(fileURLWithPath: ($0.path as NSString).expandingTildeInPath).standardizedFileURL.path == path
+        }) else { return }
+        guard var root = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw ConfigurationIssue(line: 1, message: "配置最外层必须是 JSON 对象")
+        }
+        var favorites = try (root["favorites"] as? [[String: Any]])
+            ?? current.favorites.map { try Self.dictionary($0) }
+        favorites.append(["title": URL(fileURLWithPath: path).lastPathComponent, "path": path])
+        root["favorites"] = favorites
+        let updated = try JSONSerialization.data(withJSONObject: root, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
+        _ = try Self.decode(updated)
+        try updated.write(to: url, options: .atomic)
+        reload()
+    }
+
     private static func dictionary<T: Encodable>(_ value: T) throws -> [String: Any] {
         try JSONSerialization.jsonObject(with: JSONEncoder().encode(value)) as! [String: Any]
     }
