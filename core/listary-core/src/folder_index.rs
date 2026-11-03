@@ -417,9 +417,9 @@ impl FolderIndex {
             (self.generation(), state.table.clone())
         };
         let Some(table) = table else { return (generation, Vec::new()); };
-        if query.path_groups.is_empty() && query.filters.is_empty()
-            && options.and_then(|options| options.modified_within_days).is_none()
-            && query.filename_words.iter().all(|word| word.chars().count() < 2) {
+        // Only file search windows pass options; elsewhere any filter keeps the historical index recall.
+        let conditions = if options.is_some() { files.browses(query, options) } else { !query.filters.is_empty() };
+        if query.path_groups.is_empty() && !conditions && query.filename_words.iter().all(|word| word.chars().count() < 2) {
             // Spotlight recall skips the same queries: a lone character matches most of the index.
             return (generation, Vec::new());
         }
@@ -444,7 +444,7 @@ impl FolderIndex {
                 let candidate = empty_candidate(table.path(index), name.to_owned(), node.flags & DIRECTORY != 0, modified_at);
                 let Some(file_match) = files.matched_indexed(&candidate, query, now, hide_low, &matched) else { continue; };
                 if history.contains(&candidate.path) { kept.push((candidate, matched)); }
-                else { ranked.push((candidate, matched, (file_match.match_score, file_match.engine_score))); }
+                else { ranked.push((candidate, matched, (!file_match.low, file_match.match_score, file_match.engine_score))); }
             }
             Some((kept, ranked))
         }).collect();
@@ -640,7 +640,7 @@ fn metadata_hidden(_: &std::fs::Metadata) -> bool { false }
 mod tests {
     use super::*;
 
-    // Removing the short-query guard must enable condition browsing without recalling empty input.
+    // Condition browsing must not recall empty input, a category spanning all files, or outside the window.
     #[test]
     fn empty_query_recalls_index_by_category_or_date_and_prepares_spotlight() {
         let index = FolderIndex::new("/tmp/listary-condition-index-test");
@@ -652,17 +652,20 @@ mod tests {
         index.state.lock().unwrap().table = Some(Arc::new(Table::Owned(snapshot)));
         let files = FileConfig::new(&crate::SearchConfig { keywords: Vec::new(), priority_rules: Vec::new(), home_path: "/Users/test".into(),
             filters: vec![crate::SearchFilter { keyword: "pdf".into(), title: "PDF".into(), search_for_files: true, search_for_folders: false,
-                extensions: vec!["pdf".into()], search_in_folders: Vec::new(), extra_query: String::new(), modified_within_days: None }] }).unwrap();
-        for (text, days, expected) in [("", None, vec![]), ("pdf:", None, vec!["old.pdf", "report.pdf"]),
-            ("", Some(1), vec!["note.txt", "report.pdf"]), ("pdf:", Some(1), vec!["report.pdf"])] {
+                extensions: vec!["pdf".into()], search_in_folders: Vec::new(), extra_query: String::new(), modified_within_days: None },
+                crate::SearchFilter { keyword: "file".into(), title: "File".into(), search_for_files: true, search_for_folders: false,
+                extensions: Vec::new(), search_in_folders: Vec::new(), extra_query: String::new(), modified_within_days: None }] }).unwrap();
+        for (text, days, expected) in [("", None, vec![]), ("pdf:", None, vec!["old.pdf", "report.pdf"]), ("file:", None, vec![]),
+            ("", Some(1), vec!["note.txt", "report.pdf"]), ("pdf:", Some(1), vec!["report.pdf"]), ("file:", Some(1), vec!["note.txt", "report.pdf"])] {
             let options = FileSearchOptions { modified_within_days: days, ..FileSearchOptions::default() };
             let parsed = files.prepare(text);
             let (_, matches) = index.query(&parsed, &files, Some(&options), &HashSet::new(), 100001, &AtomicBool::new(false));
             let mut names: Vec<_> = matches.into_iter().map(|(candidate, _)| candidate.name).collect();
             names.sort();
             assert_eq!(names, expected);
-            assert_eq!(files.spotlight_query(&parsed, Some(&options)).is_some(), !expected.is_empty());
+            assert_eq!(files.spotlight_query(&parsed, Some(&options), true).is_some(), !expected.is_empty());
         }
+        assert!(files.spotlight_query(&files.prepare("pdf:"), None, false).is_none());
     }
 
     // Later candidate-selection optimizations must preserve every match for window pagination.

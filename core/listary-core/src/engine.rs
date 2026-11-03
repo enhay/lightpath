@@ -113,7 +113,8 @@ impl SearchEngine {
     pub fn get_spotlight_query(&self, session: u64, query_id: u64) -> Option<String> {
         let state = self.state.lock().expect("search state");
         let request = state.sessions.get(&session).filter(|request| request.query_id == Some(query_id) && !request.cancelled.load(Ordering::Acquire))?;
-        state.files.spotlight_query(&state.files.prepare(&effective_query(request)), request.file_options.as_ref())
+        state.files.spotlight_query(&state.files.prepare(&effective_query(request)), request.file_options.as_ref(),
+            matches!(request.context, SearchContext::FileSearch))
     }
 
     pub fn ingest_candidates(&self, session: u64, query_id: u64, items: Vec<Candidate>) {
@@ -305,7 +306,7 @@ fn collect_ranked(state: &SearchSources, request: &Session) -> Vec<RankedItem> {
     };
     let parsed = state.files.prepare(&effective_query(request));
     if matches!(request.context, SearchContext::FileSearch) && parsed.filename_words.is_empty() && parsed.path_groups.is_empty()
-        && parsed.filters.is_empty() && request.file_options.as_ref().and_then(|options| options.modified_within_days).is_none() { return candidates; }
+        && !state.files.browses(&parsed, request.file_options.as_ref()) { return candidates; }
     let now = SystemTime::now().duration_since(UNIX_EPOCH).expect("clock after Unix epoch").as_secs() as i64;
     let mut paths: Vec<_> = request.candidates.values().collect();
     paths.sort_by(|left, right| left.path.cmp(&right.path));
@@ -322,6 +323,7 @@ fn collect_ranked(state: &SearchSources, request: &Session) -> Vec<RankedItem> {
         if let Some(matched) = matched {
             let mut ranked = RankedItem::new(file_item(candidate, matched.positions), matched.match_score, &state.history, &request.query);
             ranked.engine_score = Some(matched.engine_score);
+            ranked.low = matched.low;
             candidates.push(ranked);
         }
     }
@@ -358,6 +360,7 @@ fn collect_ranked(state: &SearchSources, request: &Session) -> Vec<RankedItem> {
             existing.exact = existing.exact.max(candidate.exact);
             existing.prefix = existing.prefix.max(candidate.prefix);
             existing.recent = existing.recent.max(candidate.recent);
+            existing.low &= candidate.low;
             if candidate.item.kind == SearchItemKind::FilterFolder && existing.item.kind != SearchItemKind::Application {
                 existing.item = candidate.item;
             }
@@ -445,11 +448,12 @@ struct RankedItem {
     exact: Option<u64>,
     prefix: Option<u64>,
     recent: Option<u64>,
+    low: bool,
 }
 
 impl RankedItem {
     fn new(item: SearchItem, score: i32, entries: &[Execution], query: &str) -> Self {
-        let mut ranked = Self { item, score, engine_score: None, exact: None, prefix: None, recent: None };
+        let mut ranked = Self { item, score, engine_score: None, exact: None, prefix: None, recent: None, low: false };
         for entry in entries.iter().filter(|entry| entry.key == ranked.item.history_key) {
             ranked.recent = ranked.recent.max(Some(entry.timestamp));
             if !query.trim().is_empty() && entry.used_query == query { ranked.exact = ranked.exact.max(Some(entry.timestamp)); }
@@ -466,6 +470,11 @@ impl RankedItem {
         else if self.prefix.is_some() { 1 }
         else { 2 }
     }
+
+    /// Without learning for this query, applications precede files and low-priority files follow the rest.
+    fn tier(&self) -> u8 {
+        if self.item.kind == SearchItemKind::Application { 0 } else if self.low { 2 } else { 1 }
+    }
 }
 
 fn merge(mut candidates: Vec<RankedItem>) -> Vec<SearchItem> {
@@ -473,7 +482,8 @@ fn merge(mut candidates: Vec<RankedItem>) -> Vec<SearchItem> {
         left.bucket().cmp(&right.bucket()).then_with(|| match left.bucket() {
             0 => right.exact.cmp(&left.exact),
             1 => right.prefix.cmp(&left.prefix),
-            _ => right.score.cmp(&left.score)
+            _ => left.tier().cmp(&right.tier())
+                .then_with(|| right.score.cmp(&left.score))
                 .then_with(|| right.engine_score.unwrap_or(right.score).cmp(&left.engine_score.unwrap_or(left.score)))
                 .then_with(|| right.recent.cmp(&left.recent)),
         })
@@ -616,6 +626,25 @@ mod tests {
         assert_eq!(collect_results(&apps, &[], &history, "report")[0].target, apps[0].path);
         history[0].used_query = "report".into();
         assert_eq!(collect_results(&apps, &[], &history, "report")[0].target, apps[1].path);
+    }
+
+    // A better-named file must not bury an application, and low-priority files follow normal ones.
+    #[test]
+    fn applications_precede_files_and_low_priority_files_follow() {
+        let apps = vec![AppEntry { path: "/Applications/Google Chrome.app".into(), display_name: "Google Chrome".into(), alternate_name: "Google Chrome".into() }];
+        let files = crate::files::FileConfig::new(&SearchConfig { keywords: Vec::new(), filters: Vec::new(), priority_rules: Vec::new(), home_path: "/Users/test".into() }).unwrap();
+        let parsed = files.prepare("chrome");
+        let mut candidates = launch_candidates(&apps, &[], &[], "chrome");
+        for path in ["/Users/test/Library/Chrome", "/Library/Google/Chrome"] {
+            let candidate = Candidate { path: path.into(), name: "Chrome".into(), is_folder: true, content_types: Vec::new(), modified_at: None, last_used_at: None, use_count: 0 };
+            let matched = files.matched(&candidate, &parsed, 0, false).unwrap();
+            let mut ranked = RankedItem::new(file_item(&candidate, matched.positions), matched.match_score, &[], "chrome");
+            ranked.engine_score = Some(matched.engine_score);
+            ranked.low = matched.low;
+            candidates.push(ranked);
+        }
+        assert_eq!(merge(candidates).iter().map(|item| item.target.as_str()).collect::<Vec<_>>(),
+            vec!["/Applications/Google Chrome.app", "/Library/Google/Chrome", "/Users/test/Library/Chrome"]);
     }
 
     // Filtering must precede limiting without deleting records needed after a rule is removed.
