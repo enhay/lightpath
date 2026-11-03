@@ -104,13 +104,22 @@ impl FileConfig {
         self.expand(query).expect("validated filter configuration")
     }
 
+    /// Without name words, a file search window browses only by a date or by a category with
+    /// extensions; all files or all folders on the volume are too many to recall.
+    pub fn browses(&self, query: &ParsedQuery, options: Option<&crate::FileSearchOptions>) -> bool {
+        options.and_then(|options| options.modified_within_days).is_some() || query.filters.iter().any(|keyword| self.filters.iter()
+            .any(|filter| filter.keyword.eq_ignore_ascii_case(keyword) && (!filter.extensions.is_empty() || filter.modified_within_days.is_some())))
+    }
+
     /// Recall uses the expanded filters; the engine still applies every condition to results.
-    pub fn spotlight_query(&self, query: &ParsedQuery, options: Option<&crate::FileSearchOptions>) -> Option<String> {
+    /// Only `browse` contexts recall by conditions alone, without a name word.
+    pub fn spotlight_query(&self, query: &ParsedQuery, options: Option<&crate::FileSearchOptions>, browse: bool) -> Option<String> {
         fn escaped(value: &str) -> String {
             value.replace('\\', "\\\\").replace('"', "\\\"").replace('*', "\\*").replace('?', "\\?")
         }
         let mut clauses: Vec<String> = query.filename_words.iter().filter(|word| word.chars().count() >= 2)
             .map(|word| format!("kMDItemFSName == \"*{}*\"cd", escaped(word))).collect();
+        if clauses.is_empty() && !(browse && self.browses(query, options)) { return None; }
         let mut days = options.and_then(|options| options.modified_within_days);
         for keyword in &query.filters {
             let filter = self.filters.iter().find(|filter| filter.keyword.eq_ignore_ascii_case(keyword))?;
@@ -129,10 +138,6 @@ impl FileConfig {
             if let Some(limit) = filter.modified_within_days { days = Some(days.map_or(limit, |days| days.min(limit))); }
         }
         if let Some(days) = days { clauses.push(format!("kMDItemFSContentChangeDate >= $time.now(-{})", u64::from(days) * 86400)); }
-        if clauses.is_empty() {
-            if query.filters.is_empty() { return None; }
-            clauses.push("kMDItemFSName == \"*\"".into());
-        }
         Some(clauses.join(" && "))
     }
 
@@ -209,7 +214,7 @@ impl FileConfig {
         }).unwrap_or(0);
         let priority_score = match priority { PriorityLevel::High => HIGH_PRIORITY_BOOST, PriorityLevel::Low => -LOW_PRIORITY_PENALTY, _ => 0 };
         let engine_score = match_score.saturating_add(priority_score).saturating_add(usage).saturating_sub(components.len() as i32 * PATH_DEPTH_PENALTY);
-        Some(FileMatch { match_score, engine_score, positions })
+        Some(FileMatch { match_score, engine_score, positions, low: priority == PriorityLevel::Low })
     }
 }
 
@@ -245,6 +250,7 @@ pub(crate) struct FileMatch {
     pub match_score: i32,
     pub engine_score: i32,
     pub positions: Vec<u32>,
+    pub low: bool,
 }
 
 pub(crate) fn file_item(candidate: &Candidate, positions: Vec<u32>) -> SearchItem {

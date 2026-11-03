@@ -40,6 +40,7 @@ final class LauncherFileResultsModel: ObservableObject {
     private var pendingSources = 0
     private var restoringSelection: Set<String>?
     private var restoringPrimaryID: String?
+    private var provisionalID: String?
     private var selectionChangedDuringReload = false
     private var readSequence: UInt64 = 0
     private var appliedReadSequence: UInt64 = 0
@@ -69,7 +70,10 @@ final class LauncherFileResultsModel: ObservableObject {
 
     func setQuery(_ value: String) {
         guard query != value else { return }
-        query = value; loadedLimit = 200; reload()
+        query = value; loadedLimit = 200
+        // New input starts from its own first row; refreshes of the same input restore the selection.
+        restoringSelection = []; restoringPrimaryID = nil; provisionalID = nil; selectionChangedDuringReload = false
+        reload()
     }
     func setFilter(_ keyword: String?) {
         guard filterKeyword != keyword else { return }
@@ -103,7 +107,8 @@ final class LauncherFileResultsModel: ObservableObject {
             selectionChangedDuringReload = false
         }
         guard !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || filterKeyword != nil || modifiedWithinDays != nil else {
-            rows = []; total = 0; selectedIDs = []; selectedID = nil; restoringSelection = nil; restoringPrimaryID = nil; isSearching = false; updatePreview(); return
+            rows = []; total = 0; selectedIDs = []; selectedID = nil; restoringSelection = nil; restoringPrimaryID = nil; provisionalID = nil
+            isSearching = false; updatePreview(); return
         }
         let options = FileSearchOptions(filterKeyword: filterKeyword, modifiedWithinDays: modifiedWithinDays,
                                         includeUncommon: includeUncommon, sort: sort, ascending: ascending)
@@ -183,18 +188,23 @@ final class LauncherFileResultsModel: ObservableObject {
         resultsQueryID = queryID
         rows = result.rows; total = result.total
         let desired = restoringSelection ?? selectedIDs
-        selectedIDs = desired.intersection(rows.map { $0.item.id })
-        let primary = restoringSelection == nil ? selectedID : restoringPrimaryID
-        if selectedIDs.isEmpty, (restoringSelection == nil || !selectionChangedDuringReload && (final || desired.isEmpty)), let first = rows.first {
-            selectedIDs.insert(first.item.id)
+        let ids = Set(rows.map(\.item.id))
+        selectedIDs = desired.intersection(ids)
+        var primary = restoringSelection == nil ? selectedID : restoringPrimaryID
+        if !selectedIDs.isEmpty { provisionalID = nil }
+        else if restoringSelection == nil || !selectionChangedDuringReload,
+                let id = provisionalID.flatMap({ ids.contains($0) ? $0 : nil }) ?? rows.first?.item.id {
+            selectedIDs = [id]; primary = id
             if restoringSelection != nil, desired.isEmpty {
-                restoringSelection = selectedIDs
-                restoringPrimaryID = first.item.id
+                restoringSelection = selectedIDs; restoringPrimaryID = id
+            } else if restoringSelection != nil {
+                // The restored selection may still arrive from a later source; keep a usable row meanwhile.
+                provisionalID = id
             }
         }
         selectedID = primary.flatMap { selectedIDs.contains($0) ? $0 : nil } ?? selectedItems.first?.id
         if final {
-            restoringSelection = nil; restoringPrimaryID = nil; isSearching = false
+            restoringSelection = nil; restoringPrimaryID = nil; provisionalID = nil; isSearching = false
         }
         updatePreview()
     }
@@ -209,6 +219,7 @@ final class LauncherFileResultsModel: ObservableObject {
         selectedIDs = Set(indexes.filter { rows.indices.contains($0) }.map { rows[$0].item.id })
         if rows.indices.contains(primary), selectedIDs.contains(rows[primary].item.id) { selectedID = rows[primary].item.id }
         else { selectedID = selectedItems.first?.id }
+        provisionalID = nil
         if restoringSelection != nil {
             restoringSelection = selectedIDs; restoringPrimaryID = selectedID
             selectionChangedDuringReload = true
@@ -250,9 +261,10 @@ final class LauncherFileResultsModel: ObservableObject {
             do {
                 try await self.executor.executeAction(action, for: items, context: ExecutionContext())
                 let engine = self.engine
-                try await Task.detached {
-                    for item in items { try engine.recordExecution(key: item.historyKey, usedQuery: usedQuery, parameters: item.parameters) }
-                }.value
+                // Bulk copies do not teach the ranking; only a single chosen item does.
+                if items.count == 1, let item = items.first {
+                    try await Task.detached { try engine.recordExecution(key: item.historyKey, usedQuery: usedQuery, parameters: item.parameters) }.value
+                }
                 if action.builtin == "cut" { self.errorMessage = L10n.movePrepared }
             } catch { self.errorMessage = error.localizedDescription }
         }
