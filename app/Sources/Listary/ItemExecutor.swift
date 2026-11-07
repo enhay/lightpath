@@ -16,15 +16,17 @@ struct ItemExecutionError: Error, LocalizedError, Sendable {
 @MainActor
 final class ItemExecutor {
     private let configuration: ConfigurationStore
-    private let onOpenConfiguration: () -> Void
+    private let onOpenSettings: () -> Void
     private let onRebuildIndex: () throws -> Void
 
-    init(configuration: ConfigurationStore, onOpenConfiguration: @escaping () -> Void,
+    init(configuration: ConfigurationStore, onOpenSettings: @escaping () -> Void,
          onRebuildIndex: @escaping () throws -> Void) {
         self.configuration = configuration
-        self.onOpenConfiguration = onOpenConfiguration
+        self.onOpenSettings = onOpenSettings
         self.onRebuildIndex = onRebuildIndex
     }
+
+    func openSettings() { onOpenSettings() }
 
     func execute(item: SearchItem, context: ExecutionContext) async throws {
         switch item.kind {
@@ -171,7 +173,7 @@ final class ItemExecutor {
 
     private func executeBuiltin(_ command: String, parameters: String, context: ExecutionContext) async throws {
         switch command {
-        case "opt": onOpenConfiguration()
+        case "opt": onOpenSettings()
         case "rebuild": try onRebuildIndex()
         case "shutdown", "reboot":
             let source = command == "shutdown" ? "tell application \"System Events\" to shut down"

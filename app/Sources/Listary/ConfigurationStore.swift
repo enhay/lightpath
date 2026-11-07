@@ -44,6 +44,10 @@ struct CommandDefinition: Codable, Sendable {
     var hotkeyScope = "Local"
     var builtin: String?
     var enabled = true
+
+    var displayTitle: String {
+        builtin == "opt" && title == "打开配置文件" ? "设置…" : title
+    }
 }
 
 struct SearchFilterDefinition: Codable, Sendable {
@@ -126,7 +130,7 @@ private enum ConfigurationDefaults {
     }
 
     static let commands: [CommandDefinition] = [
-        ("opt", "打开配置文件"), ("rebuild", "重建索引"), ("..", "上级目录"),
+        ("opt", "设置…"), ("rebuild", "重建索引"), ("..", "上级目录"),
         ("mkdir", "新建文件夹"), ("touch", "新建文件"), ("term", "打开终端"),
         ("shutdown", "关机"), ("reboot", "重新启动")
     ].map { keyword, title in
@@ -190,6 +194,59 @@ final class ConfigurationStore: ObservableObject {
     func stop() {
         watcher?.cancel()
         watcher = nil
+    }
+
+    // Read from disk before editing: Finder favorites and external editors also write this file.
+    func settingsObject(at path: [String]) throws -> Any {
+        let data = try Data(contentsOf: url)
+        let current = try Self.decode(data)
+        let source = try JSONSerialization.jsonObject(with: data) as! [String: Any]
+        let effective = Self.settingsRoot(source, current: try Self.dictionary(current))
+        return Self.object(in: effective, at: path)
+    }
+
+    func saveSetting(at path: [String], value: Any, expected: Any) throws {
+        guard !path.isEmpty else { return }
+        let data = try Data(contentsOf: url)
+        let current = try Self.decode(data)
+        var source = try JSONSerialization.jsonObject(with: data) as! [String: Any]
+        let effective = Self.settingsRoot(source, current: try Self.dictionary(current))
+        let actual = Self.object(in: effective, at: path)
+        guard (actual as? NSObject)?.isEqual(expected) == true else {
+            throw ConfigurationIssue(line: 1, message: "这项设置已在其他地方修改。请取消编辑后重新打开，以免覆盖新内容。")
+        }
+        Self.setObject(value, in: &source, at: path[...])
+        let updated = try JSONSerialization.data(withJSONObject: source, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
+        _ = try Self.decode(updated)
+        try updated.write(to: url, options: .atomic)
+        reload()
+    }
+
+    private static func object(in root: [String: Any], at path: [String]) -> Any {
+        var value: Any = root
+        for key in path { value = (value as? [String: Any])?[key] ?? NSNull() }
+        return value
+    }
+
+    private static func settingsRoot(_ source: [String: Any], current: [String: Any]) -> [String: Any] {
+        var result = current
+        for (key, value) in source {
+            if let object = value as? [String: Any], let defaults = current[key] as? [String: Any] {
+                result[key] = settingsRoot(object, current: defaults)
+            } else if let entries = value as? [[String: Any]], let defaults = current[key] as? [[String: Any]] {
+                // Both arrays describe the same decoded entries; fill omitted fields without losing extensions.
+                result[key] = entries.enumerated().map { index, entry in settingsRoot(entry, current: defaults[index]) }
+            } else { result[key] = value }
+        }
+        return result
+    }
+
+    private static func setObject(_ value: Any, in root: inout [String: Any], at path: ArraySlice<String>) {
+        guard let key = path.first else { return }
+        if path.count == 1 { root[key] = value; return }
+        var child = root[key] as? [String: Any] ?? [:]
+        setObject(value, in: &child, at: path.dropFirst())
+        root[key] = child
     }
 
     func reload() {

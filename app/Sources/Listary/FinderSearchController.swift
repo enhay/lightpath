@@ -14,7 +14,7 @@ final class FinderSearchController: NSObject, NSWindowDelegate {
     private let configuration: ConfigurationStore
     private let executor: ItemExecutor
     private let focusTracker: FocusTracker
-    private let openConfiguration: () -> Void
+    private let openSettings: () -> Void
     private var subscriptions = Set<AnyCancellable>()
     private var refreshTask: Task<Void, Never>?
     private var navigationTask: Task<Void, Error>?
@@ -33,9 +33,9 @@ final class FinderSearchController: NSObject, NSWindowDelegate {
     private var previewPanel: PreviewPanel?
 
     init(model: LauncherModel, configuration: ConfigurationStore, executor: ItemExecutor,
-         focusTracker: FocusTracker, openConfiguration: @escaping () -> Void) {
+         focusTracker: FocusTracker, openSettings: @escaping () -> Void) {
         self.model = model; self.configuration = configuration; self.executor = executor
-        self.focusTracker = focusTracker; self.openConfiguration = openConfiguration
+        self.focusTracker = focusTracker; self.openSettings = openSettings
         super.init()
         model.pathExecutor = { [weak self] item in
             guard let self else { throw ItemExecutionError(message: "文件窗口已关闭") }
@@ -413,10 +413,10 @@ final class FinderSearchController: NSObject, NSWindowDelegate {
             if !commands.isEmpty {
                 let submenu = self.submenu("命令", in: menu)
                 for command in commands {
-                    self.add(command.title, to: submenu) { [weak self] in self?.executeCommand(command) }
+                    self.add(command.displayTitle, to: submenu) { [weak self] in self?.executeCommand(command) }
                 }
             }
-            self.add("设置…", to: menu, action: self.openConfiguration)
+            self.add("设置…", to: menu, action: self.openSettings)
             let screenTop = NSScreen.screens.first?.frame.maxY ?? 0
             let position = point.map { NSPoint(x: $0.x, y: screenTop - $0.y) } ?? NSEvent.mouseLocation
             menu.popUp(positioning: nil, at: position, in: nil)

@@ -23,7 +23,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let applicationIndex = ApplicationIndex()
     private lazy var itemExecutor = ItemExecutor(
         configuration: configuration,
-        onOpenConfiguration: { [weak self] in self?.openConfiguration() },
+        onOpenSettings: { [weak self] in self?.openSettings() },
         onRebuildIndex: { [weak self] in
             guard let index = self?.folderIndex else {
                 throw NSError(domain: "Listary", code: 1, userInfo: [NSLocalizedDescriptionKey: "文件索引未就绪"])
@@ -51,9 +51,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard let model = windows.launcherModel.makeFinderModel() else { return nil }
         model.onFileSearch = { [weak self, weak model] in self?.windows.showFileSearch(using: model) }
         return FinderSearchController(model: model, configuration: configuration, executor: itemExecutor,
-                                      focusTracker: focusTracker, openConfiguration: { [weak self] in self?.openConfiguration() })
+                                      focusTracker: focusTracker, openSettings: { [weak self] in self?.openSettings() })
     }()
     private let permissionWindow = PermissionWindow()
+    private let settingsWindow = SettingsWindow()
     private var statusItem: NSStatusItem?
     private var statusAppearance: (warning: Bool, toolTip: String)?
     private var permissionTimer: Timer?
@@ -63,6 +64,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var settingsObserver: AnyCancellable?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        configureApplicationMenu()
         configuration.start()
         windows.prepareLauncher()
         folderIndex?.start()
@@ -126,6 +128,38 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func menuWillOpen(_ menu: NSMenu) { rebuildMenu(menu) }
 
+    private func configureApplicationMenu() {
+        // Native text fields in settings need the standard responder-chain editing commands.
+        let main = NSMenu()
+        let application = NSMenu(title: "Listary")
+        let applicationItem = NSMenuItem(title: "Listary", action: nil, keyEquivalent: "")
+        applicationItem.submenu = application
+        main.addItem(applicationItem)
+        add(L10n.openSettings, action: #selector(openSettings), to: application, key: ",")
+        application.addItem(.separator())
+        add(L10n.exit, action: #selector(quit), to: application, key: "q")
+        let edit = NSMenu(title: "编辑")
+        let editItem = NSMenuItem(title: "编辑", action: nil, keyEquivalent: "")
+        editItem.submenu = edit
+        main.addItem(editItem)
+        for (title, action, key) in [("撤销", "undo:", "z"), ("重做", "redo:", "Z"),
+                                     ("剪切", "cut:", "x"), ("复制", "copy:", "c"),
+                                     ("粘贴", "paste:", "v"), ("全选", "selectAll:", "a")] {
+            edit.addItem(withTitle: title, action: Selector(action), keyEquivalent: key)
+        }
+        let window = NSMenu(title: "窗口")
+        let windowItem = NSMenuItem(title: "窗口", action: nil, keyEquivalent: "")
+        windowItem.submenu = window
+        window.addItem(withTitle: "关闭", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        main.addItem(windowItem)
+        NSApp.mainMenu = main
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        openSettings()
+        return true
+    }
+
     @objc private func refreshPermissions() {
         let trusted = AXIsProcessTrusted()
         let inputMonitoring = CGPreflightListenEventAccess()
@@ -175,7 +209,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         add(L10n.openLauncher, action: #selector(showLauncher), to: menu,
             enabled: AXIsProcessTrusted() && eventMonitor.snapshot.isRunning)
         add(L10n.openFileSearch, action: #selector(showFileSearch), to: menu)
-        add(L10n.openConfiguration, action: #selector(openConfiguration), to: menu)
+        add(L10n.openSettings, action: #selector(openSettings), to: menu)
         let enhanced = NSMenuItem(title: "增强索引", action: #selector(toggleEnhancedIndex), keyEquivalent: "")
         enhanced.target = self
         enhanced.state = configuration.value.fileSearch.enhancedIndexEnabled ? .on : .off
@@ -197,8 +231,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         add(L10n.exit, action: #selector(quit), to: menu)
     }
 
-    private func add(_ title: String, action: Selector, to menu: NSMenu, enabled: Bool = true) {
-        let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
+    private func add(_ title: String, action: Selector, to menu: NSMenu, enabled: Bool = true, key: String = "") {
+        let item = NSMenuItem(title: title, action: action, keyEquivalent: key)
         item.target = self
         item.isEnabled = enabled
         menu.addItem(item)
@@ -214,9 +248,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
     @objc private func quit() { NSApp.terminate(nil) }
 
-    @objc private func openConfiguration() {
-        configuration.reload()
-        NSWorkspace.shared.open(configuration.url)
+    @objc private func openSettings() {
+        _ = windows.dismissLauncher()
+        settingsWindow.show(configuration: configuration, index: folderIndex)
     }
 
     private func executionContext() async -> ExecutionContext {

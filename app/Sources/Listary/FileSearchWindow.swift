@@ -125,7 +125,7 @@ private struct FileSearchSidebar: View {
                 HStack {
                     Text("筛选").font(.system(size: 12, weight: .medium))
                     Spacer()
-                    Button { model.openConfiguration() } label: { Image(systemName: "square.and.pencil").font(.system(size: 13)) }
+                    Button { model.openSettings() } label: { Image(systemName: "square.and.pencil").font(.system(size: 13)) }
                         .buttonStyle(.plain).help("编辑筛选条件")
                 }.padding(.horizontal, 8).frame(height: 28)
                 filterRow("全部", icon: "doc.on.doc", keyword: nil)
