@@ -27,7 +27,7 @@ final class RecentApplications {
         var updated = entries.filter { $0.path != path && FileManager.default.fileExists(atPath: $0.path) }
         updated.insert(Entry(path: path, name: application.localizedName ?? bundle.deletingPathExtension().lastPathComponent,
                              activatedAt: Date().timeIntervalSince1970), at: 0)
-        // Ten rows plus the application excluded while invoking the launcher.
+        // Keep extra history for the application excluded while invoking the launcher.
         updated = Array(updated.prefix(11))
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         try JSONEncoder().encode(updated).write(to: url, options: .atomic)
@@ -51,7 +51,7 @@ final class RecentApplications {
         var seen = Set<String>()
         return Array(candidates.compactMap { candidate in
             seen.insert(URL(fileURLWithPath: candidate.0.target).standardizedFileURL.path).inserted ? candidate.0 : nil
-        }.prefix(10))
+        }.prefix(8))
     }
 
     private static func item(kind: SearchItemKind, path: String, name: String) -> SearchItem {
