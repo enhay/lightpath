@@ -66,3 +66,5 @@ xcrun vtool -show-build "$HOME/Applications/Lightpath.app/Contents/MacOS/Lightpa
 UniFFI 的[库模式绑定生成](https://mozilla.github.io/uniffi-rs/0.30/tutorial/foreign_language_bindings.html)与 [Swift 模块配置](https://mozilla.github.io/uniffi-rs/0.30/swift/configuration.html)使用官方接口；静态库直接链接到应用，无需另装 Rust 动态库。
 
 只构建而不安装时运行 `./scripts/build-app.sh --build-only`，输出为 `build/Lightpath.app`。安装阶段若检测到 Lightpath 正在运行会停止，退出应用后重新执行即可。
+
+正式分发使用 Developer ID Application 签名、公证和 Gatekeeper 验证，参见 [轻径发布手册](releasing-lightpath.md)。

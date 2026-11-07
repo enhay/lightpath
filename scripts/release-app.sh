@@ -1,0 +1,41 @@
+#!/bin/bash
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+if [[ "${SIGNING_IDENTITY:-}" != "Developer ID Application:"* ]]; then
+    echo '请通过 SIGNING_IDENTITY 指定 Developer ID Application 证书名称。' >&2
+    exit 1
+fi
+export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}"
+PROFILE="${NOTARY_PROFILE:-Lightpath-Notary}"
+"$ROOT/scripts/build-app.sh" --build-only
+APP="$ROOT/build/Lightpath.app"
+VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Contents/Info.plist")"
+OUTPUT="$ROOT/build/releases/$VERSION"
+mkdir -p "$OUTPUT"
+
+# Submit the app first so the final archive contains a stapled app ticket.
+ditto -c -k --keepParent "$APP" "$OUTPUT/Lightpath-notarization.zip"
+xcrun notarytool submit "$OUTPUT/Lightpath-notarization.zip" \
+    --keychain-profile "$PROFILE" --wait --timeout 30m
+xcrun stapler staple "$APP"
+xcrun stapler validate "$APP"
+codesign --verify --strict --verbose=2 "$APP"
+spctl --assess --type execute --verbose=2 "$APP"
+ditto -c -k --keepParent "$APP" "$OUTPUT/Lightpath-$VERSION-arm64.zip"
+
+STAGING="$(mktemp -d "$ROOT/build/lightpath-dmg.XXXXXX")"
+trap 'rm -rf "$STAGING"' EXIT
+ditto "$APP" "$STAGING/Lightpath.app"
+ln -s /Applications "$STAGING/Applications"
+cp "$ROOT/LICENSE" "$STAGING/LICENSE.txt"
+hdiutil create -volname "Lightpath $VERSION" -srcfolder "$STAGING" \
+    -format UDZO -ov "$OUTPUT/Lightpath-$VERSION-arm64.dmg"
+codesign --force --sign "$SIGNING_IDENTITY" --timestamp "$OUTPUT/Lightpath-$VERSION-arm64.dmg"
+xcrun notarytool submit "$OUTPUT/Lightpath-$VERSION-arm64.dmg" \
+    --keychain-profile "$PROFILE" --wait --timeout 30m
+xcrun stapler staple "$OUTPUT/Lightpath-$VERSION-arm64.dmg"
+xcrun stapler validate "$OUTPUT/Lightpath-$VERSION-arm64.dmg"
+spctl --assess --type open --context context:primary-signature --verbose=2 "$OUTPUT/Lightpath-$VERSION-arm64.dmg"
+(cd "$OUTPUT" && shasum -a 256 "Lightpath-$VERSION-arm64.zip" "Lightpath-$VERSION-arm64.dmg" > SHA256SUMS.txt)
+echo "发布文件：$OUTPUT"
