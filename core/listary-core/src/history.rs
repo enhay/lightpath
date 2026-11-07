@@ -21,11 +21,28 @@ pub(crate) fn history_error(error: impl std::fmt::Display) -> SearchError {
     SearchError::History { message: error.to_string() }
 }
 
+// Invalid JSON must not disable search. Preserve its exact bytes before starting fresh.
+fn decode_history<T: serde::de::DeserializeOwned>(path: &Path, data: &[u8]) -> Result<Vec<T>, SearchError> {
+    match serde_json::from_slice(data) {
+        Ok(entries) => Ok(entries),
+        Err(_) => {
+            let timestamp = SystemTime::now().duration_since(UNIX_EPOCH).map_err(history_error)?.as_nanos();
+            let backup = path.with_extension(format!("json.corrupt-{timestamp}"));
+            let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(backup).map_err(history_error)?;
+            use std::io::Write;
+            file.write_all(data).map_err(history_error)?;
+            file.sync_all().map_err(history_error)?;
+            save_json(path, &Vec::<u8>::new())?;
+            Ok(Vec::new())
+        }
+    }
+}
+
 impl History {
     pub fn load(directory: String) -> Result<Self, SearchError> {
         let path = PathBuf::from(directory).join("SearchHistory.json");
         let entries = match std::fs::read(&path) {
-            Ok(data) => organize(serde_json::from_slice(&data).map_err(history_error)?),
+            Ok(data) => organize(decode_history(&path, &data)?),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Vec::new(),
             Err(error) => return Err(history_error(error)),
         };
@@ -70,7 +87,7 @@ impl PathHistory {
     pub fn load(directory: &str) -> Result<Self, SearchError> {
         let path = PathBuf::from(directory).join("PathHistory.json");
         let entries = match std::fs::read(&path) {
-            Ok(data) => organize_paths(serde_json::from_slice(&data).map_err(history_error)?),
+            Ok(data) => organize_paths(decode_history(&path, &data)?),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Vec::new(),
             Err(error) => return Err(history_error(error)),
         };

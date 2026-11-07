@@ -1,12 +1,12 @@
 # Listary 本机构建与固定签名
 
-适用范围：Apple 芯片、macOS 27 及以上，仅本机使用。应用固定安装到 `~/Applications/Listary.app`，bundle id 为 `dev.zhaohua.listary`。始终复用 `Listary Local Signing` 证书及其私钥。
+适用范围：Apple 芯片、macOS 27 及以上，适用于从源码构建。应用固定安装到 `~/Applications/Listary.app`，bundle id 为 `dev.zhaohua.listary`。始终复用 `Listary Local Signing` 证书及其私钥。
 
 ## 首次准备
 
 安装 Xcode 并完成首次启动。如默认开发者目录仍为 CommandLineTools，构建脚本会仅在自身进程中选择 `/Applications/Xcode.app/Contents/Developer`，不改全局 `xcode-select`。
 
-安装 Rust stable（这是安装操作，须在已获授权的环境执行）：
+安装 Rust stable：
 
 ```sh
 curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain stable
@@ -64,3 +64,5 @@ xcrun vtool -show-build "$HOME/Applications/Listary.app/Contents/MacOS/Listary"
 证书更换会改变应用身份。只有明确决定更换且已备份原身份后，才人工处理旧隐私授权；构建和证书脚本均不调用 `tccutil reset`。
 
 UniFFI 的[库模式绑定生成](https://mozilla.github.io/uniffi-rs/0.30/tutorial/foreign_language_bindings.html)与 [Swift 模块配置](https://mozilla.github.io/uniffi-rs/0.30/swift/configuration.html)使用官方接口；静态库直接链接到应用，无需另装 Rust 动态库。
+
+只构建而不安装时运行 `./scripts/build-app.sh --build-only`，输出为 `build/Listary.app`。安装阶段若检测到 Listary 正在运行会停止，退出应用后重新执行即可。

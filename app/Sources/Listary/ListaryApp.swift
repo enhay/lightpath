@@ -262,12 +262,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             set selectedItems to get selection
             set selectedPath to ""
             if (count of selectedItems) > 0 then set selectedPath to POSIX path of (item 1 of selectedItems as alias)
-            return currentPath & (ASCII character 0) & selectedPath
+            return (id of front Finder window as text) & (ASCII character 0) & currentPath & (ASCII character 0) & selectedPath
         end tell
         """
         let report = await PlatformProbeSupport.appleScript(source)
-        let parts = report.split(separator: "\0", maxSplits: 1, omittingEmptySubsequences: false)
-        guard parts.count == 2, parts[0].hasPrefix("/") else { return ExecutionContext() }
-        return ExecutionContext(currentFolder: String(parts[0]), selectedFile: parts[1].isEmpty ? nil : String(parts[1]))
+        let parts = report.split(separator: "\0", maxSplits: 2, omittingEmptySubsequences: false)
+        guard parts.count == 3, let windowID = Int(parts[0]), parts[1].hasPrefix("/") else { return ExecutionContext() }
+        return ExecutionContext(currentFolder: String(parts[1]), selectedFile: parts[2].isEmpty ? nil : String(parts[2]),
+                                navigateFolder: { path in
+            _ = try await PlatformProbeSupport.runAppleScript("""
+            tell application "Finder"
+                set target of Finder window id \(windowID) to POSIX file \(PlatformProbeSupport.quoted(path)) as alias
+                activate
+            end tell
+            """)
+        })
     }
 }
