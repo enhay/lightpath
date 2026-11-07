@@ -1,6 +1,6 @@
 import AppKit
 import CoreServices
-import ListaryCore
+import LightpathCore
 
 @MainActor
 final class SpotlightProvider: NSObject {

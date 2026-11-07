@@ -1,4 +1,6 @@
-# Listary for Mac
+# 轻径 Lightpath
+
+快速找到，轻松直达。
 
 Mac 上的文件搜索与应用启动工具：常驻菜单栏，双击 ⌘ 呼出启动器，用拼音、拼音首字母或英文缩写打开应用、文件和文件夹；接管打开 / 保存对话框和 Finder，一键跳到 Finder 当前所在的文件夹。
 
@@ -6,7 +8,7 @@ Mac 上的文件搜索与应用启动工具：常驻菜单栏，双击 ⌘ 呼�
 
 ## 功能
 
-- **启动器**：双击 ⌘ 呼出。空输入显示最近使用的 App／目录，合并最多 8 项，排除当前 App 和失效路径；应用记录来自运行期间的系统激活事件，不限通过 Listary 打开。支持中文全拼、拼音首字母、英文缩写和子序列模糊匹配；同样的非空输入再打一次，上次选中的条目排第一；其余结果中应用先于文件、低优先级文件（如 ~/Library、node_modules）在后，同层优先比较名称匹配，一般使用历史不再整组前置。晚到结果也参与重排，并保持当前选中的项目。
+- **启动器**：双击 ⌘ 呼出。空输入显示最近使用的 App／目录，合并最多 8 项，排除当前 App 和失效路径；应用记录来自运行期间的系统激活事件，不限通过 Lightpath 打开。支持中文全拼、拼音首字母、英文缩写和子序列模糊匹配；同样的非空输入再打一次，上次选中的条目排第一；其余结果中应用先于文件、低优先级文件（如 ~/Library、node_modules）在后，同层优先比较名称匹配，一般使用历史不再整组前置。晚到结果也参与重排，并保持当前选中的项目。
 - **查询语法**：`doc:`、`pic:`、`video:`、`audio:`、`folder:`、`file:` 过滤类型；`proj/ 关键词` 限定路径片段；查询以空格开头时只搜文件。
 - **关键字**：`g 关键词` 用 Google 搜索（另有 `b` 百度、`bing`、`wiki`、`so` 等）；`opt`、`term`、`mkdir`、`touch`、`..`、`rebuild`、`shutdown`、`reboot` 等命令。
 - **动作与预览**：→ 或 ⌘O 进入动作面板；⌘↩ 打开所在文件夹，⌘C 复制，⌘X 准备移动（在 Finder 按 ⌥⌘V 完成），⌘⇧C 复制路径；⌥P 切换预览；结果可以直接拖出去。
@@ -28,12 +30,12 @@ Mac 上的文件搜索与应用启动工具：常驻菜单栏，双击 ⌘ 呼�
 辅助功能授权绑定在代码签名上。临时签名每次重新编译都会让授权失效，所以要先建一张固定的本地签名证书，之后一直复用：
 
 ```sh
-./scripts/create-signing-certificate.sh   # 只需执行一次，生成 “Listary Local Signing”
-./scripts/build-app.sh                    # 编译 Rust 与 Swift，签名后安装到 ~/Applications/Listary.app
-open ~/Applications/Listary.app
+./scripts/create-signing-certificate.sh   # 只需执行一次，生成 “Lightpath Local Signing”
+./scripts/build-app.sh                    # 编译 Rust 与 Swift，签名后安装到 ~/Applications/Lightpath.app
+open ~/Applications/Lightpath.app
 ```
 
-- 更新已经在运行的应用前，先从菜单栏退出 Listary。
+- 更新已经在运行的应用前，先从菜单栏退出 Lightpath。
 - 一定要用 `open` 启动。用 `swift run` 或直接运行 `.build/` 里的可执行文件时，系统会把授权记到终端名下。
 - 证书的创建、备份和校验见 [docs/runbooks/local-signing.md](docs/runbooks/local-signing.md)。
 
@@ -54,7 +56,7 @@ open ~/Applications/Listary.app
 
 面板左下角保留“打开配置文件”入口，供高级编辑使用。启动器空输入时仍固定显示最多 8 条最近项目。
 
-配置文件在 `~/Library/Application Support/Listary/config.json`，首次启动写入默认值。保存即生效，不用重启；JSON 写错时继续使用上一份有效配置，并在菜单栏里显示出错的行号。
+配置文件在 `~/Library/Application Support/Lightpath/config.json`，首次启动写入默认值。保存即生效，不用重启；JSON 写错时继续使用上一份有效配置，并在菜单栏里显示出错的行号。
 
 常用配置项：
 
@@ -74,10 +76,10 @@ open ~/Applications/Listary.app
 
 ```
 core/                  Rust workspace
-  listary-core/        查询解析、匹配器、拼音、排序、搜索与路径历史、目录索引；以 UniFFI 导出
+  lightpath-core/        查询解析、匹配器、拼音、排序、搜索与路径历史、目录索引；以 UniFFI 导出
   uniffi-bindgen/      生成 Swift 绑定
 app/                   SwiftPM 包
-  Sources/Listary/     系统集成（Spotlight、AX、事件监听、AppleScript）与全部界面
+  Sources/Lightpath/     系统集成（Spotlight、AX、事件监听、AppleScript）与全部界面
   Resources/           应用图标（Icon Composer 文档）
 scripts/               构建、签名证书、拼音表生成脚本
 docs/runbooks/         本机签名与构建手册
@@ -103,8 +105,16 @@ cd core && cargo test
 
 ## 构建验证、升级与卸载
 
-仅生成已签名应用而不安装：`./scripts/build-app.sh --build-only`。结果在 `build/Listary.app`，仍需先创建本地签名证书。完整构建会生成 Rust 库、Swift 绑定及应用图标；单独运行 `swift build` 不会生成这些文件。
+仅生成已签名应用而不安装：`./scripts/build-app.sh --build-only`。结果在 `build/Lightpath.app`，仍需先创建本地签名证书。完整构建会生成 Rust 库、Swift 绑定及应用图标；单独运行 `swift build` 不会生成这些文件。
 
-升级时先退出 Listary，拉取源码后重新运行构建安装脚本，继续复用原签名证书。首次使用按权限章节授权；文件召回依赖 Spotlight，未被 Spotlight 收录的位置可能没有结果。
+升级时先退出 Lightpath，拉取源码后重新运行构建安装脚本，继续复用原签名证书。首次使用按权限章节授权；文件召回依赖 Spotlight，未被 Spotlight 收录的位置可能没有结果。
 
-卸载前关闭设置中的登录时启动并退出应用，再删除 `~/Applications/Listary.app`。若需清除配置和历史，可另外删除 `~/Library/Application Support/Listary/`；仅清除搜索学习和访问历史时，退出后删除 `SearchHistory.json`、`PathHistory.json` 和 `recent-applications.json` 即可。增强索引快照在 `index/`，损坏历史的备份也需单独清理。
+卸载前关闭设置中的登录时启动并退出应用，再删除 `~/Applications/Lightpath.app`。若需清除配置和历史，可另外删除 `~/Library/Application Support/Lightpath/`；仅清除搜索学习和访问历史时，退出后删除 `SearchHistory.json`、`PathHistory.json` 和 `recent-applications.json` 即可。增强索引快照在 `index/`，损坏历史的备份也需单独清理。
+
+## 从旧版迁移
+
+首次启动前退出旧版 Listary。若 `~/Library/Application Support/Lightpath/` 尚不存在，轻径会将同级 `Listary/` 中的配置、历史与索引复制过来，保留旧目录；已有 Lightpath 数据时不会合并或覆盖。迁移先复制到临时目录，成功后再启用；旧数据保持不变。
+
+应用标识已改为 `dev.zhaohua.lightpath`，需要重新授予辅助功能、自动化及按需使用的完全磁盘访问权限。旧版登录启动项需手动关闭；在轻径设置中重新开启登录时启动。确认迁移完成后，可自行移除旧应用与旧数据目录。
+
+源码构建默认使用 `Lightpath Local Signing`。已有开发者签名身份时，可通过 `SIGNING_IDENTITY="证书名称" ./scripts/build-app.sh --build-only` 指定；这只执行签名，不代表已完成公证。本文的本地证书流程用于源码构建，下载版的 Developer ID 签名与公证流程尚待配置。

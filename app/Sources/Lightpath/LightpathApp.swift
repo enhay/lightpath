@@ -1,10 +1,10 @@
 import AppKit
 import Combine
 @preconcurrency import ApplicationServices
-import ListaryCore
+import LightpathCore
 
 @main
-struct ListaryApplication {
+struct LightpathApplication {
     @MainActor
     static func main() {
         let app = NSApplication.shared
@@ -26,7 +26,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         onOpenSettings: { [weak self] in self?.openSettings() },
         onRebuildIndex: { [weak self] in
             guard let index = self?.folderIndex else {
-                throw NSError(domain: "Listary", code: 1, userInfo: [NSLocalizedDescriptionKey: "文件索引未就绪"])
+                throw NSError(domain: "Lightpath", code: 1, userInfo: [NSLocalizedDescriptionKey: "文件索引未就绪"])
             }
             try index.rebuild()
         })
@@ -65,6 +65,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         configureApplicationMenu()
+        do {
+            try ConfigurationStore.importLegacyData(to: configuration.url.deletingLastPathComponent())
+        } catch {
+            let alert = NSAlert()
+            alert.messageText = "未能导入旧版数据"
+            alert.informativeText = error.localizedDescription + "\n旧数据未改动。解决问题后请重新打开轻径。"
+            alert.addButton(withTitle: "退出")
+            alert.runModal()
+            NSApp.terminate(nil)
+            return
+        }
         configuration.start()
         windows.prepareLauncher()
         folderIndex?.start()
@@ -131,8 +142,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func configureApplicationMenu() {
         // Native text fields in settings need the standard responder-chain editing commands.
         let main = NSMenu()
-        let application = NSMenu(title: "Listary")
-        let applicationItem = NSMenuItem(title: "Listary", action: nil, keyEquivalent: "")
+        let application = NSMenu(title: "轻径")
+        let applicationItem = NSMenuItem(title: "轻径", action: nil, keyEquivalent: "")
         applicationItem.submenu = application
         main.addItem(applicationItem)
         add(L10n.openSettings, action: #selector(openSettings), to: application, key: ",")
@@ -186,13 +197,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         } else {
             let hotkey = configuration.value.hotkeys.launcher
             let hint = hotkey.lowercased() == "doublecommand" ? "双击 ⌘" : hotkey
-            toolTip = warning ? "Listary：打开菜单查看权限" : "Listary — \(hint)"
+            toolTip = warning ? "轻径：打开菜单查看权限" : "轻径 — \(hint)"
         }
         // This runs every second; redraw the menu bar item only when its state changes.
         guard let button = statusItem?.button, statusAppearance?.warning != warning || statusAppearance?.toolTip != toolTip else { return }
         statusAppearance = (warning, toolTip)
         button.image = warning
-            ? NSImage(systemSymbolName: "exclamationmark.triangle", accessibilityDescription: "Listary：打开菜单查看问题")
+            ? NSImage(systemSymbolName: "exclamationmark.triangle", accessibilityDescription: "轻径：打开菜单查看问题")
             : SearchLogo.menuBarImage
         button.toolTip = toolTip
     }
@@ -224,7 +235,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         menu.addItem(.separator())
         add(L10n.permissions, action: #selector(showPermissions), to: menu)
-        let version = NSMenuItem(title: "Listary \(coreVersion())", action: nil, keyEquivalent: "")
+        let version = NSMenuItem(title: "轻径 \(coreVersion())", action: nil, keyEquivalent: "")
         version.isEnabled = false
         menu.addItem(version)
         menu.addItem(.separator())

@@ -1,4 +1,0 @@
-module ListaryCoreFFI {
-    header "ListaryCoreFFI.h"
-    export *
-}

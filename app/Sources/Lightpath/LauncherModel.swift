@@ -1,6 +1,6 @@
 import AppKit
 import Combine
-import ListaryCore
+import LightpathCore
 
 @MainActor
 final class LauncherModel: ObservableObject {
@@ -68,7 +68,7 @@ final class LauncherModel: ObservableObject {
             if sharedEngine == nil { self?.applyConfiguration(value) }
             else { self?.search() }
         }.store(in: &subscriptions)
-        NotificationCenter.default.publisher(for: Notification.Name("ListaryFolderIndexDidChange"))
+        NotificationCenter.default.publisher(for: Notification.Name("LightpathFolderIndexDidChange"))
             .receive(on: DispatchQueue.main).sink { [weak self] _ in self?.search() }.store(in: &subscriptions)
         index?.start { [weak self] applications in
             guard let self else { return }

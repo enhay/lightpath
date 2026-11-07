@@ -38,9 +38,9 @@ final class ApplicationIndex {
                 else {
                     FSEventStreamInvalidate(newStream)
                     FSEventStreamRelease(newStream)
-                    NSLog("Listary: 无法启动应用目录的 FSEvents 监听")
+                    NSLog("Lightpath: 无法启动应用目录的 FSEvents 监听")
                 }
-            } else { NSLog("Listary: 无法创建应用目录的 FSEvents 监听") }
+            } else { NSLog("Lightpath: 无法创建应用目录的 FSEvents 监听") }
         }
         rescan()
     }
@@ -78,7 +78,7 @@ final class ApplicationIndex {
             do {
                 entries = try manager.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.isDirectoryKey, .isPackageKey], options: [.skipsHiddenFiles])
             } catch {
-                if manager.fileExists(atPath: directory.path) { NSLog("Listary: 无法扫描应用目录 %@：%@", directory.path, error.localizedDescription) }
+                if manager.fileExists(atPath: directory.path) { NSLog("Lightpath: 无法扫描应用目录 %@：%@", directory.path, error.localizedDescription) }
                 return
             }
             for entry in entries {

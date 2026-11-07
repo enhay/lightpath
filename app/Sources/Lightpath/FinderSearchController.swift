@@ -3,7 +3,7 @@ import ApplicationServices
 import Carbon
 import Combine
 import SwiftUI
-import ListaryCore
+import LightpathCore
 
 @MainActor
 final class FinderSearchController: NSObject, NSWindowDelegate {

@@ -1,4 +1,0 @@
-[bindings.swift]
-module_name = "ListaryCore"
-ffi_module_name = "ListaryCoreFFI"
-generate_module_map = false

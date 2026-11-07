@@ -1,6 +1,6 @@
 import AppKit
 import Darwin
-import ListaryCore
+import LightpathCore
 
 struct ExecutionContext: Sendable {
     var currentFolder: String? = nil

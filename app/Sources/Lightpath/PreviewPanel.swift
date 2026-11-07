@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 import QuickLookThumbnailing
-import ListaryCore
+import LightpathCore
 
 final class PreviewPanel: NSPanel {
     override var canBecomeKey: Bool { false }

@@ -4,23 +4,23 @@ import PackageDescription
 
 let rustLibrary = URL(fileURLWithPath: #filePath)
     .deletingLastPathComponent()
-    .appendingPathComponent("../core/target/aarch64-apple-darwin/release/liblistary_core.a")
+    .appendingPathComponent("../core/target/aarch64-apple-darwin/release/liblightpath_core.a")
     .standardizedFileURL.path
 
 let package = Package(
-    name: "Listary",
+    name: "Lightpath",
     platforms: [.macOS("27.0")],
-    products: [.executable(name: "Listary", targets: ["Listary"])],
+    products: [.executable(name: "Lightpath", targets: ["Lightpath"])],
     targets: [
-        .systemLibrary(name: "ListaryCoreFFI"),
+        .systemLibrary(name: "LightpathCoreFFI"),
         .target(
-            name: "ListaryCore",
-            dependencies: ["ListaryCoreFFI"],
+            name: "LightpathCore",
+            dependencies: ["LightpathCoreFFI"],
             linkerSettings: [.unsafeFlags([rustLibrary])]
         ),
         .executableTarget(
-            name: "Listary",
-            dependencies: ["ListaryCore"],
+            name: "Lightpath",
+            dependencies: ["LightpathCore"],
             linkerSettings: [
                 .linkedFramework("AppKit"),
                 .linkedFramework("ApplicationServices"),

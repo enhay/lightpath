@@ -312,7 +312,7 @@ private struct PermissionContent: View {
                 Text("\(L10n.inputMonitoring)：\(state.inputMonitoring ? L10n.granted : L10n.notGranted)")
                 Text(L10n.inputMonitoringExplanation).font(.system(size: 12))
                 if state.accessibility && !state.eventTapRunning {
-                    Text("快捷键暂不可用，请在系统设置中重新开启 Listary 的辅助功能权限。").font(.system(size: 12))
+                    Text("快捷键暂不可用，请在系统设置中重新开启 轻径的辅助功能权限。").font(.system(size: 12))
                 }
             }
             .foregroundColor(ThemeToken.foregroundSecondary.color)

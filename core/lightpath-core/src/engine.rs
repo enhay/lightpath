@@ -575,7 +575,7 @@ mod tests {
     // Recalling Finder/dialog history must not resurrect deleted paths after a new search.
     #[test]
     fn path_history_search_skips_deleted_files_and_folders() {
-        let directory = std::env::temp_dir().join(format!("listary-history-{}-{}", std::process::id(),
+        let directory = std::env::temp_dir().join(format!("lightpath-history-{}-{}", std::process::id(),
             SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()));
         let file = directory.join("license.jpeg");
         let folder = directory.join("license-folder");
@@ -618,7 +618,7 @@ mod tests {
     // Corrupt learning data must not prevent callers from opening a search session.
     #[test]
     fn corrupt_history_is_preserved_and_search_can_restart() {
-        let directory = std::env::temp_dir().join(format!("listary-corrupt-{}-{}", std::process::id(),
+        let directory = std::env::temp_dir().join(format!("lightpath-corrupt-{}-{}", std::process::id(),
             std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
         std::fs::create_dir(&directory).unwrap();
         for name in ["SearchHistory.json", "PathHistory.json"] {
@@ -673,7 +673,7 @@ mod tests {
     // Filtering must precede limiting without deleting records needed after a rule is removed.
     #[test]
     fn path_history_filters_before_limit_without_deleting_records() {
-        let directory = std::env::temp_dir().join(format!("listary-history-rules-{}", std::process::id()));
+        let directory = std::env::temp_dir().join(format!("lightpath-history-rules-{}", std::process::id()));
         let engine = SearchEngine::new(directory.to_str().unwrap().to_owned()).unwrap();
         engine.record_path_visit("/allowed".into(), true, "finder".into()).unwrap();
         engine.record_path_visit("/blocked".into(), true, "finder".into()).unwrap();

@@ -1,5 +1,5 @@
 [package]
-name = "listary-core"
+name = "lightpath-core"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true

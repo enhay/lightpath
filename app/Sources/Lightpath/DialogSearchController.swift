@@ -3,7 +3,7 @@ import SwiftUI
 import ApplicationServices
 import Combine
 import Carbon
-import ListaryCore
+import LightpathCore
 
 @MainActor
 final class DialogSearchController: NSObject, NSWindowDelegate, NSMenuDelegate {

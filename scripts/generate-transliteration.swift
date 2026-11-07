@@ -2,7 +2,7 @@ import Foundation
 
 // Generate data for the platform-independent Rust matchers using macOS ICU.
 // Run from the repository root; no runtime Foundation dependency is added to Rust.
-let destination = URL(fileURLWithPath: "core/listary-core/data", isDirectory: true)
+let destination = URL(fileURLWithPath: "core/lightpath-core/data", isDirectory: true)
 try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true)
 let locale = Locale(identifier: "en_US_POSIX")
 func asciiLetters(_ text: String) -> String? {

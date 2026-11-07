@@ -1,5 +1,5 @@
 import AppKit
-import ListaryCore
+import LightpathCore
 
 /// Activation history has a different lifecycle from search execution learning.
 @MainActor
