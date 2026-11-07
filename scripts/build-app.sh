@@ -49,6 +49,8 @@ BIN_DIR="$(swift build -c release --arch arm64 --show-bin-path)"
 APP="$ROOT/build/Lightpath.app"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN_DIR/Lightpath" "$APP/Contents/MacOS/Lightpath"
+cp "$ROOT/LICENSE" "$APP/Contents/Resources/LICENSE.txt"
+cp "$ROOT/app/Resources/ThirdPartyNotices.txt" "$APP/Contents/Resources/ThirdPartyNotices.txt"
 # Compiles the Icon Composer document into Assets.car (Liquid Glass) plus a fallback Lightpath.icns.
 # actool exits 0 even when it produces nothing, so the output is checked explicitly.
 rm -f "$APP/Contents/Resources/Assets.car" "$APP/Contents/Resources/Lightpath.icns"
@@ -78,7 +80,12 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 </dict></plist>
 PLIST
 plutil -lint "$APP/Contents/Info.plist"
-codesign --force --sign "$IDENTITIES" --timestamp=none "$APP"
+if [[ "$IDENTITY_NAME" == "Developer ID Application:"* ]]; then
+    codesign --force --sign "$IDENTITIES" --options runtime --timestamp \
+        --entitlements "$ROOT/app/Resources/Lightpath.entitlements" "$APP"
+else
+    codesign --force --sign "$IDENTITIES" --timestamp=none "$APP"
+fi
 codesign --verify --strict --verbose=2 "$APP"
 
 if [[ "$INSTALL" == false ]]; then

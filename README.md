@@ -4,7 +4,17 @@
 
 Mac 上的文件搜索与应用启动工具：常驻菜单栏，双击 ⌘ 呼出启动器，用拼音、拼音首字母或英文缩写打开应用、文件和文件夹；接管打开 / 保存对话框和 Finder，一键跳到 Finder 当前所在的文件夹。
 
-目前提供源码构建，支持 macOS 27 及以上的 Apple 芯片 Mac。
+支持 macOS 27 及以上的 Apple 芯片 Mac。你可以下载安装包，也可以从源码构建。
+
+## 下载与安装
+
+从 [GitHub Releases](https://github.com/enhay/lightpath/releases) 下载最新的 `Lightpath-版本-arm64.dmg`，打开后将 Lightpath 拖入 Applications，再从应用程序中启动。也提供 ZIP，解压后将应用移入 Applications。
+
+首次启动按提示授予辅助功能；需要 Finder 集成时允许控制 Finder。双击 ⌘ 呼出启动器，输入应用名或文件名，按回车打开。增强索引可在设置中按需开启。
+
+更新前退出轻径，再用新版替换 Applications 中的应用，配置与历史会保留。下载版使用 Developer ID 签名并经 Apple 公证。
+
+如需自行编译，继续阅读下方“源码构建与安装”。
 
 ## 功能
 
@@ -19,13 +29,13 @@ Mac 上的文件搜索与应用启动工具：常驻菜单栏，双击 ⌘ 呼�
 
 文件召回默认走 Spotlight，匹配、拼音和排序在 Rust 引擎里完成。
 
-## 系统要求
+## 源码构建要求
 
 - macOS 27 或更高版本，Apple 芯片
 - Xcode（构建脚本用其中的 Swift 6 工具链和 `actool`；不需要改动 `xcode-select`）
 - Rust stable，目标 `aarch64-apple-darwin`
 
-## 构建与安装
+## 源码构建与安装
 
 辅助功能授权绑定在代码签名上。临时签名每次重新编译都会让授权失效，所以要先建一张固定的本地签名证书，之后一直复用：
 
@@ -109,7 +119,7 @@ cd core && cargo test
 
 升级时先退出 Lightpath，拉取源码后重新运行构建安装脚本，继续复用原签名证书。首次使用按权限章节授权；文件召回依赖 Spotlight，未被 Spotlight 收录的位置可能没有结果。
 
-卸载前关闭设置中的登录时启动并退出应用，再删除 `~/Applications/Lightpath.app`。若需清除配置和历史，可另外删除 `~/Library/Application Support/Lightpath/`；仅清除搜索学习和访问历史时，退出后删除 `SearchHistory.json`、`PathHistory.json` 和 `recent-applications.json` 即可。增强索引快照在 `index/`，损坏历史的备份也需单独清理。
+卸载前关闭设置中的登录时启动并退出应用，再删除 `~/Applications/Lightpath.app`。若安装在系统 Applications 目录，则删除 `/Applications/Lightpath.app`。若需清除配置和历史，可另外删除 `~/Library/Application Support/Lightpath/`；仅清除搜索学习和访问历史时，退出后删除 `SearchHistory.json`、`PathHistory.json` 和 `recent-applications.json` 即可。增强索引快照在 `index/`，损坏历史的备份也需单独清理。
 
 ## 从旧版迁移
 
@@ -117,4 +127,10 @@ cd core && cargo test
 
 应用标识已改为 `dev.zhaohua.lightpath`，需要重新授予辅助功能、自动化及按需使用的完全磁盘访问权限。旧版登录启动项需手动关闭；在轻径设置中重新开启登录时启动。确认迁移完成后，可自行移除旧应用与旧数据目录。
 
-源码构建默认使用 `Lightpath Local Signing`。已有开发者签名身份时，可通过 `SIGNING_IDENTITY="证书名称" ./scripts/build-app.sh --build-only` 指定；这只执行签名，不代表已完成公证。本文的本地证书流程用于源码构建，下载版的 Developer ID 签名与公证流程尚待配置。
+源码构建默认使用 `Lightpath Local Signing`。已有开发者签名身份时，可通过 `SIGNING_IDENTITY="证书名称" ./scripts/build-app.sh --build-only` 指定；这只执行签名，不代表已完成公证。本地证书流程用于源码构建；正式分发流程见 [发布手册](docs/runbooks/releasing-lightpath.md)。
+
+## 许可与反馈
+
+项目代码采用 [MIT](LICENSE) 许可证。第三方组件保留各自许可证，声明见 [ThirdPartyNotices.txt](app/Resources/ThirdPartyNotices.txt)，安装包内也包含相同文件。
+
+使用问题和缺陷请通过 [GitHub Issues](https://github.com/enhay/lightpath/issues) 反馈，附上轻径版本、macOS 版本、操作步骤和预期结果。提交前请移除截图和日志中的个人文件路径及搜索内容。
