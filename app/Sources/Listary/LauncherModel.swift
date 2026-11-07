@@ -313,7 +313,7 @@ final class LauncherModel: ObservableObject {
                          target: $0.url, hotkey: nil)
         }
         let commands = value.commands.filter(\.enabled).map {
-            KeywordEntry(id: $0.id, title: $0.title, keyword: $0.keyword, kind: .command,
+            KeywordEntry(id: $0.id, title: $0.displayTitle, keyword: $0.keyword, kind: .command,
                          target: $0.builtin ?? $0.programPath ?? "", hotkey: $0.hotkeyScope.lowercased() == "local" ? $0.hotkey : nil)
         }
         do {

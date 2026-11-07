@@ -96,7 +96,7 @@ enum L10n {
     static let prepareMove = "准备移动（Finder ⌥⌘V）"
     static let movePrepared = "已准备移动，到 Finder 按 ⌥⌘V"
 
-    static let openConfiguration = "打开配置文件"
+    static let openSettings = "设置…"
     static let permissions = "Listary 权限"
     static let accessibility = "辅助功能"
     static let granted = "已授权"

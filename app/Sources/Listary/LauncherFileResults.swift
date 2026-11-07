@@ -236,7 +236,7 @@ final class LauncherFileResultsModel: ObservableObject {
         if let session { let engine = engine; Task.detached { engine.releaseSession(session: session) } }
         session = nil
     }
-    func openConfiguration() { NSWorkspace.shared.open(configuration.url) }
+    func openSettings() { executor.openSettings() }
     func availableActions() -> [CommandDefinition] { executor.availableActions(for: selectedItems) }
 
     func open(_ index: Int) {
