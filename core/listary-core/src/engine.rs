@@ -615,6 +615,29 @@ mod tests {
         std::fs::remove_dir_all(directory).unwrap();
     }
 
+    // Corrupt learning data must not prevent callers from opening a search session.
+    #[test]
+    fn corrupt_history_is_preserved_and_search_can_restart() {
+        let directory = std::env::temp_dir().join(format!("listary-corrupt-{}-{}", std::process::id(),
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        std::fs::create_dir(&directory).unwrap();
+        for name in ["SearchHistory.json", "PathHistory.json"] {
+            std::fs::write(directory.join(name), b"{broken").unwrap();
+        }
+        let engine = SearchEngine::new(directory.to_string_lossy().into_owned()).unwrap();
+        let session = engine.open_session();
+        engine.release_session(session);
+        for name in ["SearchHistory.json", "PathHistory.json"] {
+            assert_eq!(std::fs::read(directory.join(name)).unwrap(), b"[]");
+            let backups: Vec<_> = std::fs::read_dir(&directory).unwrap().map(|entry| entry.unwrap().path())
+                .filter(|path| path.file_name().unwrap().to_string_lossy().starts_with(&format!("{name}.corrupt-"))).collect();
+            assert_eq!(backups.len(), 1);
+            assert_eq!(std::fs::read(&backups[0]).unwrap(), b"{broken");
+        }
+        SearchEngine::new(directory.to_string_lossy().into_owned()).unwrap();
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
     // Prefix learning must not override better names; choosing that exact query still does.
     #[test]
     fn name_quality_precedes_general_history_but_exact_query_learning_wins() {

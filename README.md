@@ -1,8 +1,8 @@
 # Listary for Mac
 
-一个只给自己用的 Mac 版 Listary 复刻：常驻菜单栏，双击 ⌘ 呼出启动器，用拼音、拼音首字母或英文缩写打开应用、文件和文件夹；接管打开 / 保存对话框和 Finder，一键跳到 Finder 当前所在的文件夹。
+Mac 上的文件搜索与应用启动工具：常驻菜单栏，双击 ⌘ 呼出启动器，用拼音、拼音首字母或英文缩写打开应用、文件和文件夹；接管打开 / 保存对话框和 Finder，一键跳到 Finder 当前所在的文件夹。
 
-> 非官方项目，与 Listary 及其开发者没有关系。只在本机构建使用，不提供预编译版本，也不做公证分发。
+目前提供源码构建，支持 macOS 27 及以上的 Apple 芯片 Mac。
 
 ## 功能
 
@@ -61,7 +61,7 @@ open ~/Applications/Listary.app
 - `general.theme`：`light`、`dark` 或 `system`（跟随系统）
 - `general.hideOnBlur`：失去焦点时隐藏启动器（默认开启）
 - `general.repeatAction`：启动器已显示时再按热键，`fileSearch` 切到文件搜索窗口，`hide` 隐藏
-- `general.terminal`：`term` 命令使用的终端 bundle id，默认 cmux（`com.cmuxterm.app`），Ghostty 填 `com.mitchellh.ghostty`
+- `general.terminal`：`term` 命令使用的终端 bundle id，默认系统 Terminal（`com.apple.Terminal`），Ghostty 填 `com.mitchellh.ghostty`
 - `general.autoQuickSwitch`：从 Finder 切回对话框时自动跳转
 - `hotkeys.launcher`：`doubleCommand`，或者一个组合键
 - `webSearch`、`commands`、`actions`、`favorites`：网页搜索、命令、动作和收藏夹；自定义命令的参数可以用 `{current_folder}`、`{selected_file}`、`{query}`
@@ -92,3 +92,19 @@ cd core && cargo test
 ```
 
 算法层（匹配器、查询解析、分桶排序、历史清理）有自动化测试；界面和系统集成靠冒烟检查和实际使用验收。
+
+## 隐私与使用说明
+
+应用与文件搜索在本机处理。新配置的网页搜索建议默认关闭，已有配置保留原来的建议服务设置；在设置中开启后，进入对应网页搜索模式时，输入内容会在提交前发送给所选建议服务（Google、Bing 或百度）。执行网页搜索会在浏览器中打开配置的网址。
+
+搜索内容、命令参数、访问路径和应用激活记录保存在上述 Application Support 目录中。`SearchHistory.json` 或 `PathHistory.json` 损坏时会保留为同目录的 `*.json.corrupt-*` 文件，并自动恢复空历史；文件读取或备份失败仍会显示错误。
+
+`shutdown` 和 `reboot` 执行前需要确认。自定义可执行文件启动成功即完成本次操作，不等待进程退出；之后的退出状态不在启动器中显示。`term` 默认通过系统 Terminal 打开当前 Finder 目录。
+
+## 构建验证、升级与卸载
+
+仅生成已签名应用而不安装：`./scripts/build-app.sh --build-only`。结果在 `build/Listary.app`，仍需先创建本地签名证书。完整构建会生成 Rust 库、Swift 绑定及应用图标；单独运行 `swift build` 不会生成这些文件。
+
+升级时先退出 Listary，拉取源码后重新运行构建安装脚本，继续复用原签名证书。首次使用按权限章节授权；文件召回依赖 Spotlight，未被 Spotlight 收录的位置可能没有结果。
+
+卸载前关闭设置中的登录时启动并退出应用，再删除 `~/Applications/Listary.app`。若需清除配置和历史，可另外删除 `~/Library/Application Support/Listary/`；仅清除搜索学习和访问历史时，退出后删除 `SearchHistory.json`、`PathHistory.json` 和 `recent-applications.json` 即可。增强索引快照在 `index/`，损坏历史的备份也需单独清理。

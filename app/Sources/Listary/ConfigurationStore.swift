@@ -14,7 +14,7 @@ struct GeneralConfiguration: Codable, Sendable {
     var ignoreFullScreen = true
     var repeatAction = "fileSearch"
     var launcherPosition: LauncherPosition?
-    var terminal = "com.cmuxterm.app"
+    var terminal = "com.apple.Terminal"
     var autoQuickSwitch = true
 }
 
@@ -28,7 +28,7 @@ struct WebSearchDefinition: Codable, Sendable {
     var title = ""
     var keyword = ""
     var url = ""
-    var suggestionProvider: String? = "google"
+    var suggestionProvider: String? = nil
     var enabled = true
 }
 

@@ -176,6 +176,13 @@ final class ItemExecutor {
         case "opt": onOpenSettings()
         case "rebuild": try onRebuildIndex()
         case "shutdown", "reboot":
+            let confirmation = NSAlert()
+            confirmation.messageText = command == "shutdown" ? "要关闭电脑吗？" : "要重新启动电脑吗？"
+            confirmation.informativeText = "请先保存其他应用中尚未保存的内容。"
+            confirmation.alertStyle = .warning
+            confirmation.addButton(withTitle: "取消")
+            confirmation.addButton(withTitle: command == "shutdown" ? "关机" : "重新启动")
+            guard confirmation.runModal() == .alertSecondButtonReturn else { throw CancellationError() }
             let source = command == "shutdown" ? "tell application \"System Events\" to shut down"
                 : "tell application \"System Events\" to restart"
             let result = await Self.runAppleScript(source)
@@ -248,21 +255,8 @@ final class ItemExecutor {
             process.standardOutput = FileHandle.nullDevice
             process.standardError = FileHandle.nullDevice
         }
-        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-            process.terminationHandler = { finished in
-                if finished.terminationReason == .exit && finished.terminationStatus == 0 {
-                    continuation.resume()
-                } else {
-                    let reason = finished.terminationReason == .uncaughtSignal ? "被信号终止" : "退出"
-                    continuation.resume(throwing: ItemExecutionError(message: "命令\(reason)，状态码 \(finished.terminationStatus)"))
-                }
-            }
-            do { try process.run() }
-            catch {
-                process.terminationHandler = nil
-                continuation.resume(throwing: error)
-            }
-        }
+        // A configured executable may be a long-running tool. Launching it completes the action.
+        try process.run()
     }
 
     private func expand(_ template: String, parameters: String, context: ExecutionContext, actionPath: String? = nil) throws -> String {

@@ -2,6 +2,12 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+INSTALL=true
+case "${1:-}" in
+    "") ;;
+    --build-only) INSTALL=false ;;
+    *) echo "用法：$0 [--build-only]" >&2; exit 1 ;;
+esac
 IDENTITY_NAME="Listary Local Signing"
 TARGET="aarch64-apple-darwin"
 export MACOSX_DEPLOYMENT_TARGET=27.0
@@ -75,6 +81,14 @@ plutil -lint "$APP/Contents/Info.plist"
 codesign --force --sign "$IDENTITIES" --timestamp=none "$APP"
 codesign --verify --strict --verbose=2 "$APP"
 
+if [[ "$INSTALL" == false ]]; then
+    echo "构建完成：$APP"
+    exit 0
+fi
+if pgrep -x Listary >/dev/null; then
+    echo "请先从菜单栏退出 Listary，再运行安装。构建结果：$APP" >&2
+    exit 1
+fi
 INSTALL_PATH="$HOME/Applications/Listary.app"
 mkdir -p "$HOME/Applications"
 ditto "$APP" "$INSTALL_PATH"
