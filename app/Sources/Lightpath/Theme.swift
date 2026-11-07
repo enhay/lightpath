@@ -97,12 +97,12 @@ enum L10n {
     static let movePrepared = "已准备移动，到 Finder 按 ⌥⌘V"
 
     static let openSettings = "设置…"
-    static let permissions = "Listary 权限"
+    static let permissions = "轻径权限"
     static let accessibility = "辅助功能"
     static let granted = "已授权"
     static let notGranted = "未授权"
     static let grant = "去授权"
-    static let permissionExplanation = "允许 Listary 读取当前窗口并响应双击 ⌘。授权后会自动启用，无需重启。"
+    static let permissionExplanation = "允许轻径 读取当前窗口并响应双击 ⌘。授权后会自动启用，无需重启。"
     static let inputMonitoring = "输入监控"
     static let inputMonitoringExplanation = "快捷键使用辅助功能权限，无需另行开启输入监控。"
 }

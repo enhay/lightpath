@@ -2,7 +2,7 @@ import AppKit
 import Combine
 import CoreServices
 import Darwin
-import ListaryCore
+import LightpathCore
 
 @MainActor
 final class FolderIndexController: ObservableObject {
@@ -13,7 +13,7 @@ final class FolderIndexController: ObservableObject {
     private let configuration: ConfigurationStore
     private let engine: SearchEngine
     private let snapshotDirectory: String
-    private let configurationQueue = DispatchQueue(label: "dev.zhaohua.listary.index-configuration", qos: .utility)
+    private let configurationQueue = DispatchQueue(label: "dev.zhaohua.lightpath.index-configuration", qos: .utility)
     private var subscription: AnyCancellable?
     private var mountSubscription: AnyCancellable?
     private var permissionTimer: Timer?
@@ -224,7 +224,7 @@ final class FolderIndexController: ObservableObject {
     }
 
     private func publishChange() {
-        NotificationCenter.default.post(name: Notification.Name("ListaryFolderIndexDidChange"), object: nil)
+        NotificationCenter.default.post(name: Notification.Name("LightpathFolderIndexDidChange"), object: nil)
     }
 
     nonisolated private static func roots(_ directories: [String]) throws -> [FolderIndexRoot] {
@@ -271,7 +271,7 @@ final class FolderIndexController: ObservableObject {
                                   styleMask: [.titled, .closable], backing: .buffered, defer: false)
             window.title = "开启增强索引"
             window.isReleasedWhenClosed = false
-            let text = NSTextField(wrappingLabelWithString: "点下面的按钮，会打开“完全磁盘访问”设置，并在 Finder 中选中 Listary。把 Listary 拖进列表并打开开关即可。授权后自动索引配置中的目录，支持文件名拼音首字母和模糊搜索。")
+            let text = NSTextField(wrappingLabelWithString: "点下面的按钮，会打开“完全磁盘访问”设置，并在 Finder 中选中轻径。把轻径 拖进列表并打开开关即可。授权后自动索引配置中的目录，支持文件名拼音首字母和模糊搜索。")
             text.frame = NSRect(x: 24, y: 70, width: 392, height: 80)
             let button = NSButton(title: "前往完全磁盘访问", target: self, action: #selector(openPrivacySettings))
             button.bezelStyle = .rounded
@@ -293,6 +293,6 @@ final class FolderIndexController: ObservableObject {
     }
 
     nonisolated private static func failure(_ message: String) -> NSError {
-        NSError(domain: "Listary.FolderIndex", code: 1, userInfo: [NSLocalizedDescriptionKey: message])
+        NSError(domain: "Lightpath.FolderIndex", code: 1, userInfo: [NSLocalizedDescriptionKey: message])
     }
 }

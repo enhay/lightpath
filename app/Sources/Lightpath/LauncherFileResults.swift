@@ -1,6 +1,6 @@
 import AppKit
 import Combine
-import ListaryCore
+import LightpathCore
 
 @MainActor
 final class LauncherFileResultsModel: ObservableObject {
@@ -57,7 +57,7 @@ final class LauncherFileResultsModel: ObservableObject {
             // The shared engine receives configuration through LauncherModel first.
             DispatchQueue.main.async { [weak self] in self?.reload() }
         }.store(in: &subscriptions)
-        NotificationCenter.default.publisher(for: Notification.Name("ListaryFolderIndexDidChange"))
+        NotificationCenter.default.publisher(for: Notification.Name("LightpathFolderIndexDidChange"))
             .receive(on: DispatchQueue.main).sink { [weak self] _ in self?.reload() }.store(in: &subscriptions)
         requestTask = Task { [weak self] in
             let opened = await Task.detached { engine.openSession() }.value

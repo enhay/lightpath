@@ -297,7 +297,7 @@ final class OpenSavePanelAdapter: FileWindowAdapter, @unchecked Sendable {
         if hasAncestor(focus, panel.element) { return !hasGoToAncestor(focus) }
         var owner: pid_t = 0
         AXUIElementGetPid(focus, &owner)
-        // A nonactivating Listary field can own keyboard focus while its host keeps this exact native window active.
+        // A nonactivating Lightpath field can own keyboard focus while its host keeps this exact native window active.
         return owner == getpid()
     }
     static func frontPID() -> pid_t? { NSWorkspace.shared.frontmostApplication?.processIdentifier }

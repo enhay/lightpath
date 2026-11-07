@@ -20,7 +20,7 @@ enum PlatformProbeSupport {
 
     // Apple events wait synchronously. Running them in Task.detached can exhaust the
     // cooperative executor and prevent unrelated file-dialog discovery from running.
-    private static let scriptQueue = DispatchQueue(label: "dev.zhaohua.listary.apple-script", qos: .userInitiated)
+    private static let scriptQueue = DispatchQueue(label: "dev.zhaohua.lightpath.apple-script", qos: .userInitiated)
 
     static func runAppleScript(_ source: String) async throws -> String {
         let cancelled = Mutex(false)

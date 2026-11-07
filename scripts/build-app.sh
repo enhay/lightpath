@@ -8,7 +8,7 @@ case "${1:-}" in
     --build-only) INSTALL=false ;;
     *) echo "用法：$0 [--build-only]" >&2; exit 1 ;;
 esac
-IDENTITY_NAME="Listary Local Signing"
+IDENTITY_NAME="${SIGNING_IDENTITY:-Lightpath Local Signing}"
 TARGET="aarch64-apple-darwin"
 export MACOSX_DEPLOYMENT_TARGET=27.0
 export PATH="$HOME/.cargo/bin:$PATH"
@@ -33,39 +33,39 @@ if [[ "$IDENTITY_COUNT" != 1 ]]; then
     exit 1
 fi
 
-mkdir -p "$ROOT/build/bindings" "$ROOT/app/Sources/ListaryCore" "$ROOT/app/Sources/ListaryCoreFFI"
+mkdir -p "$ROOT/build/bindings" "$ROOT/app/Sources/LightpathCore" "$ROOT/app/Sources/LightpathCoreFFI"
 cd "$ROOT/core"
 cargo build --locked --release --target "$TARGET" --workspace
 "$ROOT/core/target/$TARGET/release/uniffi-bindgen" generate \
-    --library "$ROOT/core/target/$TARGET/release/liblistary_core.a" \
-    --language swift --config "$ROOT/core/listary-core/uniffi.toml" \
+    --library "$ROOT/core/target/$TARGET/release/liblightpath_core.a" \
+    --language swift --config "$ROOT/core/lightpath-core/uniffi.toml" \
     --out-dir "$ROOT/build/bindings" --no-format
-cp "$ROOT/build/bindings/ListaryCore.swift" "$ROOT/app/Sources/ListaryCore/ListaryCore.swift"
-cp "$ROOT/build/bindings/ListaryCoreFFI.h" "$ROOT/app/Sources/ListaryCoreFFI/ListaryCoreFFI.h"
+cp "$ROOT/build/bindings/LightpathCore.swift" "$ROOT/app/Sources/LightpathCore/LightpathCore.swift"
+cp "$ROOT/build/bindings/LightpathCoreFFI.h" "$ROOT/app/Sources/LightpathCoreFFI/LightpathCoreFFI.h"
 
 cd "$ROOT/app"
 swift build -c release --arch arm64
 BIN_DIR="$(swift build -c release --arch arm64 --show-bin-path)"
-APP="$ROOT/build/Listary.app"
+APP="$ROOT/build/Lightpath.app"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-cp "$BIN_DIR/Listary" "$APP/Contents/MacOS/Listary"
-# Compiles the Icon Composer document into Assets.car (Liquid Glass) plus a fallback Listary.icns.
+cp "$BIN_DIR/Lightpath" "$APP/Contents/MacOS/Lightpath"
+# Compiles the Icon Composer document into Assets.car (Liquid Glass) plus a fallback Lightpath.icns.
 # actool exits 0 even when it produces nothing, so the output is checked explicitly.
-rm -f "$APP/Contents/Resources/Assets.car" "$APP/Contents/Resources/Listary.icns"
-xcrun actool "$ROOT/app/Resources/Listary.icon" --compile "$APP/Contents/Resources" \
-    --platform macosx --minimum-deployment-target 27.0 --app-icon Listary \
+rm -f "$APP/Contents/Resources/Assets.car" "$APP/Contents/Resources/Lightpath.icns"
+xcrun actool "$ROOT/app/Resources/Lightpath.icon" --compile "$APP/Contents/Resources" \
+    --platform macosx --minimum-deployment-target 27.0 --app-icon Lightpath \
     --output-partial-info-plist "$ROOT/build/icon-info.plist" >/dev/null
 [[ -s "$APP/Contents/Resources/Assets.car" ]] || { echo "应用图标编译失败：未生成 Assets.car。" >&2; exit 1; }
 cat > "$APP/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-    <key>CFBundleIdentifier</key><string>dev.zhaohua.listary</string>
-    <key>CFBundleName</key><string>Listary</string>
-    <key>CFBundleDisplayName</key><string>Listary</string>
-    <key>CFBundleExecutable</key><string>Listary</string>
-    <key>CFBundleIconFile</key><string>Listary</string>
-    <key>CFBundleIconName</key><string>Listary</string>
+    <key>CFBundleIdentifier</key><string>dev.zhaohua.lightpath</string>
+    <key>CFBundleName</key><string>Lightpath</string>
+    <key>CFBundleDisplayName</key><string>轻径</string>
+    <key>CFBundleExecutable</key><string>Lightpath</string>
+    <key>CFBundleIconFile</key><string>Lightpath</string>
+    <key>CFBundleIconName</key><string>Lightpath</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleShortVersionString</key><string>0.1.0</string>
     <key>CFBundleVersion</key><string>1</string>
@@ -74,7 +74,7 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
     <key>LSArchitecturePriority</key><array><string>arm64</string></array>
     <key>LSUIElement</key><true/>
     <key>NSHighResolutionCapable</key><true/>
-    <key>NSAppleEventsUsageDescription</key><string>Listary 需要读取 Finder 的文件夹并切换文件位置；关机和重启命令需要控制 System Events。</string>
+    <key>NSAppleEventsUsageDescription</key><string>轻径需要读取 Finder 的文件夹并切换文件位置；关机和重启命令需要控制 System Events。</string>
 </dict></plist>
 PLIST
 plutil -lint "$APP/Contents/Info.plist"
@@ -85,11 +85,11 @@ if [[ "$INSTALL" == false ]]; then
     echo "构建完成：$APP"
     exit 0
 fi
-if pgrep -x Listary >/dev/null; then
-    echo "请先从菜单栏退出 Listary，再运行安装。构建结果：$APP" >&2
+if pgrep -x Lightpath >/dev/null; then
+    echo "请先从菜单栏退出 Lightpath，再运行安装。构建结果：$APP" >&2
     exit 1
 fi
-INSTALL_PATH="$HOME/Applications/Listary.app"
+INSTALL_PATH="$HOME/Applications/Lightpath.app"
 mkdir -p "$HOME/Applications"
 ditto "$APP" "$INSTALL_PATH"
 codesign --verify --strict --verbose=2 "$INSTALL_PATH"
@@ -97,4 +97,4 @@ codesign --verify --strict --verbose=2 "$INSTALL_PATH"
 touch "$INSTALL_PATH"
 /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$INSTALL_PATH"
 echo "已安装：$INSTALL_PATH"
-echo '请通过 open "$HOME/Applications/Listary.app" 启动，使系统权限归属 Listary。'
+echo '请通过 open "$HOME/Applications/Lightpath.app" 启动，使系统权限归属 Lightpath。'

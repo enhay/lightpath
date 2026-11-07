@@ -1,7 +1,8 @@
+import AppKit
 import Combine
 import Foundation
 import Darwin
-import ListaryCore
+import LightpathCore
 
 struct LauncherPosition: Codable, Sendable, Equatable {
     var x: Double
@@ -166,8 +167,23 @@ final class ConfigurationStore: ObservableObject {
 
     init(directory: URL? = nil) {
         let base = directory ?? FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Library/Application Support/Listary", isDirectory: true)
+            .appendingPathComponent("Library/Application Support/Lightpath", isDirectory: true)
         url = base.appendingPathComponent("config.json")
+    }
+
+    // Preserve the previous app's data; import only before the new directory exists.
+    static func importLegacyData(to destination: URL) throws {
+        let manager = FileManager.default
+        let source = destination.deletingLastPathComponent().appendingPathComponent("Listary", isDirectory: true)
+        guard !manager.fileExists(atPath: destination.path), manager.fileExists(atPath: source.path) else { return }
+        guard NSRunningApplication.runningApplications(withBundleIdentifier: "dev.zhaohua.listary").isEmpty else {
+            throw ConfigurationIssue(line: 1, message: "请先退出旧版 Listary，再重新启动轻径以导入配置和历史。")
+        }
+        let pending = destination.deletingLastPathComponent()
+            .appendingPathComponent(".Lightpath-import-" + UUID().uuidString, isDirectory: true)
+        defer { try? manager.removeItem(at: pending) }
+        try manager.copyItem(at: source, to: pending)
+        try manager.moveItem(at: pending, to: destination)
     }
 
     func start() {

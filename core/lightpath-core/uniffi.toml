@@ -1,0 +1,4 @@
+[bindings.swift]
+module_name = "LightpathCore"
+ffi_module_name = "LightpathCoreFFI"
+generate_module_map = false

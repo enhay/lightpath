@@ -466,7 +466,7 @@ impl FolderIndex {
 // starving queries, which match on the global pool.
 fn scan_pool() -> &'static rayon::ThreadPool {
     static POOL: OnceLock<rayon::ThreadPool> = OnceLock::new();
-    POOL.get_or_init(|| rayon::ThreadPoolBuilder::new().thread_name(|index| format!("listary-index-scan-{index}"))
+    POOL.get_or_init(|| rayon::ThreadPoolBuilder::new().thread_name(|index| format!("lightpath-index-scan-{index}"))
         .build().expect("index scan pool"))
 }
 
@@ -643,7 +643,7 @@ mod tests {
     // Condition browsing must not recall empty input, a category spanning all files, or outside the window.
     #[test]
     fn empty_query_recalls_index_by_category_or_date_and_prepares_spotlight() {
-        let index = FolderIndex::new("/tmp/listary-condition-index-test");
+        let index = FolderIndex::new("/tmp/lightpath-condition-index-test");
         let mut snapshot = Snapshot::new(String::new(), 0);
         let root = snapshot.push(ROOT, "/reports", DIRECTORY, 0).unwrap();
         snapshot.push(root, "report.pdf", 0, 100000).unwrap();
@@ -671,7 +671,7 @@ mod tests {
     // Later candidate-selection optimizations must preserve every match for window pagination.
     #[test]
     fn file_search_window_retains_all_index_matches() {
-        let index = FolderIndex::new("/tmp/listary-window-index-test");
+        let index = FolderIndex::new("/tmp/lightpath-window-index-test");
         let mut snapshot = Snapshot::new(String::new(), 0);
         let root = snapshot.push(ROOT, "/reports", DIRECTORY, 0).unwrap();
         let expected: HashSet<_> = (0..3072).map(|number| {

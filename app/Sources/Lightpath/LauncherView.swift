@@ -1,6 +1,6 @@
 import AppKit
 import SwiftUI
-import ListaryCore
+import LightpathCore
 
 struct LauncherView: View {
     @ObservedObject var model: LauncherModel
@@ -236,7 +236,7 @@ struct SearchLogo: View {
             return true
         }
         image.isTemplate = true
-        image.accessibilityDescription = "Listary"
+        image.accessibilityDescription = "轻径"
         return image
     }()
 

@@ -9,8 +9,11 @@ app/.build/
 app/.swiftpm/
 
 # Generated from the Rust API by scripts/build-app.sh.
+app/Sources/LightpathCore/*.swift
+app/Sources/LightpathCoreFFI/LightpathCoreFFI.h
+# Generated leftovers from builds before the rename.
 app/Sources/ListaryCore/*.swift
-app/Sources/ListaryCoreFFI/ListaryCoreFFI.h
+app/Sources/LightpathCoreFFI/ListaryCoreFFI.h
 
 # Local signing material must stay in Keychain or private scratch storage.
 *.p12

@@ -1,7 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 
-IDENTITY_NAME="Listary Local Signing"
+IDENTITY_NAME="Lightpath Local Signing"
 KEYCHAIN="$HOME/Library/Keychains/login.keychain-db"
 if security find-certificate -c "$IDENTITY_NAME" >/dev/null 2>&1; then
     echo "已存在 $IDENTITY_NAME 证书；保留原证书。请按手册检查私钥和信任设置。" >&2
@@ -9,7 +9,7 @@ if security find-certificate -c "$IDENTITY_NAME" >/dev/null 2>&1; then
 fi
 
 umask 077
-CERT_DIR="$(mktemp -d "${TMPDIR:-/tmp}/listary-signing.XXXXXX")"
+CERT_DIR="$(mktemp -d "${TMPDIR:-/tmp}/lightpath-signing.XXXXXX")"
 cleanup() {
     local temporary_file
     for temporary_file in openssl.cnf key.pem certificate.pem identity.p12 import-password; do
@@ -26,7 +26,7 @@ distinguished_name = name
 x509_extensions = extensions
 prompt = no
 [name]
-CN = Listary Local Signing
+CN = Lightpath Local Signing
 [extensions]
 basicConstraints = critical,CA:FALSE
 keyUsage = critical,digitalSignature

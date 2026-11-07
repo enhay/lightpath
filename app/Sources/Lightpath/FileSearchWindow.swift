@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 import Combine
 import QuickLookUI
-import ListaryCore
+import LightpathCore
 
 @MainActor
 final class FileSearchWindowController: NSWindowController, NSWindowDelegate {

@@ -1,6 +1,6 @@
 import AppKit
 import SwiftUI
-import ListaryCore
+import LightpathCore
 
 struct FileSearchTable: NSViewRepresentable {
     @ObservedObject var model: LauncherFileResultsModel

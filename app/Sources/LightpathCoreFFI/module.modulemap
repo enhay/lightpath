@@ -1,0 +1,4 @@
+module LightpathCoreFFI {
+    header "LightpathCoreFFI.h"
+    export *
+}

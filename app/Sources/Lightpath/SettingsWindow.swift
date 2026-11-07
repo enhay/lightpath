@@ -13,7 +13,7 @@ final class SettingsWindow {
             let content = SettingsView(configuration: configuration, index: index)
             let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 860, height: 680),
                                   styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
-            window.title = "Listary 设置"
+            window.title = "轻径设置"
             window.minSize = NSSize(width: 760, height: 560)
             window.isReleasedWhenClosed = false
             window.backgroundColor = ThemeToken.standaloneBackground.nsColor
@@ -666,7 +666,7 @@ private struct LoginSettings: View {
                 } catch { self.error = error.localizedDescription }
                 status = SMAppService.mainApp.status
             }))
-            if status == .requiresApproval { Text("需要在系统登录项中允许 Listary 启动。").foregroundStyle(.secondary) }
+            if status == .requiresApproval { Text("需要在系统登录项中允许轻径 启动。").foregroundStyle(.secondary) }
             Button("系统登录项设置…") { SMAppService.openSystemSettingsLoginItems() }
             if let error { Text(error).foregroundStyle(.red) }
         }

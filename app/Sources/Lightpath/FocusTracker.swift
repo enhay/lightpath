@@ -62,7 +62,7 @@ final class FocusTracker {
         onFinderWillChange?()
         defer { onChange?(); onFinderChange?() }
         guard let app = NSWorkspace.shared.frontmostApplication else { return }
-        // A normal Listary window may activate the app. Keep the last external context.
+        // A normal Lightpath window may activate the app. Keep the last external context.
         guard app.processIdentifier != ProcessInfo.processInfo.processIdentifier else {
             snapshot.isExternalApplicationActive = false
             return
