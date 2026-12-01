@@ -565,8 +565,15 @@
 "输入「%1$@」，按回车打开文件夹" = "Type “%1$@” and press Return to open the folder";
 "%1$@，呼出启动器" = "%1$@ to open the launcher";
 "选择「返回上级」" = "Choose “Parent Folder”";
-"在设置中开启 Finder 集成与双击空白处菜单" = "Enable Finder integration and the double-click menu in Settings";
 "双击 Finder 文件列表的空白处" = "Double-click a blank area in the Finder file list";
 "按 ⌘G，跳到「%1$@」" = "Press ⌘G to jump to “%1$@”";
 "按 ⌘G 再试一次" = "Press ⌘G to try again";
 "已跳到 Finder 目录，练习完成" = "You jumped to the Finder folder. Practice complete.";
+"⌘G 用于跳到 Finder 当前目录，请为目录菜单录制其他快捷键。" = "⌘G jumps to the current Finder folder. Record a different shortcut for the folder menu.";
+"在「设置 → 应用集成」中启用 Finder" = "Enable Finder in Settings → App Integration";
+"允许轻径控制 Finder，然后切回练习文件夹" = "Allow LessFinder to control Finder, then return to the practice folder";
+"打开自动化设置…" = "Open Automation Settings…";
+"切回 Finder 中的「%1$@」" = "Return to “%1$@” in Finder";
+"按 %1$@，打开目录菜单" = "Press %1$@ to open the folder menu";
+"在 Finder 窗口中按鼠标中键，打开目录菜单" = "Middle-click in the Finder window to open the folder menu";
+"在「设置 → 应用集成 → Finder」中开启「双击空白打开目录菜单」" = "In Settings → App Integration → Finder, enable “Open folder menu by double-clicking blank space”";

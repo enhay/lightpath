@@ -9,6 +9,11 @@ struct FinderLocation: Sendable {
 }
 
 final class FinderAdapter: FileWindowAdapter, @unchecked Sendable {
+    enum Discovery: Sendable {
+        case window(FinderAdapter, FinderLocation)
+        case unavailable
+        case automationDenied
+    }
     let pid: pid_t
     let windowID: Int
     let window: AXUIElement
@@ -21,25 +26,31 @@ final class FinderAdapter: FileWindowAdapter, @unchecked Sendable {
         self.pid = pid; self.windowID = windowID; self.window = window; self.fileList = fileList; self.sourceApp = sourceApp
     }
 
-    static func discover(pid: pid_t, sourceApp: String, reusing previous: FinderAdapter? = nil) async -> (FinderAdapter, FinderLocation)? {
+    static func discover(pid: pid_t, sourceApp: String, reusing previous: FinderAdapter? = nil) async -> Discovery {
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, 0.2)
         // This runs after every click and key release in Finder. A full window scan costs about 150 ms of
         // Finder's main thread, so the focus chain and the previous list are tried first.
         guard let window = PlatformProbeSupport.element(app, kAXFocusedWindowAttribute),
-              OpenSavePanelAdapter.string(window, kAXIdentifierAttribute) == "FinderWindow" else { return nil }
+              OpenSavePanelAdapter.string(window, kAXIdentifierAttribute) == "FinderWindow" else { return .unavailable }
         // Without a known list the first read is rare enough to keep its selection.
         let withSelection = (focusedFileList(app, window: window) ?? previous?.fileList).map(selectionIsReadable) ?? true
-        guard let report = try? await readReport(withSelection: withSelection),
-              let windowID = report.split(separator: "\0").first.flatMap({ Int($0) }),
+        let report: String
+        do {
+            report = try await readReport(withSelection: withSelection)
+        } catch let error as NSError {
+            if error.domain == NSOSStatusErrorDomain, error.code == Int(errAEEventNotPermitted) { return .automationDenied }
+            return .unavailable
+        }
+        guard let windowID = report.split(separator: "\0").first.flatMap({ Int($0) }),
               let list = focusedFileList(app, window: window)
                 ?? reusableFileList(previous, window: window, windowID: windowID)
                 ?? OpenSavePanelAdapter.nodes(window, limit: 180, descendIntoFiles: false).first(where: FocusTracker.isFileListContainer),
               OpenSavePanelAdapter.frontPID() == pid,
-              let current = PlatformProbeSupport.element(app, kAXFocusedWindowAttribute), CFEqual(window, current) else { return nil }
+              let current = PlatformProbeSupport.element(app, kAXFocusedWindowAttribute), CFEqual(window, current) else { return .unavailable }
         let adapter = FinderAdapter(pid: pid, windowID: windowID, window: window, fileList: list, sourceApp: sourceApp)
-        guard let location = adapter.location(from: report) else { return nil }
-        return (adapter, location)
+        guard let location = adapter.location(from: report) else { return .unavailable }
+        return .window(adapter, location)
     }
 
     private static func focusedFileList(_ app: AXUIElement, window: AXUIElement) -> AXUIElement? {

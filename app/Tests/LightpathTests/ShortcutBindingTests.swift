@@ -4,6 +4,21 @@ import XCTest
 @testable import LightpathKit
 
 final class ShortcutBindingTests: XCTestCase {
+    @MainActor
+    func testRecordingFolderMenuCannotReplaceFinderJump() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let store = ConfigurationStore(directory: directory)
+        store.start()
+        defer {
+            store.stop()
+            try? FileManager.default.removeItem(at: directory)
+        }
+        let menu = ["hotkeys", "menu"]
+        try store.saveSetting(at: menu, value: "ctrl+m", expected: store.settingsObject(at: menu))
+        XCTAssertThrowsError(try store.saveSetting(at: menu, value: "command+g", expected: "ctrl+m"))
+        XCTAssertEqual(try store.settingsObject(at: menu) as? String, "ctrl+m")
+    }
+
     // Recorded key events must serialize into canonical strings that parse back to the exact binding.
     func testConfigStringRoundTripsThroughParseAndDisplayName() throws {
         let cases: [(UInt16, NSEvent.ModifierFlags, String, String, Bool)] = [

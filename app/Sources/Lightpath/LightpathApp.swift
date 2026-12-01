@@ -92,6 +92,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         finder?.onGuideMenu = { [weak self] folder, open in self?.welcomeWindow.finderMenu(folder: folder, open: open) }
         finder?.onFolderNavigation = { [weak self] origin, path in self?.welcomeWindow.navigated(from: origin, to: path) }
         windows.launcherModel.onOpenedFolder = { [weak self] in self?.welcomeWindow.openedFolder($0) }
+        windows.onLauncherVisibilityChange = { [weak self] in self?.refreshGuide() }
         eventMonitor.dialogInterceptor = { [weak self] type, event in
             guard let self else { return false }
             return self.welcomeWindow.intercept(type, event: event) || (self.dialogs?.intercept(type, event: event) ?? false) || (self.finder?.intercept(type, event: event) ?? false)
@@ -277,7 +278,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         welcomeWindow.update(configuration: configuration, permissions: permissionWindow.state,
                              statusAnchor: statusAnchor, launcher: windows.launcher,
-                             finderBounds: finder?.location?.bounds)
+                             finderLocation: finder?.location, finderAutomationDenied: finder?.automationDenied == true)
     }
 
     @objc private func showIndexPermission() { folderIndex?.showPermission() }

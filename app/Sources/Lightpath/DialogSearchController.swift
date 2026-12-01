@@ -403,12 +403,12 @@ final class DialogSearchController: NSObject, NSWindowDelegate, NSMenuDelegate {
               cachedDialogActive, let adapter,
               NSWorkspace.shared.frontmostApplication?.processIdentifier == adapter.pid else { return false }
         let flags = event.flags.intersection([.maskCommand, .maskControl, .maskAlternate, .maskShift, .maskSecondaryFn])
-        if let binding = ShortcutBinding.parse(configuration.value.hotkeys.menu), binding.matches(event) {
-            DispatchQueue.main.async { [weak self] in self?.showMenu() }
+        if ShortcutBinding.isFinderJump(event) {
+            DispatchQueue.main.async { [weak self] in self?.quickSwitch() }
             return true
         }
-        if flags == .maskCommand, event.getIntegerValueField(.keyboardEventKeycode) == 5 {
-            DispatchQueue.main.async { [weak self] in self?.quickSwitch() }
+        if let binding = ShortcutBinding.parse(configuration.value.hotkeys.menu), binding.matches(event) {
+            DispatchQueue.main.async { [weak self] in self?.showMenu() }
             return true
         }
         if panel?.isKeyWindow != true,
@@ -557,10 +557,10 @@ final class DialogSearchController: NSObject, NSWindowDelegate, NSMenuDelegate {
 
     private func handleKey(_ event: NSEvent) -> Bool {
         guard !model.isComposing else { return false }
+        if !event.modifierFlags.contains(.function), ShortcutBinding.finderJump.matches(event) { quickSwitch(); return true }
         if let binding = ShortcutBinding.parse(configuration.value.hotkeys.menu), binding.matches(event) { showMenu(); return true }
         let flags = event.modifierFlags.intersection([.command, .option, .control, .shift])
         let key = event.charactersIgnoringModifiers?.lowercased()
-        if flags == .command, key == "g" { quickSwitch(); return true }
         if flags == .command, key == "c" || key == "x",
            let editor = panel?.firstResponder as? NSTextView, editor.selectedRange().length > 0 { return false }
         if flags == .command, key == "o" { return model.enterActionMode() }

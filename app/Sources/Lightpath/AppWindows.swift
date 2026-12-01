@@ -34,6 +34,7 @@ final class LauncherPanel: NSPanel {
 @MainActor
 final class AppWindows: NSObject, NSWindowDelegate {
     private(set) var launcher: LauncherPanel?
+    var onLauncherVisibilityChange: (() -> Void)?
     let launcherModel: LauncherModel
     var executionContextProvider: () async -> ExecutionContext = { ExecutionContext() }
     private let configuration: ConfigurationStore
@@ -150,6 +151,7 @@ final class AppWindows: NSObject, NSWindowDelegate {
         }
         panel.orderFrontRegardless()
         panel.makeKey()
+        onLauncherVisibilityChange?()
         updatePreview()
         DispatchQueue.main.async { [weak self] in self?.launcherModel.focusInput?() }
     }
@@ -162,6 +164,7 @@ final class AppWindows: NSObject, NSWindowDelegate {
         previewPanel?.orderOut(nil)
         previewModel.clear()
         launcher?.orderOut(nil)
+        onLauncherVisibilityChange?()
         return true
     }
 
