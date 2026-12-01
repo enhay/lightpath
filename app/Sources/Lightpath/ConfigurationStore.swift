@@ -269,6 +269,11 @@ public final class ConfigurationStore: ObservableObject {
         guard (actual as? NSObject)?.isEqual(expected) == true else {
             throw ConfigurationIssue(line: 1, message: L10n.text("这项设置已在其他地方修改。请取消编辑后重新打开，以免覆盖新内容。"))
         }
+        // Existing menu bindings remain readable, including when editing an unrelated setting.
+        if path == ["hotkeys", "menu"], let shortcut = value as? String,
+           ShortcutBinding.parse(shortcut) == .finderJump {
+            throw ItemExecutionError(message: L10n.text("⌘G 用于跳到 Finder 当前目录，请为目录菜单录制其他快捷键。"))
+        }
         Self.setObject(value, in: &source, at: path[...])
         let updated = try JSONSerialization.data(withJSONObject: source, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
         _ = try Self.decode(updated)

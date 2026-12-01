@@ -40,8 +40,13 @@ enum PlatformProbeSupport {
                         var error: NSDictionary?
                         let result = script.executeAndReturnError(&error)
                         if let error {
-                            continuation.resume(throwing: ItemExecutionError(message:
-                                error[NSAppleScript.errorMessage] as? String ?? L10n.text("AppleScript 命令执行失败")))
+                            let message = error[NSAppleScript.errorMessage] as? String ?? L10n.text("AppleScript 命令执行失败")
+                            if let code = error[NSAppleScript.errorNumber] as? Int {
+                                continuation.resume(throwing: NSError(domain: NSOSStatusErrorDomain, code: code,
+                                                                      userInfo: [NSLocalizedDescriptionKey: message]))
+                            } else {
+                                continuation.resume(throwing: ItemExecutionError(message: message))
+                            }
                         } else { continuation.resume(returning: result.stringValue ?? "") }
                     }
                 }

@@ -74,16 +74,19 @@ final class WelcomeWindow {
         refresh?()
     }
 
+    private func isPracticeFolder(_ path: String?) -> Bool {
+        guard let practice, let path else { return false }
+        return URL(fileURLWithPath: path).resolvingSymlinksInPath().path == practice.path
+    }
+
     func finderMenu(folder: String?, open: Bool) {
-        guard let practice, let folder, scene == .finder || scene == .parentMenu,
-              URL(fileURLWithPath: folder).resolvingSymlinksInPath().path == practice.path else { return }
+        guard isPracticeFolder(folder), scene == .finder || scene == .parentMenu else { return }
         scene = open ? .parentMenu : .finder
         refresh?()
     }
 
     func navigated(from origin: String?, to path: String) {
-        guard let practice, let origin, scene == .finder || scene == .parentMenu,
-              URL(fileURLWithPath: origin).resolvingSymlinksInPath().path == practice.path,
+        guard let practice, isPracticeFolder(origin), scene == .finder || scene == .parentMenu,
               URL(fileURLWithPath: path).resolvingSymlinksInPath().path == practice.deletingLastPathComponent().path else { return }
         destination = URL(fileURLWithPath: path, isDirectory: true)
         scene = .save
@@ -102,8 +105,7 @@ final class WelcomeWindow {
 
     func intercept(_ type: CGEventType, event: CGEvent) -> Bool {
         // The system save service can own key focus while our keyWindow is nil.
-        guard scene == .save, type == .keyDown, event.getIntegerValueField(.keyboardEventKeycode) == 5,
-              event.flags.intersection([.maskCommand, .maskControl, .maskAlternate, .maskShift, .maskSecondaryFn]) == .maskCommand,
+        guard scene == .save, type == .keyDown, ShortcutBinding.isFinderJump(event),
               let save = savePanel, save.isVisible, let destination,
               NSWorkspace.shared.frontmostApplication?.processIdentifier == getpid(),
               NSApp.keyWindow == nil || NSApp.keyWindow === save else { return false }
@@ -123,15 +125,15 @@ final class WelcomeWindow {
     }
 
     func update(configuration: ConfigurationStore, permissions: PermissionState,
-                statusAnchor: NSRect?, launcher: NSWindow?, finderBounds: CGRect?) {
+                statusAnchor: NSRect?, launcher: NSWindow?, finderLocation: FinderLocation?, finderAutomationDenied: Bool) {
         guard let panel else { return }
         var anchor = statusAnchor
-        var authorize = false
+        var permission: GuidePermission?
         let message: String
         if scene == .failed { message = failure }
         else if !permissions.accessibility || !permissions.eventTapRunning {
             message = permissions.accessibility ? L10n.text("快捷键暂不可用，请在系统设置中重新开启 LessFinder 的辅助功能权限。") : L10n.text("开启辅助功能，开始快捷键练习")
-            authorize = true
+            permission = .accessibility
         } else {
             switch scene {
             case .launcher:
@@ -143,14 +145,26 @@ final class WelcomeWindow {
                 }
             case .finder, .parentMenu:
                 let options = configuration.value.applications["com.apple.finder"] ?? AppIntegrationConfiguration()
-                if scene == .parentMenu {
+                let inPractice = isPracticeFolder(finderLocation?.folder)
+                if !options.enabled {
+                    message = L10n.text("在「设置 → 应用集成」中启用 Finder")
+                } else if finderAutomationDenied {
+                    message = L10n.text("允许轻径控制 Finder，然后切回练习文件夹")
+                    permission = .finderAutomation
+                } else if scene == .parentMenu {
                     message = L10n.text("选择「返回上级」")
-                } else if !options.enabled || !options.doubleClickBlank {
-                    message = L10n.text("在设置中开启 Finder 集成与双击空白处菜单")
-                } else {
+                } else if !inPractice {
+                    message = L10n.text("切回 Finder 中的「%1$@」", practice?.lastPathComponent ?? "")
+                } else if options.doubleClickBlank {
                     message = L10n.text("双击 Finder 文件列表的空白处")
+                } else if !configuration.value.hotkeys.menu.isEmpty {
+                    message = L10n.text("按 %1$@，打开目录菜单", ShortcutBinding.displayName(configuration.value.hotkeys.menu))
+                } else if options.middleClick {
+                    message = L10n.text("在 Finder 窗口中按鼠标中键，打开目录菜单")
+                } else {
+                    message = L10n.text("在「设置 → 应用集成 → Finder」中开启「双击空白打开目录菜单」")
                 }
-                if let bounds = finderBounds, let top = NSScreen.screens.first?.frame.maxY {
+                if inPractice, let bounds = finderLocation?.bounds, let top = NSScreen.screens.first?.frame.maxY {
                     anchor = NSRect(x: bounds.minX, y: top - bounds.maxY, width: bounds.width, height: bounds.height)
                 }
             case .save:
@@ -163,7 +177,7 @@ final class WelcomeWindow {
             }
         }
 
-        let hint = GuideHint(message: message, authorize: authorize)
+        let hint = GuideHint(message: message, permission: permission)
         panel.appearance = configuration.themeAppearance
         if hint != lastHint {
             let view = NSHostingView(rootView: GuideCard(hint: hint, dismiss: { [weak self] in self?.stop() }))
@@ -177,7 +191,7 @@ final class WelcomeWindow {
         let size = panel.frame.size
         let below = target.minY - size.height - 8
         let above = target.maxY + 8
-        let nextToInput = scene == .launcher && launcher?.isVisible == true && !authorize
+        let nextToInput = scene == .launcher && launcher?.isVisible == true && permission == nil
         let y = nextToInput && above + size.height <= area.maxY ? above :
             (below >= area.minY ? below : min(above, area.maxY - size.height))
         let x = min(max(area.minX, target.midX - size.width / 2), area.maxX - size.width)
@@ -188,8 +202,10 @@ final class WelcomeWindow {
 
 private struct GuideHint: Equatable {
     let message: String
-    let authorize: Bool
+    let permission: GuidePermission?
 }
+
+private enum GuidePermission { case accessibility, finderAutomation }
 
 private struct GuideCard: View {
     let hint: GuideHint
@@ -205,8 +221,13 @@ private struct GuideCard: View {
                     .buttonStyle(.plain).accessibilityLabel(L10n.text("关闭"))
             }
             Text(hint.message).font(.headline).fixedSize(horizontal: false, vertical: true)
-            if hint.authorize {
+            switch hint.permission {
+            case .accessibility:
                 Button(L10n.text("打开辅助功能设置…")) { PermissionWindow.requestAccessibility() }
+            case .finderAutomation:
+                Button(L10n.text("打开自动化设置…")) { PermissionWindow.openPrivacySettings("Automation") }
+            case nil:
+                EmptyView()
             }
         }
         .padding(14).frame(width: 300, alignment: .leading)

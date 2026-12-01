@@ -10,6 +10,7 @@ final class FinderSearchController: NSObject, NSWindowDelegate {
     let model: LauncherModel
     private(set) var adapter: FinderAdapter?
     private(set) var location: FinderLocation?
+    private(set) var automationDenied = false
     private(set) var panel: LauncherPanel?
     private let configuration: ConfigurationStore
     private let executor: ItemExecutor
@@ -95,14 +96,16 @@ final class FinderSearchController: NSObject, NSWindowDelegate {
         let name = front.localizedName ?? "Finder"
         let previous = adapter
         refreshTask = Task { [weak self] in
-            let result = await Task.detached(priority: .userInitiated) { () async -> (FinderAdapter, FinderLocation)? in
+            let result = await Task.detached(priority: .userInitiated) {
                 await FinderAdapter.discover(pid: pid, sourceApp: name, reusing: previous)
             }.value
             guard let self, !Task.isCancelled else { return }
             self.refreshTask = nil
             if self.generation == currentGeneration, NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
                self.panel?.isKeyWindow != true {
-                if let (adapter, location) = result {
+                if case .automationDenied = result { self.automationDenied = true }
+                else { self.automationDenied = false }
+                if case let .window(adapter, location) = result {
                     if self.adapter?.windowID != adapter.windowID { self.visits = []; self.visitedFolder = nil; self.lastClick = nil }
                     self.adapter = adapter; self.location = location
                     self.cachedListFocused = location.listFocused

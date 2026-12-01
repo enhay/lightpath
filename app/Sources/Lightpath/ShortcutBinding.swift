@@ -5,6 +5,11 @@ import Carbon
 struct ShortcutBinding: Equatable, Sendable {
     let keyCode: UInt16
     private let modifierBits: UInt64
+    static let finderJump = ShortcutBinding(keyCode: UInt16(kVK_ANSI_G), modifierBits: CGEventFlags.maskCommand.rawValue)
+
+    static func isFinderJump(_ event: CGEvent) -> Bool {
+        !event.flags.contains(.maskSecondaryFn) && finderJump.matches(event)
+    }
 
     var isSuitableForLauncher: Bool { modifierBits != 0 || Self.functionKeys.contains(keyCode) }
 
