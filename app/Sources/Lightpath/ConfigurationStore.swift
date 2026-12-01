@@ -25,6 +25,7 @@ struct HotkeyConfiguration: Codable, Sendable {
 }
 
 struct WebSearchDefinition: Codable, Sendable {
+    var displayTitle: String { ConfigurationDefaults.webTitle(title, id: id) }
     var id = ""
     var title = ""
     var keyword = ""
@@ -47,11 +48,12 @@ struct CommandDefinition: Codable, Sendable {
     var enabled = true
 
     var displayTitle: String {
-        builtin == "opt" && title == "打开配置文件" ? "设置…" : title
+        ConfigurationDefaults.commandTitle(title, builtin: builtin)
     }
 }
 
 struct SearchFilterDefinition: Codable, Sendable {
+    var displayTitle: String { ConfigurationDefaults.filterTitle(title, keyword: keyword) }
     var keyword = ""
     var title = ""
     var searchForFiles = true
@@ -77,9 +79,14 @@ struct FileSearchConfiguration: Codable, Sendable {
     var enhancedIndexEnabled = false
     var enhancedIndexDirectories = ["~"]
     var enhancedIndexExcludedDirectories = [".git", "node_modules"]
+
+    @MainActor var includingChatFiles: FileSearchConfiguration {
+        ChatFileLocations.applying(to: self, directories: ChatFileLocationDiscovery.shared.directories)
+    }
 }
 
 struct FavoriteDefinition: Codable, Sendable {
+    var displayTitle: String { ConfigurationDefaults.favoriteTitle(title, path: path) }
     var title: String
     var path: String
 }
@@ -105,13 +112,37 @@ struct AppConfiguration: Codable, Sendable {
     var applications: [String: AppIntegrationConfiguration] = [:]
 }
 
-struct ConfigurationIssue: Error, LocalizedError, Sendable {
+public struct ConfigurationIssue: Error, LocalizedError, Sendable {
     let line: Int
     let message: String
-    var errorDescription: String? { "配置第 \(line) 行：\(message)" }
+    public init(line: Int, message: String) { self.line = line; self.message = message }
+    public var errorDescription: String? { L10n.text("配置第 %1$@ 行：%2$@", String(describing: line), String(describing: message)) }
 }
 
-private enum ConfigurationDefaults {
+enum ConfigurationDefaults {
+    // Match the stored default as well as its identity so user edits remain verbatim.
+    static func commandTitle(_ title: String, builtin: String?) -> String {
+        if builtin == "opt", title == "打开配置文件" { return L10n.openSettings }
+        if builtin == "cut", title == "剪切" { return L10n.prepareMove }
+        guard let builtin, let entry = (commands + actions).first(where: { $0.builtin == builtin }), entry.title == title else { return title }
+        return L10n.text(title)
+    }
+
+    static func filterTitle(_ title: String, keyword: String) -> String {
+        guard filters.contains(where: { $0.keyword == keyword && $0.title == title }) else { return title }
+        return L10n.text(title)
+    }
+
+    static func favoriteTitle(_ title: String, path: String) -> String {
+        let names = ["~": "个人目录", "~/Documents": "文稿", "~/Downloads": "下载", "~/Desktop": "桌面"]
+        return names[path] == title ? L10n.text(title) : title
+    }
+
+    static func webTitle(_ title: String, id: String) -> String {
+        guard webSearch.contains(where: { $0.id == id && $0.title == title }) else { return title }
+        return L10n.text(title)
+    }
+
     static let webSearch: [WebSearchDefinition] = [
         ("g", "Google", "https://www.google.com/search?q={query}"),
         ("wiki", "Wikipedia", "https://en.wikipedia.org/wiki/Special:Search/{query}"),
@@ -158,8 +189,8 @@ private enum ConfigurationDefaults {
 }
 
 @MainActor
-final class ConfigurationStore: ObservableObject {
-    let url: URL
+public final class ConfigurationStore: ObservableObject {
+    public let url: URL
     @Published private(set) var value = AppConfiguration()
     @Published private(set) var issue: ConfigurationIssue?
     private var watcher: DispatchSourceFileSystemObject?
@@ -177,7 +208,7 @@ final class ConfigurationStore: ObservableObject {
         let source = destination.deletingLastPathComponent().appendingPathComponent("Listary", isDirectory: true)
         guard !manager.fileExists(atPath: destination.path), manager.fileExists(atPath: source.path) else { return }
         guard NSRunningApplication.runningApplications(withBundleIdentifier: "dev.zhaohua.listary").isEmpty else {
-            throw ConfigurationIssue(line: 1, message: "请先退出旧版 Listary，再重新启动轻径以导入配置和历史。")
+            throw ConfigurationIssue(line: 1, message: L10n.text("请先退出旧版 Listary，再重新启动轻径以导入配置和历史。"))
         }
         let pending = destination.deletingLastPathComponent()
             .appendingPathComponent(".Lightpath-import-" + UUID().uuidString, isDirectory: true)
@@ -191,9 +222,8 @@ final class ConfigurationStore: ObservableObject {
         do {
             try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             if !FileManager.default.fileExists(atPath: url.path) {
-                let encoder = JSONEncoder()
-                encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
-                try encoder.encode(AppConfiguration()).write(to: url, options: .withoutOverwriting)
+                let data = try JSONSerialization.data(withJSONObject: Self.configurationDefaults(), options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
+                try data.write(to: url, options: .withoutOverwriting)
             }
             let descriptor = Darwin.open(url.deletingLastPathComponent().path, O_EVTONLY)
             guard descriptor >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
@@ -212,24 +242,32 @@ final class ConfigurationStore: ObservableObject {
         watcher = nil
     }
 
+    // Search sessions use the last successfully loaded configuration while an
+    // external edit is invalid. Settings edits still read the latest disk file.
+    public func currentSettingsObject(at path: [String]) throws -> Any {
+        let source = try lastReadData.map { try JSONSerialization.jsonObject(with: $0) as! [String: Any] } ?? [:]
+        let current = Self.merge(try Self.dictionary(value), defaults: try Self.configurationDefaults())
+        return Self.object(in: Self.settingsRoot(source, current: current), at: path)
+    }
+
     // Read from disk before editing: Finder favorites and external editors also write this file.
-    func settingsObject(at path: [String]) throws -> Any {
+    public func settingsObject(at path: [String]) throws -> Any {
         let data = try Data(contentsOf: url)
         let current = try Self.decode(data)
         let source = try JSONSerialization.jsonObject(with: data) as! [String: Any]
-        let effective = Self.settingsRoot(source, current: try Self.dictionary(current))
+        let effective = Self.settingsRoot(source, current: Self.merge(try Self.dictionary(current), defaults: try Self.configurationDefaults()))
         return Self.object(in: effective, at: path)
     }
 
-    func saveSetting(at path: [String], value: Any, expected: Any) throws {
+    public func saveSetting(at path: [String], value: Any, expected: Any) throws {
         guard !path.isEmpty else { return }
         let data = try Data(contentsOf: url)
         let current = try Self.decode(data)
         var source = try JSONSerialization.jsonObject(with: data) as! [String: Any]
-        let effective = Self.settingsRoot(source, current: try Self.dictionary(current))
+        let effective = Self.settingsRoot(source, current: Self.merge(try Self.dictionary(current), defaults: try Self.configurationDefaults()))
         let actual = Self.object(in: effective, at: path)
         guard (actual as? NSObject)?.isEqual(expected) == true else {
-            throw ConfigurationIssue(line: 1, message: "这项设置已在其他地方修改。请取消编辑后重新打开，以免覆盖新内容。")
+            throw ConfigurationIssue(line: 1, message: L10n.text("这项设置已在其他地方修改。请取消编辑后重新打开，以免覆盖新内容。"))
         }
         Self.setObject(value, in: &source, at: path[...])
         let updated = try JSONSerialization.data(withJSONObject: source, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
@@ -281,11 +319,11 @@ final class ConfigurationStore: ObservableObject {
         let data = try Data(contentsOf: url)
         _ = try Self.decode(data)
         guard var root = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            throw ConfigurationIssue(line: 1, message: "配置最外层必须是 JSON 对象")
+            throw ConfigurationIssue(line: 1, message: L10n.text("配置最外层必须是 JSON 对象"))
         }
         var general = root["general"] as? [String: Any] ?? [:]
         if let position {
-            guard position.x.isFinite, position.y.isFinite else { throw ConfigurationIssue(line: 1, message: "窗口位置必须是有限数值") }
+            guard position.x.isFinite, position.y.isFinite else { throw ConfigurationIssue(line: 1, message: L10n.text("窗口位置必须是有限数值")) }
             general["launcherPosition"] = ["x": position.x, "y": position.y]
         } else { general.removeValue(forKey: "launcherPosition") }
         root["general"] = general
@@ -298,7 +336,7 @@ final class ConfigurationStore: ObservableObject {
         let data = try Data(contentsOf: url)
         _ = try Self.decode(data)
         guard var root = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            throw ConfigurationIssue(line: 1, message: "配置最外层必须是 JSON 对象")
+            throw ConfigurationIssue(line: 1, message: L10n.text("配置最外层必须是 JSON 对象"))
         }
         var search = root["fileSearch"] as? [String: Any] ?? [:]
         search["enhancedIndexEnabled"] = enabled
@@ -317,7 +355,7 @@ final class ConfigurationStore: ObservableObject {
             URL(fileURLWithPath: ($0.path as NSString).expandingTildeInPath).standardizedFileURL.path == path
         }) else { return }
         guard var root = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            throw ConfigurationIssue(line: 1, message: "配置最外层必须是 JSON 对象")
+            throw ConfigurationIssue(line: 1, message: L10n.text("配置最外层必须是 JSON 对象"))
         }
         var favorites = try (root["favorites"] as? [[String: Any]])
             ?? current.favorites.map { try Self.dictionary($0) }
@@ -343,13 +381,17 @@ final class ConfigurationStore: ObservableObject {
         return result
     }
 
+    private static func configurationDefaults() throws -> [String: Any] {
+        merge(SearchFeatures.current?.configurationDefaults ?? [:], defaults: try dictionary(AppConfiguration()))
+    }
+
     private static func decode(_ data: Data) throws -> AppConfiguration {
         let text = String(data: data, encoding: .utf8) ?? ""
         do {
             guard let source = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-                throw ConfigurationIssue(line: 1, message: "配置最外层必须是 JSON 对象")
+                throw ConfigurationIssue(line: 1, message: L10n.text("配置最外层必须是 JSON 对象"))
             }
-            var merged = merge(source, defaults: try dictionary(AppConfiguration()))
+            var merged = merge(source, defaults: try configurationDefaults())
             for (key, defaults) in [("webSearch", try dictionary(WebSearchDefinition())),
                                     ("commands", try dictionary(CommandDefinition())),
                                     ("actions", try dictionary(CommandDefinition()))] {
@@ -366,6 +408,7 @@ final class ConfigurationStore: ObservableObject {
             }
             let configuration = try JSONDecoder().decode(AppConfiguration.self, from: JSONSerialization.data(withJSONObject: merged))
             try validate(configuration, text: text)
+            try SearchFeatures.current?.validateConfiguration(merged, text: text)
             return configuration
         } catch let issue as ConfigurationIssue { throw issue }
         catch {
@@ -382,7 +425,8 @@ final class ConfigurationStore: ObservableObject {
             } else if case DecodingError.keyNotFound(let key, _) = error {
                 line = lineFor(key.stringValue, in: text)
             }
-            throw ConfigurationIssue(line: line, message: detail)
+            NSLog("LessFinder: Invalid configuration: %@", detail)
+            throw ConfigurationIssue(line: line, message: L10n.text("配置格式不正确，请检查该行的设置值、引号和括号。"))
         }
     }
 
@@ -395,83 +439,83 @@ final class ConfigurationStore: ObservableObject {
         func require(_ condition: Bool, _ key: String, _ message: String) throws {
             if !condition { throw ConfigurationIssue(line: lineFor(key, in: text), message: message) }
         }
-        try require(["light", "dark", "system"].contains(config.general.theme), "theme", "theme 必须是 light、dark 或 system")
-        try require(["fileSearch", "hide"].contains(config.general.repeatAction), "repeatAction", "repeatAction 必须是 fileSearch 或 hide")
-        try require(!config.general.terminal.isEmpty, "terminal", "terminal 不能为空")
-        try require(ShortcutBinding.isValidLauncher(config.hotkeys.launcher), "launcher", "launcher 必须是 doubleCommand、含修饰键的组合（如 cmd+space）或 F1–F20")
+        try require(["light", "dark", "system"].contains(config.general.theme), "theme", L10n.text("theme 必须是 light、dark 或 system"))
+        try require(["fileSearch", "hide"].contains(config.general.repeatAction), "repeatAction", L10n.text("repeatAction 必须是 fileSearch 或 hide"))
+        try require(!config.general.terminal.isEmpty, "terminal", L10n.text("terminal 不能为空"))
+        try require(ShortcutBinding.isValidLauncher(config.hotkeys.launcher), "launcher", L10n.text("launcher 必须是 doubleCommand、含修饰键的组合（如 cmd+space）或 F1–F20"))
         try require(config.hotkeys.menu.isEmpty || ShortcutBinding.parse(config.hotkeys.menu)?.isSuitableForLauncher == true,
-                    "menu", "菜单快捷键须为空、含修饰键的组合或 F1–F20")
+                    "menu", L10n.text("菜单快捷键须为空、含修饰键的组合或 F1–F20"))
         if let position = config.general.launcherPosition {
-            try require(position.x.isFinite && position.y.isFinite, "launcherPosition", "窗口位置必须是有限数值")
+            try require(position.x.isFinite && position.y.isFinite, "launcherPosition", L10n.text("窗口位置必须是有限数值"))
         }
         var ids = Set<String>()
         for entry in config.webSearch {
-            try require(!entry.id.isEmpty && ids.insert(entry.id).inserted, "id", "网页搜索和命令的 id 必须非空且不重复")
-            try require(!entry.title.isEmpty && !entry.keyword.isEmpty && !entry.keyword.contains(where: \.isWhitespace), "keyword", "网页搜索需有标题和不含空格的关键字")
+            try require(!entry.id.isEmpty && ids.insert(entry.id).inserted, "id", L10n.text("网页搜索和命令的 id 必须非空且不重复"))
+            try require(!entry.title.isEmpty && !entry.keyword.isEmpty && !entry.keyword.contains(where: \.isWhitespace), "keyword", L10n.text("网页搜索需有标题和不含空格的关键字"))
             let expanded = entry.url.replacingOccurrences(of: "{query}", with: "query")
             let url = URL(string: expanded)
-            try require(["http", "https"].contains(url?.scheme?.lowercased() ?? "") && url?.host?.isEmpty == false, "url", "网页搜索 URL 必须是有效的 http 或 https 地址")
-            try require(entry.suggestionProvider == nil || ["google", "bing", "baidu"].contains(entry.suggestionProvider!), "suggestionProvider", "suggestionProvider 必须是 google、bing、baidu 或 null")
+            try require(["http", "https"].contains(url?.scheme?.lowercased() ?? "") && url?.host?.isEmpty == false, "url", L10n.text("网页搜索 URL 必须是有效的 http 或 https 地址"))
+            try require(entry.suggestionProvider == nil || ["google", "bing", "baidu"].contains(entry.suggestionProvider!), "suggestionProvider", L10n.text("suggestionProvider 必须是 google、bing、baidu 或 null"))
         }
         for entry in config.commands {
-            try require(!entry.id.isEmpty && ids.insert(entry.id).inserted, "id", "网页搜索和命令的 id 必须非空且不重复")
-            try require(!entry.title.isEmpty && !entry.keyword.isEmpty && !entry.keyword.contains(where: \.isWhitespace), "keyword", "命令需有标题和不含空格的关键字")
-            try require(["Local", "FileManager", "Global"].contains(entry.hotkeyScope), "hotkeyScope", "hotkeyScope 必须是 Local、FileManager 或 Global")
+            try require(!entry.id.isEmpty && ids.insert(entry.id).inserted, "id", L10n.text("网页搜索和命令的 id 必须非空且不重复"))
+            try require(!entry.title.isEmpty && !entry.keyword.isEmpty && !entry.keyword.contains(where: \.isWhitespace), "keyword", L10n.text("命令需有标题和不含空格的关键字"))
+            try require(["Local", "FileManager", "Global"].contains(entry.hotkeyScope), "hotkeyScope", L10n.text("hotkeyScope 必须是 Local、FileManager 或 Global"))
             if let hotkey = entry.hotkey {
-                try require(ShortcutBinding.parse(hotkey) != nil, "hotkey", "命令快捷键无效：\(hotkey)")
+                try require(ShortcutBinding.parse(hotkey) != nil, "hotkey", L10n.text("命令快捷键无效：%1$@", String(describing: hotkey)))
             }
             if let builtin = entry.builtin {
-                try require(["opt", "rebuild", "..", "mkdir", "touch", "term", "shutdown", "reboot"].contains(builtin), "builtin", "未知内置命令：\(builtin)")
-            } else { try require(entry.programPath?.isEmpty == false, "programPath", "自定义命令必须提供 programPath") }
+                try require(["opt", "rebuild", "..", "mkdir", "touch", "term", "shutdown", "reboot"].contains(builtin), "builtin", L10n.text("未知内置命令：%1$@", String(describing: builtin)))
+            } else { try require(entry.programPath?.isEmpty == false, "programPath", L10n.text("自定义命令必须提供 programPath")) }
         }
         var actionIDs = Set<String>()
         for action in config.actions {
-            try require(!action.id.isEmpty && actionIDs.insert(action.id).inserted, "id", "动作 id 必须非空且不重复")
-            try require(!action.title.isEmpty, "title", "动作必须提供标题")
-            try require(["Local", "FileManager", "Global"].contains(action.hotkeyScope), "hotkeyScope", "hotkeyScope 必须是 Local、FileManager 或 Global")
+            try require(!action.id.isEmpty && actionIDs.insert(action.id).inserted, "id", L10n.text("动作 id 必须非空且不重复"))
+            try require(!action.title.isEmpty, "title", L10n.text("动作必须提供标题"))
+            try require(["Local", "FileManager", "Global"].contains(action.hotkeyScope), "hotkeyScope", L10n.text("hotkeyScope 必须是 Local、FileManager 或 Global"))
             if let hotkey = action.hotkey {
-                try require(ShortcutBinding.parse(hotkey) != nil, "hotkey", "动作快捷键无效：\(hotkey)")
+                try require(ShortcutBinding.parse(hotkey) != nil, "hotkey", L10n.text("动作快捷键无效：%1$@", String(describing: hotkey)))
             }
             if let builtin = action.builtin {
-                try require(["reveal", "copy", "cut", "copyPath", "copyName", "editInVSCode"].contains(builtin), "builtin", "未知内置动作：\(builtin)")
+                try require(["reveal", "copy", "cut", "copyPath", "copyName", "editInVSCode"].contains(builtin), "builtin", L10n.text("未知内置动作：%1$@", String(describing: builtin)))
             } else {
-                try require(action.programPath?.isEmpty == false, "programPath", "自定义动作必须提供 programPath")
+                try require(action.programPath?.isEmpty == false, "programPath", L10n.text("自定义动作必须提供 programPath"))
             }
         }
         var filterKeywords = Set<String>()
         try require(!config.fileSearch.enhancedIndexEnabled || !config.fileSearch.enhancedIndexDirectories.isEmpty,
-                    "enhancedIndexDirectories", "开启增强索引时至少指定一个目录")
+                    "enhancedIndexDirectories", L10n.text("开启增强索引时至少指定一个目录"))
         for directory in config.fileSearch.enhancedIndexDirectories {
             let path = (directory as NSString).expandingTildeInPath
-            try require(path.hasPrefix("/") && !path.contains("\0"), "enhancedIndexDirectories", "索引目录必须使用绝对路径或 ~/ 路径")
+            try require(path.hasPrefix("/") && !path.contains("\0"), "enhancedIndexDirectories", L10n.text("索引目录必须使用绝对路径或 ~/ 路径"))
         }
         for name in config.fileSearch.enhancedIndexExcludedDirectories {
             try require(!name.isEmpty && name != "." && name != ".." && !name.contains("/") && !name.contains("\0"),
-                        "enhancedIndexExcludedDirectories", "排除项须为目录名称，不能包含路径分隔符")
+                        "enhancedIndexExcludedDirectories", L10n.text("排除项须为目录名称，不能包含路径分隔符"))
         }
         for filter in config.fileSearch.filters {
             try require(!filter.keyword.isEmpty && !filter.keyword.contains(where: { $0.isWhitespace || $0 == ":" || $0 == "/" || $0 == "\\" })
                         && filterKeywords.insert(filter.keyword.lowercased()).inserted,
-                        "keyword", "筛选关键字必须非空、不重复，不能包含空白或路径分隔符")
-            try require(!filter.title.isEmpty, "title", "筛选条件必须提供标题")
-            try require(filter.searchForFiles || filter.searchForFolders, "searchForFiles", "筛选条件至少要包含文件或文件夹")
+                        "keyword", L10n.text("筛选关键字必须非空、不重复，不能包含空白或路径分隔符"))
+            try require(!filter.title.isEmpty, "title", L10n.text("筛选条件必须提供标题"))
+            try require(filter.searchForFiles || filter.searchForFolders, "searchForFiles", L10n.text("筛选条件至少要包含文件或文件夹"))
             if let days = filter.dateModifiedRange {
-                try require(days > 0 && UInt64(days) <= UInt64(UInt32.max), "dateModifiedRange", "修改日期范围必须是正整数天数，且不超过 4294967295")
+                try require(days > 0 && UInt64(days) <= UInt64(UInt32.max), "dateModifiedRange", L10n.text("修改日期范围必须是正整数天数，且不超过 4294967295"))
             }
             for folder in filter.searchInFolders.split(separator: ";") {
                 let path = folder.trimmingCharacters(in: .whitespacesAndNewlines)
-                try require((path as NSString).expandingTildeInPath.hasPrefix("/"), "searchInFolders", "搜索文件夹必须使用绝对路径或 ~/ 路径")
+                try require((path as NSString).expandingTildeInPath.hasPrefix("/"), "searchInFolders", L10n.text("搜索文件夹必须使用绝对路径或 ~/ 路径"))
             }
         }
         for rule in config.fileSearch.priorityRules {
-            try require(["folder", "regex"].contains(rule.kind), "kind", "优先级规则 kind 必须是 folder 或 regex")
-            try require(["high", "normal", "low", "ignore", "notIndex"].contains(rule.level), "level", "优先级必须是 high、normal、low、ignore 或 notIndex")
-            try require(!rule.pattern.isEmpty, "pattern", "优先级规则必须提供 pattern")
+            try require(["folder", "regex"].contains(rule.kind), "kind", L10n.text("优先级规则 kind 必须是 folder 或 regex"))
+            try require(["high", "normal", "low", "ignore", "notIndex"].contains(rule.level), "level", L10n.text("优先级必须是 high、normal、low、ignore 或 notIndex"))
+            try require(!rule.pattern.isEmpty, "pattern", L10n.text("优先级规则必须提供 pattern"))
             if rule.kind == "folder" {
-                try require((rule.pattern as NSString).expandingTildeInPath.hasPrefix("/"), "pattern", "优先级文件夹必须使用绝对路径或 ~/ 路径")
+                try require((rule.pattern as NSString).expandingTildeInPath.hasPrefix("/"), "pattern", L10n.text("优先级文件夹必须使用绝对路径或 ~/ 路径"))
             } else {
                 do { try validateFilenameRegex(pattern: rule.pattern) }
-                catch { throw ConfigurationIssue(line: lineFor("pattern", in: text), message: "文件名正则无效：\(error.localizedDescription)") }
+                catch { throw ConfigurationIssue(line: lineFor("pattern", in: text), message: L10n.text("文件名正则无效：%1$@", String(describing: error.localizedDescription))) }
             }
         }
     }

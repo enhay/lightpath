@@ -14,7 +14,7 @@ enum AppTheme: String, CaseIterable {
 }
 
 // Values are from docs/design-rules.md. Views only refer to these semantic tokens.
-enum ThemeToken {
+public enum ThemeToken {
     case primaryAccent, foregroundPrimary, foregroundSecondary, foregroundCue
     case iconSecondary, logoLightning, border, solidBackground, standaloneBackground, clear
     case divider, foregroundLabel, foregroundHotkey, backgroundLabel, highlightBackground
@@ -24,7 +24,7 @@ enum ThemeToken {
     case standaloneSearchBackground, standaloneSearchSecondaryBorder, standaloneGridBackground
     case standaloneHeaderForeground, standaloneGridSecondary, standaloneHighlight, standaloneHighlightBorder
 
-    var nsColor: NSColor {
+    public var nsColor: NSColor {
         NSColor(name: nil) { appearance in
             let dark = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
             switch self {
@@ -65,7 +65,7 @@ enum ThemeToken {
         }
     }
 
-    var color: Color { Color(nsColor: nsColor) }
+    public var color: Color { Color(nsColor: nsColor) }
 
     private static func rgb(_ value: UInt32, alpha: CGFloat = 1) -> NSColor {
         NSColor(srgbRed: CGFloat((value >> 16) & 255) / 255,
@@ -74,35 +74,34 @@ enum ThemeToken {
     }
 }
 
-// Selected verbatim from .scratchpad/loc_zh.tsv; platform-only copy follows separately.
-enum L10n {
-    static let launcher = "启动器" // CommonLauncher
-    static let launcherCue = "搜索应用和文件" // LauncherCueBanner
-    static let openLauncher = "打开启动器" // TutorialLauncherButton
-    static let fileSearch = "文件搜索" // StandaloneWindowTitle
-    static let openFileSearch = "打开文件搜索窗口" // TutorialFileSearchButton
-    static let exit = "退出" // TrayExit
-    static let noResults = "无搜索结果" // LauncherNoResults
-    static let webSearchCue = "搜索网页" // LauncherWebSearchCueBanner
-    static let showFileSearchTooltip = "展示更多文件搜索结果" // LauncherShowFileSearchWindowTooltip
+extension L10n {
+    static let launcher = L10n.text("启动器") // CommonLauncher
+    static let launcherCue = L10n.text("搜索应用和文件") // LauncherCueBanner
+    static let openLauncher = L10n.text("打开启动器") // TutorialLauncherButton
+    static let fileSearch = L10n.text("文件搜索") // StandaloneWindowTitle
+    static let openFileSearch = L10n.text("打开文件搜索窗口") // TutorialFileSearchButton
+    static let exit = L10n.text("退出") // TrayExit
+    static let noResults = L10n.text("无搜索结果") // LauncherNoResults
+    static let webSearchCue = L10n.text("搜索网页") // LauncherWebSearchCueBanner
+    static let showFileSearchTooltip = L10n.text("展示更多文件搜索结果") // LauncherShowFileSearchWindowTooltip
 
-    static let action = "动作" // LauncherAction
-    static let actionCue = "搜索动作" // LauncherActionCueBanner
-    static let name = "名称" // StandaloneNameHeader
-    static let path = "路径" // StandalonePathHeader
-    static let modified = "修改时间" // StandaloneDateModifiedHeader
-    static let created = "创建时间"
-    static let fileSize = "大小"
-    static let prepareMove = "准备移动（Finder ⌥⌘V）"
-    static let movePrepared = "已准备移动，到 Finder 按 ⌥⌘V"
+    static let action = L10n.text("动作") // LauncherAction
+    static let actionCue = L10n.text("搜索动作") // LauncherActionCueBanner
+    static let name = L10n.text("名称") // StandaloneNameHeader
+    static let path = L10n.text("路径") // StandalonePathHeader
+    static let modified = L10n.text("修改时间") // StandaloneDateModifiedHeader
+    static let created = L10n.text("创建时间")
+    static let fileSize = L10n.text("大小")
+    static let prepareMove = L10n.text("准备移动（Finder ⌥⌘V）")
+    static let movePrepared = L10n.text("已准备移动，到 Finder 按 ⌥⌘V")
 
-    static let openSettings = "设置…"
-    static let permissions = "轻径权限"
-    static let accessibility = "辅助功能"
-    static let granted = "已授权"
-    static let notGranted = "未授权"
-    static let grant = "去授权"
-    static let permissionExplanation = "允许轻径 读取当前窗口并响应双击 ⌘。授权后会自动启用，无需重启。"
-    static let inputMonitoring = "输入监控"
-    static let inputMonitoringExplanation = "快捷键使用辅助功能权限，无需另行开启输入监控。"
+    static let openSettings = L10n.text("设置…")
+    static let permissions = L10n.text("轻径权限")
+    static let accessibility = L10n.text("辅助功能")
+    static let granted = L10n.text("已授权")
+    static let notGranted = L10n.text("未授权")
+    static let grant = L10n.text("去授权")
+    static let permissionExplanation = L10n.text("允许轻径 读取当前窗口并响应双击 ⌘。授权后会自动启用，无需重启。")
+    static let inputMonitoring = L10n.text("输入监控")
+    static let inputMonitoringExplanation = L10n.text("快捷键使用辅助功能权限，无需另行开启输入监控。")
 }

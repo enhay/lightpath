@@ -6,6 +6,7 @@ struct IndexedApplication: Sendable, Equatable {
     let name: String
     let alternateName: String
     let bundleID: String?
+    let searchTerms: [String]
 }
 
 @MainActor
@@ -38,9 +39,9 @@ final class ApplicationIndex {
                 else {
                     FSEventStreamInvalidate(newStream)
                     FSEventStreamRelease(newStream)
-                    NSLog("Lightpath: 无法启动应用目录的 FSEvents 监听")
+                    NSLog(L10n.text("LessFinder: 无法启动应用目录的 FSEvents 监听"))
                 }
-            } else { NSLog("Lightpath: 无法创建应用目录的 FSEvents 监听") }
+            } else { NSLog(L10n.text("LessFinder: 无法创建应用目录的 FSEvents 监听")) }
         }
         rescan()
     }
@@ -78,7 +79,7 @@ final class ApplicationIndex {
             do {
                 entries = try manager.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.isDirectoryKey, .isPackageKey], options: [.skipsHiddenFiles])
             } catch {
-                if manager.fileExists(atPath: directory.path) { NSLog("Lightpath: 无法扫描应用目录 %@：%@", directory.path, error.localizedDescription) }
+                if manager.fileExists(atPath: directory.path) { NSLog(L10n.text("LessFinder: 无法扫描应用目录 %@：%@"), directory.path, error.localizedDescription) }
                 return
             }
             for entry in entries {
@@ -88,7 +89,9 @@ final class ApplicationIndex {
                     let filename = entry.deletingPathExtension().lastPathComponent
                     let displayName = manager.displayName(atPath: path)
                     let name = displayName.lowercased().hasSuffix(".app") ? String(displayName.dropLast(4)) : displayName
-                    applications[path] = IndexedApplication(path: path, name: name, alternateName: filename, bundleID: bundle.bundleIdentifier)
+                    applications[path] = IndexedApplication(path: path, name: name, alternateName: filename,
+                                                            bundleID: bundle.bundleIdentifier,
+                                                            searchTerms: ApplicationCatalog.bundled.searchTerms(for: bundle.bundleIdentifier))
                 } else if depth == 0,
                           let values = try? entry.resourceValues(forKeys: [.isDirectoryKey, .isPackageKey]),
                           values.isDirectory == true, values.isPackage != true {

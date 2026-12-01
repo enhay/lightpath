@@ -27,13 +27,15 @@ final class DialogSearchController: NSObject, NSWindowDelegate, NSMenuDelegate {
     private var lastFinderWindowHash: CFHashCode?
     private var lastFinderLocationRevision: UInt64?
     private var finderWindowID: Int?
-    private(set) var finderFolder: String?
+    private var finderTarget: FinderJumpTarget?
     private var cachedListFocused = false
     private var cachedDialogActive = false
     private var navigating = false
     private var running = false
     private var focusGeneration: UInt64 = 0
     private var navigationTask: Task<Void, Error>?
+    private var frameTask: Task<Void, Never>?
+    private var frameDirty = false
     private var suppressedIdentity: String?
     private var observedVisits: [String: Set<String>] = [:]
     private var observer: AXObserver?
@@ -51,17 +53,24 @@ final class DialogSearchController: NSObject, NSWindowDelegate, NSMenuDelegate {
         self.focusTracker = focusTracker
         super.init()
         model.defaultItems = { [weak self] in
-            guard let path = self?.finderFolder else { return [] }
-            return [Self.pathItem(path, isFolder: true, title: URL(fileURLWithPath: path).lastPathComponent + " (Finder)", hotkey: "⌘G")]
+            guard let self else { return [] }
+            var items: [SearchItem] = []
+            if let target = self.finderTarget {
+                let name = URL(fileURLWithPath: target.path).lastPathComponent
+                items.append(Self.pathItem(target.path, isFolder: !target.isFile, title: name + " (Finder)", hotkey: "⌘G"))
+            }
+            let history = self.model.pathHistory(sourceApp: nil, limit: 200)
+            return items + Self.recentItems(history: history, excluding: Set(items.map(\.target) + [self.location?.folder].compactMap { $0 }),
+                                           foldersOnly: self.adapter?.isSavePanel == true)
         }
         model.pathExecutor = { [weak self] item in
-            guard let self else { throw ItemExecutionError(message: "目标对话框已关闭") }
+            guard let self else { throw ItemExecutionError(message: L10n.text("目标对话框已关闭")) }
             try await self.navigate(item.target, isFolder: item.kind != .file)
         }
         model.contextProvider = { [weak self] in
             ExecutionContext(currentFolder: self?.location?.folder, selectedFile: self?.location?.selectedFiles.first,
                 navigateFolder: { [weak self] path in
-                    guard let self else { throw ItemExecutionError(message: "目标对话框已关闭") }
+                    guard let self else { throw ItemExecutionError(message: L10n.text("目标对话框已关闭")) }
                     try await self.navigate(path, isFolder: true)
                 })
         }
@@ -239,24 +248,50 @@ final class DialogSearchController: NSObject, NSWindowDelegate, NSMenuDelegate {
             self.needsFinderRefresh = false
             guard NSWorkspace.shared.frontmostApplication?.bundleIdentifier == "com.apple.finder" else { return }
             self.finderWindowID = result?.id
-            self.finderFolder = result?.path
+            self.finderTarget = result?.target
             self.model.refreshResults()
             if refreshAgain { self.refreshFinder() }
         }
     }
 
-    nonisolated private static func readFinderFolder(windowID: Int?) async -> (id: Int, path: String)? {
-        let target = windowID.map { "Finder window id \($0)" } ?? "front Finder window"
+    nonisolated private static func readFinderFolder(windowID: Int?) async -> (id: Int, target: FinderJumpTarget)? {
+        let window = windowID.map { "Finder window id \($0)" } ?? "front Finder window"
         let script = """
         tell application "Finder"
             if (count of Finder windows) is 0 then return ""
-            set w to \(target)
-            return (id of w as text) & (ASCII character 0) & (POSIX path of (target of w as alias))
+            set w to \(window)
+            set p to ""
+            try
+                set p to POSIX path of (target of w as alias)
+            end try
+            return (id of w as text) & (ASCII character 0) & p
         end tell
         """
-        let result = await PlatformProbeSupport.appleScript(script).split(separator: "\0", maxSplits: 1)
-        guard result.count == 2, let id = Int(result[0]), result[1].hasPrefix("/") else { return nil }
-        return (id, URL(fileURLWithPath: String(result[1])).standardizedFileURL.path)
+        let result = await PlatformProbeSupport.appleScript(script).split(separator: "\0", omittingEmptySubsequences: false)
+        guard result.count == 2, let id = Int(result[0]) else { return nil }
+        if result[1].hasPrefix("/") {
+            return (id, FinderJumpTarget(path: URL(fileURLWithPath: String(result[1])).standardizedFileURL.path, isFile: false))
+        }
+        return await selectedFinderItem(inWindow: id)
+    }
+
+    // A window on a virtual location such as Recents has no folder, so its first selected item stands in:
+    // a folder is entered, a file is revealed in its parent folder.
+    nonisolated private static func selectedFinderItem(inWindow id: Int) async -> (id: Int, target: FinderJumpTarget)? {
+        guard let finder = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.finder").first,
+              FinderAdapter.frontSelectionIsReadable(pid: finder.processIdentifier) else { return nil }
+        let script = """
+        tell application "Finder"
+            if (id of front Finder window) is not \(id) then return ""
+            return POSIX path of ((item 1 of (get selection)) as alias)
+        end tell
+        """
+        let path = await PlatformProbeSupport.appleScript(script)
+        guard path.hasPrefix("/") else { return nil }
+        let url = URL(fileURLWithPath: path).standardizedFileURL
+        var directory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: url.path, isDirectory: &directory) else { return nil }
+        return (id, FinderJumpTarget(path: url.path, isFile: !directory.boolValue))
     }
 
     func quickSwitch(automatically: Bool = false) {
@@ -273,29 +308,37 @@ final class DialogSearchController: NSObject, NSWindowDelegate, NSMenuDelegate {
             let windowID = self.finderWindowID
             let latest = await Self.readFinderFolder(windowID: windowID)
             guard self.adapter?.identity == identity else { return }
-            guard let latest else { self.model.reportError("最近的 Finder 窗口没有可用的文件夹"); return }
+            guard let latest else { self.model.reportError(L10n.text("最近的 Finder 窗口没有可用的文件夹")); return }
             self.finderWindowID = latest.id
-            self.finderFolder = latest.path
+            self.finderTarget = latest.target
+            let target = latest.target
             if automatically {
                 // Returning from Finder updates the dialog without dismissing its search bar.
-                do { try await self.navigate(latest.path, isFolder: true) }
+                do { try await self.navigate(target.path, isFolder: !target.isFile) }
                 catch is CancellationError { }
                 catch { self.model.reportError(error.localizedDescription) }
             } else {
-                self.model.executeMenuItem(Self.pathItem(latest.path, isFolder: true))
+                self.model.executeMenuItem(Self.pathItem(target.path, isFolder: !target.isFile))
             }
         }
     }
 
     func navigate(_ path: String, isFolder: Bool) async throws {
-        guard let adapter, !navigating else { throw ItemExecutionError(message: "没有可跳转的打开或保存对话框") }
+        guard let adapter, !navigating else { throw ItemExecutionError(message: L10n.text("没有可跳转的打开或保存对话框")) }
         navigating = true
         refreshTask?.cancel()
         refreshTask = nil
         needsRefresh = false
         cachedListFocused = false
-        defer { navigating = false; navigationTask = nil; refresh() }
-        panel?.orderOut(nil)
+        var settled = false
+        setBarBusy(true)
+        defer {
+            setBarBusy(false)
+            navigating = false
+            navigationTask = nil
+            // A completed jump already holds the dialog's new state; only an interrupted one needs a fresh read.
+            if !settled { refresh() }
+        }
         let operation = Task { try await adapter.navigate(path, isFolder: isFolder) }
         navigationTask = operation
         try await withTaskCancellationHandler(operation: { try await operation.value }, onCancel: { operation.cancel() })
@@ -307,8 +350,29 @@ final class DialogSearchController: NSObject, NSWindowDelegate, NSMenuDelegate {
         visits.insert(folder)
         if !isFolder { visits.insert(path) }
         observedVisits[adapter.identity] = visits
-        let fresh = await Task.detached { adapter.readLocation() }.value
-        if let fresh { location = fresh }
+        if let fresh = await Task.detached(operation: { adapter.readLocation() }).value {
+            location = fresh
+            // Focus changes during the jump cleared these, and the skipped reread is what would have restored them.
+            cachedDialogActive = true
+            cachedListFocused = fresh.listFocused
+            settled = true
+        }
+    }
+
+    // The bar stays attached but inert while the dialog jumps. It sits outside the dialog, clear of the Go to Folder sheet.
+    private func setBarBusy(_ busy: Bool) {
+        guard let panel else { return }
+        if busy {
+            let wasVisible = panel.isVisible
+            // A key panel would take the keystrokes meant for the dialog, and only ordering out hands key status back.
+            if panel.isKeyWindow { panel.orderOut(nil) }
+            panel.alphaValue = 0.45
+            panel.ignoresMouseEvents = true
+            if wasVisible { panel.orderFrontRegardless() }
+        } else {
+            panel.alphaValue = 1
+            panel.ignoresMouseEvents = false
+        }
     }
 
     private func recordObservedVisits(_ adapter: OpenSavePanelAdapter, location: DialogLocation) {
@@ -320,7 +384,7 @@ final class DialogSearchController: NSObject, NSWindowDelegate, NSMenuDelegate {
                 try model.recordPathVisit(path, isFolder: path == location.folder, sourceApp: adapter.sourceApp)
             }
             observedVisits[adapter.identity] = current
-        } catch { model.reportError("无法保存访问历史：\(error.localizedDescription)") }
+        } catch { model.reportError(L10n.text("无法保存访问历史：%1$@", String(describing: error.localizedDescription))) }
     }
 
     // Called by the one session event tap. Only cached state and event scalars are inspected here.
@@ -425,16 +489,47 @@ final class DialogSearchController: NSObject, NSWindowDelegate, NSMenuDelegate {
     private func positionPanel() {
         guard let panel, let location else { return }
         let height = DialogSearchView.height(model) + extraInfoHeight
-        let screenTop = NSScreen.screens.first?.frame.maxY ?? 0
-        let frame = NSRect(x: location.frame.midX - 250, y: screenTop - location.frame.maxY - height,
-                           width: 500, height: height)
+        let frame = Self.barFrame(dialog: location.frame, size: CGSize(width: 500, height: height),
+                                  primaryTop: NSScreen.screens.first?.frame.maxY ?? 0,
+                                  visibleFrames: NSScreen.screens.map(\.visibleFrame))
         if panel.frame != frame { panel.setFrame(frame, display: true) }
     }
 
+    // `dialog` is in accessibility coordinates (origin top left of the primary screen), the result in AppKit's.
+    // The bar sits under the dialog; at a screen edge it moves above, and if neither side fits it is pulled onto the screen.
+    nonisolated static func barFrame(dialog: CGRect, size: CGSize, primaryTop: CGFloat, visibleFrames: [CGRect]) -> CGRect {
+        let dialogRect = CGRect(x: dialog.minX, y: primaryTop - dialog.maxY, width: dialog.width, height: dialog.height)
+        var origin = CGPoint(x: dialog.midX - size.width / 2, y: dialogRect.minY - size.height)
+        func overlap(_ area: CGRect) -> CGFloat { let r = area.intersection(dialogRect); return r.isNull ? 0 : r.width * r.height }
+        guard let area = visibleFrames.max(by: { overlap($0) < overlap($1) }) else { return CGRect(origin: origin, size: size) }
+        if origin.y < area.minY {
+            origin.y = dialogRect.maxY + size.height <= area.maxY ? dialogRect.maxY : area.minY
+        }
+        origin.x = max(area.minX, min(origin.x, area.maxX - size.width))
+        return CGRect(origin: origin, size: size)
+    }
+
+    // A moved or resized dialog only needs its bar repositioned, so this reads the window frame and nothing else.
+    private func followWindow() {
+        guard let adapter, !navigating else { return }
+        guard frameTask == nil else { frameDirty = true; return }
+        let identity = adapter.identity
+        frameTask = Task { [weak self] in
+            let frame = await Task.detached(priority: .userInitiated) { adapter.currentFrame() }.value
+            guard let self else { return }
+            self.frameTask = nil
+            if let frame, self.adapter?.identity == identity, let location = self.location, location.frame != frame {
+                self.location = location.moved(to: frame)
+                self.positionPanel()
+            }
+            if self.frameDirty { self.frameDirty = false; self.followWindow() }
+        }
+    }
+
     private func updatePreview() {
-        guard model.previewEnabled, let item = model.previewItem, let panel, panel.isVisible else {
+        guard model.previewEnabled, model.previewItem != nil || model.searchSession != nil, let panel, panel.isVisible else {
             previewPanel?.orderOut(nil)
-            if previewModel.item != nil { previewModel.clear() }
+            previewModel.clear()
             return
         }
         if previewPanel == nil {
@@ -448,7 +543,9 @@ final class DialogSearchController: NSObject, NSWindowDelegate, NSMenuDelegate {
             panel.addChildWindow(preview, ordered: .above)
             previewPanel = preview
         }
+        let item = model.previewItem
         previewModel.load(item)
+        previewModel.featureDetails = model.searchSession?.detailsView(for: item)
         let height = max(400, panel.frame.height)
         let frame = NSRect(x: panel.frame.maxX, y: panel.frame.maxY - height, width: 300, height: height)
         if previewPanel?.frame != frame { previewPanel?.setFrame(frame, display: true) }
@@ -481,6 +578,7 @@ final class DialogSearchController: NSObject, NSWindowDelegate, NSMenuDelegate {
             guard let context else { return }
             let owner = Unmanaged<DialogSearchController>.fromOpaque(context).takeUnretainedValue()
             let destroyed = notification as String == kAXUIElementDestroyedNotification
+            let geometry = [kAXWindowMovedNotification, kAXWindowResizedNotification].contains(notification as String)
             let hash = CFHash(element)
             Task { @MainActor in
                 if destroyed {
@@ -493,7 +591,7 @@ final class DialogSearchController: NSObject, NSWindowDelegate, NSMenuDelegate {
                         owner.cachedListFocused = false
                     }
                 }
-                owner.refresh()
+                if geometry { owner.followWindow() } else { owner.refresh() }
             }
         }
         guard AXObserverCreate(adapter.pid, callback, &created) == .success, let created else { return }
@@ -504,6 +602,12 @@ final class DialogSearchController: NSObject, NSWindowDelegate, NSMenuDelegate {
             for name in [kAXSelectedChildrenChangedNotification, kAXValueChangedNotification,
                          kAXUIElementDestroyedNotification, kAXWindowMovedNotification, kAXWindowResizedNotification] {
                 AXObserverAddNotification(created, element, name as CFString, context)
+            }
+        }
+        // A sheet panel moves with its host window and posts nothing itself.
+        if let host = adapter.hostWindow {
+            for name in [kAXWindowMovedNotification, kAXWindowResizedNotification] {
+                AXObserverAddNotification(created, host, name as CFString, context)
             }
         }
         CFRunLoopAddSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(created), .commonModes)
@@ -518,19 +622,20 @@ final class DialogSearchController: NSObject, NSWindowDelegate, NSMenuDelegate {
     private func showMenu() {
         let menu = NSMenu()
         menu.font = .systemFont(ofSize: 13)
-        let favorites = submenu("收藏夹", in: menu)
+        menu.appearance = configuration.themeAppearance
+        let favorites = submenu(L10n.text("收藏夹"), in: menu)
         for favorite in configuration.value.favorites {
-            addFolder((favorite.path as NSString).expandingTildeInPath, title: favorite.title, to: favorites)
+            addFolder((favorite.path as NSString).expandingTildeInPath, title: favorite.displayTitle, to: favorites)
         }
-        let history = submenu("历史", in: menu)
+        let history = submenu(L10n.text("历史"), in: menu)
         for item in model.pathHistory(sourceApp: adapter?.sourceApp) {
             if item.isFolder { addFolder(item.path, title: URL(fileURLWithPath: item.path).lastPathComponent, to: history) }
             else { addPath(item.path, isFolder: false, title: URL(fileURLWithPath: item.path).lastPathComponent, to: history) }
         }
-        let commands = submenu("命令", in: menu)
+        let commands = submenu(L10n.text("命令"), in: menu)
         for command in configuration.value.commands where command.enabled {
-            add(command.title, to: commands) { [weak self] in
-                let item = SearchItem(kind: .command, id: command.id, title: command.title, subtitle: "", target: command.builtin ?? command.programPath ?? "",
+            add(command.displayTitle, to: commands) { [weak self] in
+                let item = SearchItem(kind: .command, id: command.id, title: command.displayTitle, subtitle: "", target: command.builtin ?? command.programPath ?? "",
                     keyword: command.keyword, parameters: nil, highlightPositions: [], hotkey: command.hotkey,
                     historyKey: HistoryKey(kind: .command, id: command.id))
                 self?.model.executeMenuItem(item)
@@ -547,13 +652,14 @@ final class DialogSearchController: NSObject, NSWindowDelegate, NSMenuDelegate {
     private func submenu(_ title: String, in parent: NSMenu) -> NSMenu {
         let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
         let menu = NSMenu(title: title)
+        menu.appearance = configuration.themeAppearance
         item.submenu = menu
         parent.addItem(item)
         return menu
     }
     private func addFolder(_ path: String, title: String, to menu: NSMenu) {
         let children = submenu(title, in: menu)
-        addPath(path, isFolder: true, title: "打开此文件夹", to: children)
+        addPath(path, isFolder: true, title: L10n.text("打开此文件夹"), to: children)
         children.delegate = self
         menuFolders[ObjectIdentifier(children)] = path
     }
@@ -586,12 +692,37 @@ final class DialogSearchController: NSObject, NSWindowDelegate, NSMenuDelegate {
     }
     @objc private func menuAction(_ sender: NSMenuItem) { (sender.representedObject as? DialogMenuAction)?.action() }
 
+    // History is newest-first. A save panel can only be pointed at folders.
+    static func recentItems(history: [PathHistoryEntry], excluding: Set<String>, foldersOnly: Bool, limit: Int = 7) -> [SearchItem] {
+        var seen = excluding
+        var items: [SearchItem] = []
+        for entry in history where entry.isFolder || !foldersOnly {
+            let path = URL(fileURLWithPath: entry.path).standardizedFileURL.path
+            var directory: ObjCBool = false
+            guard seen.insert(path).inserted, FileManager.default.fileExists(atPath: path, isDirectory: &directory),
+                  directory.boolValue == entry.isFolder else { continue }
+            items.append(pathItem(path, isFolder: entry.isFolder))
+            if items.count == limit { break }
+        }
+        return items
+    }
+
     static func pathItem(_ path: String, isFolder: Bool, title: String? = nil, hotkey: String? = nil) -> SearchItem {
         let kind: SearchItemKind = isFolder ? .folder : .file
         return SearchItem(kind: kind, id: path, title: title ?? URL(fileURLWithPath: path).lastPathComponent,
             subtitle: path, target: path, keyword: nil, parameters: nil, highlightPositions: [], hotkey: hotkey,
             historyKey: HistoryKey(kind: kind, id: path))
     }
+}
+
+extension ConfigurationStore {
+    // Popup menus are not owned by a themed window, so they follow the configured theme explicitly.
+    var themeAppearance: NSAppearance? { (AppTheme(rawValue: value.general.theme) ?? .light).appearance }
+}
+
+struct FinderJumpTarget: Sendable {
+    let path: String
+    let isFile: Bool
 }
 
 @MainActor

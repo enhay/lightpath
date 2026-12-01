@@ -38,7 +38,7 @@ final class FinderSearchController: NSObject, NSWindowDelegate {
         self.focusTracker = focusTracker; self.openSettings = openSettings
         super.init()
         model.pathExecutor = { [weak self] item in
-            guard let self else { throw ItemExecutionError(message: "文件窗口已关闭") }
+            guard let self else { throw ItemExecutionError(message: L10n.text("文件窗口已关闭")) }
             if let adapter = self.executionTarget {
                 try await self.navigate(item.target, isFolder: item.kind != .file, in: adapter)
             } else { try await self.executor.execute(item: item, context: ExecutionContext()) }
@@ -130,7 +130,7 @@ final class FinderSearchController: NSObject, NSWindowDelegate {
                 return (path, directory.boolValue)
             } }.value
             do { for (path, directory) in paths { try model.recordPathVisit(path, isFolder: directory, sourceApp: adapter.sourceApp) } }
-            catch { model.reportError("无法保存访问历史：\(error.localizedDescription)") }
+            catch { model.reportError(L10n.text("无法保存访问历史：%1$@", String(describing: error.localizedDescription))) }
         }
     }
 
@@ -139,13 +139,13 @@ final class FinderSearchController: NSObject, NSWindowDelegate {
         let fresh = await Task.detached { await adapter.readLocation() }.value
         return ExecutionContext(currentFolder: fresh?.folder, selectedFile: fresh?.selectedPaths.first,
                                 navigateFolder: { [weak self] path in
-            guard let self else { throw ItemExecutionError(message: "文件窗口已关闭") }
+            guard let self else { throw ItemExecutionError(message: L10n.text("文件窗口已关闭")) }
             try await self.navigate(path, isFolder: true, in: adapter)
         })
     }
 
     private func navigate(_ path: String, isFolder: Bool, in adapter: FinderAdapter) async throws {
-        guard running, navigationTask == nil else { throw ItemExecutionError(message: "文件窗口正在跳转") }
+        guard running, navigationTask == nil else { throw ItemExecutionError(message: L10n.text("文件窗口正在跳转")) }
         let operation = Task {
             try Task.checkCancellation()
             if isFolder { try await adapter.openFolder(path) }
@@ -242,7 +242,7 @@ final class FinderSearchController: NSObject, NSWindowDelegate {
             || ([command.programPath ?? "", command.workingDirectory ?? ""] + command.arguments).contains(where: { $0.contains("{query}") }) {
             model.reset(); model.setQuery(command.keyword + " "); show()
         } else {
-            model.executeMenuItem(SearchItem(kind: .command, id: command.id, title: command.title, subtitle: "",
+            model.executeMenuItem(SearchItem(kind: .command, id: command.id, title: command.displayTitle, subtitle: "",
                 target: command.builtin ?? command.programPath ?? "", keyword: command.keyword, parameters: nil,
                 highlightPositions: [], hotkey: command.hotkey, historyKey: HistoryKey(kind: .command, id: command.id)))
         }
@@ -275,7 +275,7 @@ final class FinderSearchController: NSObject, NSWindowDelegate {
     func dismiss() {
         navigationTask?.cancel()
         model.setPresented(false); panel?.orderOut(nil); previewPanel?.orderOut(nil)
-        if previewModel.item != nil { previewModel.clear() }
+        previewModel.clear()
     }
     func handleEscape() -> Bool {
         guard panel?.isVisible == true, panel?.isKeyWindow != true, !model.isComposing else { return false }
@@ -311,8 +311,8 @@ final class FinderSearchController: NSObject, NSWindowDelegate {
     }
 
     private func updatePreview() {
-        guard model.previewEnabled, let item = model.previewItem, let panel, panel.isVisible else {
-            previewPanel?.orderOut(nil); if previewModel.item != nil { previewModel.clear() }; return
+        guard model.previewEnabled, model.previewItem != nil || model.searchSession != nil, let panel, panel.isVisible else {
+            previewPanel?.orderOut(nil); previewModel.clear(); return
         }
         if previewPanel == nil {
             let preview = PreviewPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
@@ -321,7 +321,9 @@ final class FinderSearchController: NSObject, NSWindowDelegate {
             preview.contentView = NSHostingView(rootView: PreviewContent(model: previewModel))
             panel.addChildWindow(preview, ordered: .above); previewPanel = preview
         }
+        let item = model.previewItem
         previewModel.load(item)
+        previewModel.featureDetails = model.searchSession?.detailsView(for: item)
         let frame = NSRect(x: panel.frame.minX - 300, y: panel.frame.minY, width: 300, height: max(400, panel.frame.height))
         if previewPanel?.frame != frame { previewPanel?.setFrame(frame, display: true) }
         if previewPanel?.isVisible != true { previewPanel?.orderFrontRegardless() }
@@ -352,19 +354,20 @@ final class FinderSearchController: NSObject, NSWindowDelegate {
             }
             self.executionTarget = target
             let menu = NSMenu(); menu.font = .systemFont(ofSize: 13); menu.autoenablesItems = false
+            menu.appearance = self.configuration.themeAppearance
             if let currentFolder {
                 let parent = URL(fileURLWithPath: currentFolder).deletingLastPathComponent().path
                 if parent != currentFolder {
-                    self.addPath(parent, isFolder: true, title: "返回上级：\(self.folderName(parent))", to: menu)
+                    self.addPath(parent, isFolder: true, title: L10n.text("返回上级：%1$@", String(describing: self.folderName(parent))), to: menu)
                     menu.addItem(.separator())
                 }
             }
             if !recent.isEmpty {
-                let heading = NSMenuItem(title: "最近访问", action: nil, keyEquivalent: "")
+                let heading = NSMenuItem(title: L10n.text("最近访问"), action: nil, keyEquivalent: "")
                 heading.isEnabled = false; menu.addItem(heading)
                 for path in recent.prefix(3) { self.addFolder(path, among: recent, to: menu) }
                 if recent.count > 3 {
-                    let more = self.submenu("更多最近目录", in: menu)
+                    let more = self.submenu(L10n.text("更多最近目录"), in: menu)
                     for path in recent.dropFirst(3) { self.addFolder(path, among: recent, to: more) }
                 }
             }
@@ -372,25 +375,25 @@ final class FinderSearchController: NSObject, NSWindowDelegate {
             let openedPaths = tabs.map { URL(fileURLWithPath: $0.path).standardizedFileURL.path }
                 .filter { $0 != currentFolder && seen.insert($0).inserted }
             if !openedPaths.isEmpty || tabsIssue != nil {
-                let opened = self.submenu("其他已打开的目录", in: menu)
+                let opened = self.submenu(L10n.text("其他已打开的目录"), in: menu)
                 for path in openedPaths { self.addFolder(path, among: openedPaths, to: opened) }
                 if let tabsIssue {
-                    let issue = NSMenuItem(title: "无法读取已打开的目录", action: nil, keyEquivalent: "")
+                    let issue = NSMenuItem(title: L10n.text("无法读取已打开的目录"), action: nil, keyEquivalent: "")
                     issue.toolTip = tabsIssue; issue.isEnabled = false; opened.addItem(issue)
                 }
             }
             if !self.configuration.value.favorites.isEmpty {
-                let favorites = self.submenu("收藏目录", in: menu)
+                let favorites = self.submenu(L10n.text("收藏目录"), in: menu)
                 for favorite in self.configuration.value.favorites {
-                    self.addPath((favorite.path as NSString).expandingTildeInPath, isFolder: true, title: favorite.title, to: favorites)
+                    self.addPath((favorite.path as NSString).expandingTildeInPath, isFolder: true, title: favorite.displayTitle, to: favorites)
                 }
             }
             if let currentFolder {
                 if !menu.items.isEmpty { menu.addItem(.separator()) }
                 if let terminal = self.configuration.value.commands.first(where: { $0.enabled && $0.builtin == "term" }) {
-                    self.add("在此处打开终端", to: menu) { [weak self] in self?.executeCommand(terminal) }
+                    self.add(L10n.text("在此处打开终端"), to: menu) { [weak self] in self?.executeCommand(terminal) }
                 }
-                self.add("复制当前目录路径", to: menu) {
+                self.add(L10n.text("复制当前目录路径"), to: menu) {
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(currentFolder, forType: .string)
                 }
@@ -398,10 +401,10 @@ final class FinderSearchController: NSObject, NSWindowDelegate {
                     URL(fileURLWithPath: ($0.path as NSString).expandingTildeInPath).standardizedFileURL.path == currentFolder
                 }
                 if !isFavorite {
-                    self.add("收藏当前目录", to: menu) { [weak self] in
+                    self.add(L10n.text("收藏当前目录"), to: menu) { [weak self] in
                         guard let self else { return }
                         do { try self.configuration.addFavorite(path: currentFolder) }
-                        catch { self.model.reportError("无法收藏目录：\(error.localizedDescription)") }
+                        catch { self.model.reportError(L10n.text("无法收藏目录：%1$@", String(describing: error.localizedDescription))) }
                     }
                 }
             }
@@ -411,12 +414,12 @@ final class FinderSearchController: NSObject, NSWindowDelegate {
             }
             if !menu.items.isEmpty { menu.addItem(.separator()) }
             if !commands.isEmpty {
-                let submenu = self.submenu("命令", in: menu)
+                let submenu = self.submenu(L10n.text("命令"), in: menu)
                 for command in commands {
                     self.add(command.displayTitle, to: submenu) { [weak self] in self?.executeCommand(command) }
                 }
             }
-            self.add("设置…", to: menu, action: self.openSettings)
+            self.add(L10n.text("设置…"), to: menu, action: self.openSettings)
             let screenTop = NSScreen.screens.first?.frame.maxY ?? 0
             let position = point.map { NSPoint(x: $0.x, y: screenTop - $0.y) } ?? NSEvent.mouseLocation
             menu.popUp(positioning: nil, at: position, in: nil)
@@ -426,6 +429,7 @@ final class FinderSearchController: NSObject, NSWindowDelegate {
     private func submenu(_ title: String, in parent: NSMenu) -> NSMenu {
         let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
         let menu = NSMenu(title: title); menu.autoenablesItems = false
+        menu.appearance = configuration.themeAppearance
         item.submenu = menu; parent.addItem(item); return menu
     }
     private func folderName(_ path: String) -> String {

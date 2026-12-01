@@ -72,7 +72,9 @@ struct LauncherInput: NSViewRepresentable {
                 return model.enterActionMode()
             case "pageUp:", "scrollPageUp:": model.movePage(-1)
             case "pageDown:", "scrollPageDown:": model.movePage(1)
-            case "insertTab:": model.completeKeyword()
+            case "insertTab:":
+                if model.isFeatureMode, model.actionTarget == nil { return false }
+                model.completeKeyword()
             case "deleteBackward:": return model.backspaceFromEmpty()
             default: return false
             }

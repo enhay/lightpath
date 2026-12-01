@@ -10,20 +10,35 @@ struct LauncherView: View {
     var body: some View {
         VStack(spacing: 0) {
             searchRow
+            if let session = model.searchSession, model.actionTarget == nil {
+                session.statusView(error: model.errorMessage, action: model.performSearchStatusAction)
+                    .padding(.horizontal, 20)
+            }
             if !model.items.isEmpty {
                 Rectangle().fill(ThemeToken.divider.color).frame(height: 1)
                     .padding(.horizontal, 20).padding(.bottom, 8)
                 results
             } else if model.showsNoResults {
-                Text(L10n.noResults).font(.system(size: 15))
-                    .foregroundColor(ThemeToken.backgroundLabel.color)
-                    .frame(height: 35).padding(.bottom, 9)
+                if let suggestion = model.emptyResultsSuggestion {
+                    Button(action: model.activateEmptyResultsSuggestion) {
+                        HStack {
+                            Text(suggestion.title).lineLimit(1).truncationMode(.tail)
+                            Spacer(minLength: 8)
+                            Image(systemName: "return").accessibilityHidden(true)
+                        }.padding(.horizontal, 20).frame(maxWidth: .infinity).frame(height: 35)
+                            .background(ThemeToken.highlightBackground.color).contentShape(Rectangle())
+                    }.buttonStyle(.plain).font(.system(size: 15)).padding(.bottom, 9)
+                } else {
+                    Text(L10n.noResults).font(.system(size: 15))
+                        .foregroundColor(ThemeToken.backgroundLabel.color)
+                        .frame(height: 35).padding(.bottom, 9)
+                }
             }
-            if let status = model.statusMessage {
+            if !model.isFeatureMode, let status = model.statusMessage {
                 Text(status).font(.system(size: 12)).foregroundColor(ThemeToken.foregroundSecondary.color)
                     .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 20).frame(height: 36)
             }
-            if let error = model.errorMessage {
+            if !model.isFeatureMode, let error = model.errorMessage {
                 Text(error).font(.system(size: 12))
                     .foregroundColor(ThemeToken.foregroundSecondary.color)
                     .lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
@@ -81,7 +96,7 @@ struct LauncherView: View {
     @ViewBuilder private func resultRow(_ index: Int) -> some View {
         let item = model.items[index]
         let row = LauncherResultRow(item: item, selected: model.selectedIndex == index,
-            hint: model.hotkeyHint(at: index), isAction: model.actionTarget != nil)
+            hint: model.hotkeyHint(at: index), isAction: model.actionTarget != nil, decoration: model.actionTarget == nil ? model.resultDecoration(for: item) : nil)
             .overlay(LauncherRightClick { _ = model.enterActionMode(at: index) })
         if item.isPathItem, model.actionTarget == nil {
             row.onDrag { NSItemProvider(object: URL(fileURLWithPath: item.target) as NSURL) }
@@ -93,6 +108,10 @@ struct LauncherView: View {
             ScrollView(.vertical) {
                 LazyVStack(spacing: 0) {
                     ForEach(model.items.indices, id: \.self) { index in
+                        if let section = model.searchSession?.sections.first(where: { $0.startIndex == index }), model.actionTarget == nil {
+                            Text(section.title).font(.system(size: 11)).foregroundStyle(ThemeToken.foregroundSecondary.color)
+                                .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 20).frame(height: 24)
+                        }
                         resultRow(index)
                             .contentShape(Rectangle())
                             .onTapGesture { model.executeRow(index) }
@@ -103,7 +122,13 @@ struct LauncherView: View {
                                 ThemeToken.clear.color.preference(key: LauncherRowFrames.self,
                                     value: [index: geometry.frame(in: .named("launcher-results"))])
                             })
-                            .id(index)
+                            .id(model.items[index].id)
+                    }
+                }
+                .background {
+                    if let session = model.searchSession {
+                        session.scrollAnchor(ids: model.items.map(\.id), selectedID: model.selectedItem?.id, rowHeight: model.rowHeight)
+                            .frame(width: 0, height: 0)
                     }
                 }
             }
@@ -114,12 +139,13 @@ struct LauncherView: View {
                 let visible = frames.filter { $0.value.maxY > 0 && $0.value.minY < model.listHeight }.map(\.key)
                 model.setVisibleIndices(visible)
             }
-            .onChange(of: model.selectedIndex) { _, selection in
-                if !model.visibleIndices.contains(selection) {
-                    reader.scrollTo(selection, anchor: selection < (model.visibleIndices.first ?? 0) ? .top : .bottom)
+            .onChange(of: model.selectedItem?.id) { _, id in
+                let selection = model.selectedIndex
+                if !model.visibleIndices.contains(selection), let id {
+                    reader.scrollTo(id, anchor: selection < (model.visibleIndices.first ?? 0) ? .top : .bottom)
                 }
             }
-            .onChange(of: model.query) { _, _ in reader.scrollTo(0, anchor: .top) }
+            .onChange(of: model.query) { _, _ in if !model.isFeatureMode, let id = model.items.first?.id { reader.scrollTo(id, anchor: .top) } }
         }
     }
 }
@@ -136,6 +162,7 @@ private struct LauncherResultRow: View {
     let selected: Bool
     let hint: String
     let isAction: Bool
+    var decoration: SearchResultDecoration?
     @State private var hovered = false
 
     var body: some View {
@@ -153,6 +180,11 @@ private struct LauncherResultRow: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+            if let decoration {
+                VStack(alignment: .trailing, spacing: 2) {
+                    ForEach(decoration.labels.indices, id: \.self) { Text(decoration.labels[$0]) }
+                }.font(.system(size: 11)).foregroundStyle(ThemeToken.foregroundSecondary.color)
+            }
             Text(hint).font(.system(size: 12))
                 .lineLimit(1).fixedSize(horizontal: true, vertical: false)
                 .foregroundColor((hovered ? ThemeToken.foregroundSecondary : .foregroundHotkey).color)
@@ -236,7 +268,7 @@ struct SearchLogo: View {
             return true
         }
         image.isTemplate = true
-        image.accessibilityDescription = "轻径"
+        image.accessibilityDescription = L10n.text("轻径")
         return image
     }()
 

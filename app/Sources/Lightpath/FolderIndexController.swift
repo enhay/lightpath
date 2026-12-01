@@ -6,9 +6,10 @@ import LightpathCore
 
 @MainActor
 final class FolderIndexController: ObservableObject {
-    @Published private(set) var message = "增强索引未开启"
+    @Published private(set) var message = L10n.text("增强索引未开启")
     @Published private(set) var needsPermission = false
-    @Published private(set) var isBusy = false
+    @Published private(set) var isPreparing = false
+    private var isBusy = false
     @Published private(set) var entryCount: UInt64 = 0
     private let configuration: ConfigurationStore
     private let engine: SearchEngine
@@ -16,7 +17,12 @@ final class FolderIndexController: ObservableObject {
     private let configurationQueue = DispatchQueue(label: "dev.zhaohua.lightpath.index-configuration", qos: .utility)
     private var subscription: AnyCancellable?
     private var mountSubscription: AnyCancellable?
+    private var chatLocationsSubscription: AnyCancellable?
     private var permissionTimer: Timer?
+    private var persistenceTimer: Timer?
+    private var persistenceOperation: Task<Void, Never>?
+    private var firstUnpersistedAt: TimeInterval?
+    private var lastBatchCompletedAt: TimeInterval?
     private var stream: FSEventStreamRef?
     private var generation: UInt64 = 0
     private var coreGeneration: UInt64 = 0
@@ -38,12 +44,17 @@ final class FolderIndexController: ObservableObject {
             // Configuration's publisher fires before its stored value changes.
             DispatchQueue.main.async { self?.configure(value.fileSearch) }
         }
+        chatLocationsSubscription = NotificationCenter.default.publisher(for: ChatFileLocationDiscovery.didChange)
+            .receive(on: DispatchQueue.main).sink { [weak self] _ in
+                guard let self else { return }
+                self.configure(self.configuration.value.fileSearch)
+            }
         mountSubscription = NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didMountNotification)
             .receive(on: DispatchQueue.main).sink { [weak self] notification in
                 guard let self, self.configuration.value.fileSearch.enhancedIndexEnabled,
                       let volume = notification.userInfo?[NSWorkspace.volumeURLUserInfoKey] as? URL else { return }
                 let path = volume.standardizedFileURL.path
-                let containsRoot = self.configuration.value.fileSearch.enhancedIndexDirectories.contains {
+                let containsRoot = self.configuration.value.fileSearch.includingChatFiles.enhancedIndexDirectories.contains {
                     let root = URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath).standardizedFileURL.path
                     return root == path || root.hasPrefix(path + "/")
                 }
@@ -53,10 +64,17 @@ final class FolderIndexController: ObservableObject {
     }
 
     func stop() {
+        persistenceTimer?.invalidate(); persistenceTimer = nil
+        persistenceOperation?.cancel(); persistenceOperation = nil
+        // The core's try-lock also covers work still running after Task cancellation.
+        do { _ = try engine.flushFolderIndex(generation: coreGeneration, waitForWriter: false) }
+        catch { NSLog("LessFinder: index shutdown flush failed: %@", error.localizedDescription) }
         stopped = true
+        isPreparing = false
         generation += 1
         subscription?.cancel(); subscription = nil
         mountSubscription?.cancel(); mountSubscription = nil
+        chatLocationsSubscription?.cancel(); chatLocationsSubscription = nil
         operation?.cancel(); operation = nil
         permissionTimer?.invalidate(); permissionTimer = nil
         stopStream()
@@ -65,31 +83,35 @@ final class FolderIndexController: ObservableObject {
 
     func rebuild() throws {
         guard configuration.value.fileSearch.enhancedIndexEnabled else {
-            throw Self.failure("请先在菜单中开启增强索引")
+            throw Self.failure(L10n.text("请先在菜单中开启增强索引"))
         }
         guard Self.hasFullDiskAccess() else {
             showPermission()
-            throw Self.failure("增强索引需要完全磁盘访问权限")
+            throw Self.failure(L10n.text("增强索引需要完全磁盘访问权限"))
         }
-        guard !isBusy else { throw Self.failure("索引正在更新，请稍后再试") }
+        guard !isPreparing else { throw Self.failure(L10n.text("索引正在更新，请稍后再试")) }
         configure(configuration.value.fileSearch, forceRebuild: true)
     }
 
     private func configure(_ settings: FileSearchConfiguration, forceRebuild: Bool = false) {
         guard !stopped else { return }
+        let settings = settings.includingChatFiles
         let key = (try? JSONEncoder().encode(settings)).map { String(decoding: $0, as: UTF8.self) } ?? ""
         guard forceRebuild || key != configurationKey else { return }
         configurationKey = key
         generation += 1
         let token = generation
         operation?.cancel()
+        persistenceTimer?.invalidate(); persistenceTimer = nil
+        persistenceOperation?.cancel(); persistenceOperation = nil
         stopStream()
         pending.removeAll()
         permissionTimer?.invalidate(); permissionTimer = nil
         needsPermission = settings.enhancedIndexEnabled && !Self.hasFullDiskAccess()
         let enabled = settings.enhancedIndexEnabled && !needsPermission
         isBusy = enabled
-        message = enabled ? "正在准备文件索引…" : needsPermission ? "增强索引需要完全磁盘访问权限" : "增强索引未开启"
+        isPreparing = enabled
+        message = enabled ? L10n.text("正在准备增强搜索，普通搜索仍可使用。") : needsPermission ? L10n.text("增强索引需要完全磁盘访问权限") : L10n.text("增强索引未开启")
         if needsPermission { showPermission(); watchPermission() }
         else { permissionWindow?.close() }
         let engine = engine
@@ -112,10 +134,15 @@ final class FolderIndexController: ObservableObject {
                     }
                 }
                 guard self.generation == token, !Task.isCancelled else { return }
+                if self.coreGeneration != status.generation {
+                    self.firstUnpersistedAt = nil
+                    self.lastBatchCompletedAt = nil
+                }
                 self.coreGeneration = status.generation
                 self.entryCount = UInt64(status.entryCount)
                 guard enabled else {
                     self.isBusy = false
+                    self.isPreparing = false
                     self.publishChange()
                     return
                 }
@@ -124,22 +151,27 @@ final class FolderIndexController: ObservableObject {
                 // Watch before scanning: edits during a long first scan must be replayed afterward.
                 try self.startStream(paths: config.roots.map(\.path), since: checkpoint)
                 if rebuild {
-                    self.message = "正在建立文件索引…"
+                    self.message = L10n.text("正在建立索引，普通搜索仍可使用。")
                     let result = try await Task.detached(priority: .utility) {
                         try engine.rebuildFolderIndex(generation: status.generation, eventId: checkpoint)
                     }.value
                     guard self.generation == token, !Task.isCancelled else { return }
                     self.entryCount = UInt64(result.entryCount)
+                    self.firstUnpersistedAt = nil
+                    self.lastBatchCompletedAt = nil
                 }
                 self.isBusy = false
-                self.message = "已索引 \(self.entryCount) 个项目"
+                self.isPreparing = false
+                self.message = L10n.text("增强搜索已就绪")
                 self.publishChange()
+                self.schedulePersistence()
                 self.processPending()
             } catch {
                 guard self.generation == token, !Task.isCancelled else { return }
                 self.isBusy = false
+                self.isPreparing = false
                 self.stopStream()
-                self.message = "索引未就绪：\(error.localizedDescription)"
+                self.message = L10n.text("索引未就绪：%1$@", String(describing: error.localizedDescription))
                 self.publishChange()
             }
         }
@@ -161,12 +193,12 @@ final class FolderIndexController: ObservableObject {
         }
         let flags = FSEventStreamCreateFlags(kFSEventStreamCreateFlagFileEvents | kFSEventStreamCreateFlagWatchRoot | kFSEventStreamCreateFlagUseCFTypes)
         guard let created = FSEventStreamCreate(kCFAllocatorDefault, callback, &context, paths as CFArray, checkpoint, 0.3, flags) else {
-            throw Self.failure("无法创建文件变化监听")
+            throw Self.failure(L10n.text("无法创建文件变化监听"))
         }
         FSEventStreamSetDispatchQueue(created, .main)
         guard FSEventStreamStart(created) else {
             FSEventStreamInvalidate(created); FSEventStreamRelease(created)
-            throw Self.failure("无法启动文件变化监听")
+            throw Self.failure(L10n.text("无法启动文件变化监听"))
         }
         stream = created
     }
@@ -194,11 +226,12 @@ final class FolderIndexController: ObservableObject {
     }
 
     private func processPending() {
-        guard !isBusy, !pending.isEmpty, !stopped, stream != nil else { return }
+        guard !isBusy, persistenceOperation == nil, !pending.isEmpty, !stopped, stream != nil else { return }
         let events = pending.values.sorted { $0.eventId < $1.eventId }
         pending.removeAll()
         let token = generation, coreToken = coreGeneration, engine = engine
         isBusy = true
+        schedulePersistence()
         operation = Task { [weak self] in
             do {
                 let result = try await Task.detached(priority: .utility) {
@@ -206,19 +239,63 @@ final class FolderIndexController: ObservableObject {
                 }.value
                 guard let self, self.generation == token, !Task.isCancelled else { return }
                 self.isBusy = false
-                self.entryCount = UInt64(result.entryCount)
+                if self.entryCount != result.entryCount { self.entryCount = result.entryCount }
                 if result.needsRebuild {
                     self.configure(self.configuration.value.fileSearch, forceRebuild: true)
                     return
                 }
-                self.message = "已索引 \(self.entryCount) 个项目"
                 self.publishChange()
+                let now = ProcessInfo.processInfo.systemUptime
+                if self.firstUnpersistedAt == nil { self.firstUnpersistedAt = now }
+                self.lastBatchCompletedAt = now
+                self.schedulePersistence()
                 self.processPending()
             } catch {
                 guard let self, self.generation == token, !Task.isCancelled else { return }
                 self.isBusy = false
                 self.stopStream()
-                self.message = "索引更新失败：\(error.localizedDescription)"
+                self.message = L10n.text("索引更新失败：%1$@", String(describing: error.localizedDescription))
+                self.schedulePersistence()
+            }
+        }
+    }
+
+    private func schedulePersistence() {
+        persistenceTimer?.invalidate(); persistenceTimer = nil
+        guard !stopped, persistenceOperation == nil, let first = firstUnpersistedAt, let last = lastBatchCompletedAt else { return }
+        let deadline = isBusy ? first + 300 : min(last + 30, first + 300)
+        let delay = max(0, deadline - ProcessInfo.processInfo.systemUptime)
+        if !isBusy && delay == 0 { persist(); return }
+        let timer = Timer(timeInterval: delay, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated { self?.persist() }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        persistenceTimer = timer
+    }
+
+    private func persist() {
+        persistenceTimer = nil
+        // An active batch reschedules on completion. Waiting here avoids racing
+        // its detached task for the writer before that task has actually started.
+        guard !stopped, !isBusy, firstUnpersistedAt != nil else { return }
+        // Queue subsequent batches until the persisted snapshot is acknowledged.
+        let token = generation, coreToken = coreGeneration, engine = engine
+        persistenceOperation = Task { [weak self] in
+            do {
+                _ = try await Task.detached(priority: .utility) {
+                    try engine.flushFolderIndex(generation: coreToken, waitForWriter: true)
+                }.value
+                guard let self, self.generation == token, !Task.isCancelled else { return }
+                self.firstUnpersistedAt = nil
+                self.lastBatchCompletedAt = nil
+                self.persistenceTimer?.invalidate(); self.persistenceTimer = nil
+                self.persistenceOperation = nil
+                self.processPending()
+            } catch {
+                guard let self, self.generation == token, !Task.isCancelled else { return }
+                self.persistenceOperation = nil
+                NSLog("LessFinder: index flush failed: %@", error.localizedDescription)
+                self.processPending()
             }
         }
     }
@@ -232,12 +309,12 @@ final class FolderIndexController: ObservableObject {
             let path = URL(fileURLWithPath: (directory as NSString).expandingTildeInPath).standardizedFileURL.path
             var info = stat()
             guard lstat(path, &info) == 0, info.st_mode & S_IFMT == S_IFDIR else {
-                throw failure("索引目录不存在或不是实际目录：\(directory)")
+                throw failure(L10n.text("索引目录不存在或不是实际目录：%1$@", String(describing: directory)))
             }
             let values = try URL(fileURLWithPath: path).resourceValues(forKeys: [.volumeIsLocalKey, .volumeUUIDStringKey])
-            guard values.volumeIsLocal == true else { throw failure("增强索引仅支持本地磁盘：\(directory)") }
+            guard values.volumeIsLocal == true else { throw failure(L10n.text("增强索引仅支持本地磁盘：%1$@", String(describing: directory))) }
             guard let uuid = FSEventsCopyUUIDForDevice(info.st_dev) else {
-                throw failure("无法读取磁盘的文件变化记录标识：\(directory)")
+                throw failure(L10n.text("无法读取磁盘的文件变化记录标识：%1$@", String(describing: directory)))
             }
             let logID = CFUUIDCreateString(kCFAllocatorDefault, uuid) as String
             return FolderIndexRoot(path: path, volumeId: (values.volumeUUIDString ?? "") + ":" + logID)
@@ -257,6 +334,7 @@ final class FolderIndexController: ObservableObject {
         let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self, Self.hasFullDiskAccess() else { return }
+                ChatFileLocationDiscovery.shared.refresh()
                 self.configurationKey = ""
                 self.configure(self.configuration.value.fileSearch)
             }
@@ -269,11 +347,11 @@ final class FolderIndexController: ObservableObject {
         if permissionWindow == nil {
             let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 440, height: 180),
                                   styleMask: [.titled, .closable], backing: .buffered, defer: false)
-            window.title = "开启增强索引"
+            window.title = L10n.text("开启增强索引")
             window.isReleasedWhenClosed = false
-            let text = NSTextField(wrappingLabelWithString: "点下面的按钮，会打开“完全磁盘访问”设置，并在 Finder 中选中轻径。把轻径 拖进列表并打开开关即可。授权后自动索引配置中的目录，支持文件名拼音首字母和模糊搜索。")
+            let text = NSTextField(wrappingLabelWithString: L10n.text("点下面的按钮，会打开“完全磁盘访问”设置，并在 Finder 中选中 LessFinder。把 LessFinder 拖进列表并打开开关即可。授权后自动索引配置中的目录，支持文件名拼音首字母和模糊搜索。"))
             text.frame = NSRect(x: 24, y: 70, width: 392, height: 80)
-            let button = NSButton(title: "前往完全磁盘访问", target: self, action: #selector(openPrivacySettings))
+            let button = NSButton(title: L10n.text("前往完全磁盘访问"), target: self, action: #selector(openPrivacySettings))
             button.bezelStyle = .rounded
             button.frame = NSRect(x: 220, y: 20, width: 196, height: 32)
             window.contentView?.addSubview(text); window.contentView?.addSubview(button)

@@ -38,6 +38,26 @@ struct ShortcutBinding: Equatable, Sendable {
             || parse(text)?.isSuitableForLauncher == true
     }
 
+    /// Display the parsed binding, so aliases and modifier order have one presentation.
+    static func displayName(_ text: String) -> String {
+        if text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "doublecommand" {
+            return L10n.text("双击 ⌘")
+        }
+        guard let binding = parse(text) else { return text }
+        let flags = CGEventFlags(rawValue: binding.modifierBits)
+        let modifiers = [(CGEventFlags.maskControl, "⌃"), (.maskAlternate, "⌥"),
+                         (.maskShift, "⇧"), (.maskCommand, "⌘")]
+            .filter { flags.contains($0.0) }.map(\.1).joined()
+        let specialKeys: [UInt16: String] = [
+            49: "Space", 36: "↩", 76: "⌅", 48: "⇥", 53: "⎋", 51: "⌫", 117: "⌦",
+            123: "←", 124: "→", 125: "↓", 126: "↑", 115: "↖", 119: "↘", 116: "⇞", 121: "⇟"
+        ]
+        let key = specialKeys[binding.keyCode] ?? keys.first {
+            $0.value == binding.keyCode && ($0.key.count == 1 || $0.key.hasPrefix("f") && Int($0.key.dropFirst()) != nil)
+        }!.key.uppercased()
+        return modifiers + (key == "Space" && !modifiers.isEmpty ? " " : "") + key
+    }
+
     func matches(_ event: CGEvent) -> Bool {
         UInt16(truncatingIfNeeded: event.getIntegerValueField(.keyboardEventKeycode)) == keyCode
             && event.flags.intersection([.maskCommand, .maskControl, .maskAlternate, .maskShift]).rawValue == modifierBits

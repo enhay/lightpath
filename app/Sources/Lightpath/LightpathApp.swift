@@ -3,10 +3,9 @@ import Combine
 @preconcurrency import ApplicationServices
 import LightpathCore
 
-@main
-struct LightpathApplication {
+public struct LightpathApplication {
     @MainActor
-    static func main() {
+    public static func main() {
         let app = NSApplication.shared
         let delegate = AppDelegate()
         app.delegate = delegate
@@ -26,7 +25,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         onOpenSettings: { [weak self] in self?.openSettings() },
         onRebuildIndex: { [weak self] in
             guard let index = self?.folderIndex else {
-                throw NSError(domain: "Lightpath", code: 1, userInfo: [NSLocalizedDescriptionKey: "文件索引未就绪"])
+                throw NSError(domain: "Lightpath", code: 1, userInfo: [NSLocalizedDescriptionKey: L10n.text("文件索引未就绪")])
             }
             try index.rebuild()
         })
@@ -55,6 +54,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }()
     private let permissionWindow = PermissionWindow()
     private let settingsWindow = SettingsWindow()
+    private let welcomeWindow = WelcomeWindow()
     private var statusItem: NSStatusItem?
     private var statusAppearance: (warning: Bool, toolTip: String)?
     private var permissionTimer: Timer?
@@ -69,9 +69,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             try ConfigurationStore.importLegacyData(to: configuration.url.deletingLastPathComponent())
         } catch {
             let alert = NSAlert()
-            alert.messageText = "未能导入旧版数据"
-            alert.informativeText = error.localizedDescription + "\n旧数据未改动。解决问题后请重新打开轻径。"
-            alert.addButton(withTitle: "退出")
+            alert.messageText = L10n.text("未能导入旧版数据")
+            alert.informativeText = error.localizedDescription + L10n.text("\n旧数据未改动。解决问题后请重新打开轻径。")
+            alert.addButton(withTitle: L10n.text("退出"))
             alert.runModal()
             NSApp.terminate(nil)
             return
@@ -110,18 +110,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         settingsObserver = configuration.$value.sink { [weak self] value in
             self?.eventMonitor.configureLauncher(hotkey: value.hotkeys.launcher,
                                                  ignoreFullScreen: value.general.ignoreFullScreen)
+            self?.permissionWindow.appearance = (AppTheme(rawValue: value.general.theme) ?? .light).appearance
         }
         // Poll authorization in-process so granting AX can recreate the tap without restarting.
         let timer = Timer(timeInterval: 1, target: self,
                           selector: #selector(refreshPermissions), userInfo: nil, repeats: true)
         RunLoop.main.add(timer, forMode: .common)
         permissionTimer = timer
-        if !UserDefaults.standard.bool(forKey: "didRequestAccessibility") {
-            UserDefaults.standard.set(true, forKey: "didRequestAccessibility")
-            let prompt = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
-            _ = AXIsProcessTrustedWithOptions([prompt: true] as CFDictionary)
+        if !UserDefaults.standard.bool(forKey: "didShowWelcome") {
+            showWelcome()
+            UserDefaults.standard.set(true, forKey: "didShowWelcome")
+        } else if !AXIsProcessTrusted() || !eventMonitor.snapshot.isRunning {
+            permissionWindow.show()
         }
-        if !AXIsProcessTrusted() || !eventMonitor.snapshot.isRunning { permissionWindow.show() }
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -142,32 +143,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func configureApplicationMenu() {
         // Native text fields in settings need the standard responder-chain editing commands.
         let main = NSMenu()
-        let application = NSMenu(title: "轻径")
-        let applicationItem = NSMenuItem(title: "轻径", action: nil, keyEquivalent: "")
+        let application = NSMenu(title: L10n.text("轻径"))
+        let applicationItem = NSMenuItem(title: L10n.text("轻径"), action: nil, keyEquivalent: "")
         applicationItem.submenu = application
         main.addItem(applicationItem)
         add(L10n.openSettings, action: #selector(openSettings), to: application, key: ",")
         application.addItem(.separator())
         add(L10n.exit, action: #selector(quit), to: application, key: "q")
-        let edit = NSMenu(title: "编辑")
-        let editItem = NSMenuItem(title: "编辑", action: nil, keyEquivalent: "")
+        let edit = NSMenu(title: L10n.text("编辑"))
+        let editItem = NSMenuItem(title: L10n.text("编辑"), action: nil, keyEquivalent: "")
         editItem.submenu = edit
         main.addItem(editItem)
-        for (title, action, key) in [("撤销", "undo:", "z"), ("重做", "redo:", "Z"),
-                                     ("剪切", "cut:", "x"), ("复制", "copy:", "c"),
-                                     ("粘贴", "paste:", "v"), ("全选", "selectAll:", "a")] {
+        for (title, action, key) in [(L10n.text("撤销"), "undo:", "z"), (L10n.text("重做"), "redo:", "Z"),
+                                     (L10n.text("剪切"), "cut:", "x"), (L10n.text("复制"), "copy:", "c"),
+                                     (L10n.text("粘贴"), "paste:", "v"), (L10n.text("全选"), "selectAll:", "a")] {
             edit.addItem(withTitle: title, action: Selector(action), keyEquivalent: key)
         }
-        let window = NSMenu(title: "窗口")
-        let windowItem = NSMenuItem(title: "窗口", action: nil, keyEquivalent: "")
+        let window = NSMenu(title: L10n.text("窗口"))
+        let windowItem = NSMenuItem(title: L10n.text("窗口"), action: nil, keyEquivalent: "")
         windowItem.submenu = window
-        window.addItem(withTitle: "关闭", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        window.addItem(withTitle: L10n.text("关闭"), action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
         main.addItem(windowItem)
         NSApp.mainMenu = main
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        openSettings()
+        if welcomeWindow.isVisible { showWelcome() }
+        else { openSettings() }
         return true
     }
 
@@ -186,24 +188,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             if trusted && eventMonitor.snapshot.isRunning { permissionWindow.closeWhenReady() }
             else if wasInitialized {
                 _ = windows.dismissLauncher()
-                permissionWindow.show()
+                if !welcomeWindow.isVisible { permissionWindow.show() }
             }
         }
         permissionWindow.state.eventTapRunning = eventMonitor.snapshot.isRunning
         let warning = !trusted || !eventMonitor.snapshot.isRunning || configuration.issue != nil
         let toolTip: String
         if let issue = configuration.issue {
-            toolTip = "配置文件第 \(issue.line) 行：\(issue.message)"
+            toolTip = L10n.text("配置文件第 %1$@ 行：%2$@", String(describing: issue.line), String(describing: issue.message))
         } else {
             let hotkey = configuration.value.hotkeys.launcher
-            let hint = hotkey.lowercased() == "doublecommand" ? "双击 ⌘" : hotkey
-            toolTip = warning ? "轻径：打开菜单查看权限" : "轻径 — \(hint)"
+            let hint = ShortcutBinding.displayName(hotkey)
+            toolTip = warning ? L10n.text("轻径：打开菜单查看权限") : L10n.text("轻径 — %1$@", String(describing: hint))
         }
         // This runs every second; redraw the menu bar item only when its state changes.
         guard let button = statusItem?.button, statusAppearance?.warning != warning || statusAppearance?.toolTip != toolTip else { return }
         statusAppearance = (warning, toolTip)
         button.image = warning
-            ? NSImage(systemSymbolName: "exclamationmark.triangle", accessibilityDescription: "轻径：打开菜单查看问题")
+            ? NSImage(systemSymbolName: "exclamationmark.triangle", accessibilityDescription: L10n.text("轻径：打开菜单查看问题"))
             : SearchLogo.menuBarImage
         button.toolTip = toolTip
     }
@@ -212,7 +214,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.removeAllItems()
         menu.autoenablesItems = false
         if let issue = configuration.issue {
-            let errorItem = NSMenuItem(title: "配置文件第 \(issue.line) 行：\(issue.message)", action: nil, keyEquivalent: "")
+            let errorItem = NSMenuItem(title: L10n.text("配置文件第 %1$@ 行：%2$@", String(describing: issue.line), String(describing: issue.message)), action: nil, keyEquivalent: "")
             errorItem.isEnabled = false
             menu.addItem(errorItem)
             menu.addItem(.separator())
@@ -221,7 +223,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             enabled: AXIsProcessTrusted() && eventMonitor.snapshot.isRunning)
         add(L10n.openFileSearch, action: #selector(showFileSearch), to: menu)
         add(L10n.openSettings, action: #selector(openSettings), to: menu)
-        let enhanced = NSMenuItem(title: "增强索引", action: #selector(toggleEnhancedIndex), keyEquivalent: "")
+        let enhanced = NSMenuItem(title: L10n.text("增强索引"), action: #selector(toggleEnhancedIndex), keyEquivalent: "")
         enhanced.target = self
         enhanced.state = configuration.value.fileSearch.enhancedIndexEnabled ? .on : .off
         menu.addItem(enhanced)
@@ -230,12 +232,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             state.isEnabled = false
             menu.addItem(state)
             if folderIndex.needsPermission {
-                add("授权完全磁盘访问…", action: #selector(showIndexPermission), to: menu)
+                add(L10n.text("授权完全磁盘访问…"), action: #selector(showIndexPermission), to: menu)
             }
         }
         menu.addItem(.separator())
         add(L10n.permissions, action: #selector(showPermissions), to: menu)
-        let version = NSMenuItem(title: "轻径 \(coreVersion())", action: nil, keyEquivalent: "")
+        add(L10n.text("使用指南…"), action: #selector(showWelcome), to: menu)
+        let version = NSMenuItem(title: L10n.text("轻径 %1$@", String(describing: coreVersion())), action: nil, keyEquivalent: "")
         version.isEnabled = false
         menu.addItem(version)
         menu.addItem(.separator())
@@ -252,6 +255,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func showLauncher() { windows.showLauncher() }
     @objc private func showFileSearch() { windows.showFileSearch() }
     @objc private func showPermissions() { permissionWindow.show() }
+    @objc private func showWelcome() {
+        permissionWindow.hide()
+        _ = windows.dismissLauncher()
+        welcomeWindow.show(configuration: configuration, permissions: permissionWindow.state,
+                           openLauncher: { [weak self] in self?.showLauncher() },
+                           openFileSearch: { [weak self] in self?.showFileSearch() },
+                           openFeatureSettings: { [weak self] in self?.showFeatureSettings() })
+    }
     @objc private func showIndexPermission() { folderIndex?.showPermission() }
     @objc private func toggleEnhancedIndex() {
         do { try configuration.saveEnhancedIndexEnabled(!configuration.value.fileSearch.enhancedIndexEnabled) }
@@ -262,6 +273,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func openSettings() {
         _ = windows.dismissLauncher()
         settingsWindow.show(configuration: configuration, index: folderIndex)
+    }
+
+    private func showFeatureSettings() {
+        _ = windows.dismissLauncher()
+        settingsWindow.show(configuration: configuration, index: folderIndex, page: .feature)
     }
 
     private func executionContext() async -> ExecutionContext {

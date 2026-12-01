@@ -8,17 +8,19 @@ case "${1:-}" in
     --build-only) INSTALL=false ;;
     *) echo "用法：$0 [--build-only]" >&2; exit 1 ;;
 esac
-IDENTITY_NAME="${SIGNING_IDENTITY:-Lightpath Local Signing}"
 TARGET="aarch64-apple-darwin"
-export MACOSX_DEPLOYMENT_TARGET=27.0
+export MACOSX_DEPLOYMENT_TARGET=26.0
+# Keep the minimum in Cargo's artifact fingerprint; the environment alone can reuse
+# dependency objects previously compiled for a newer macOS release.
+export RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }-C link-arg=-mmacosx-version-min=$MACOSX_DEPLOYMENT_TARGET"
 export PATH="$HOME/.cargo/bin:$PATH"
 
 if [[ "$(uname -s)" != Darwin || "$(uname -m)" != arm64 ]]; then
     echo "仅支持 Apple 芯片的 macOS。" >&2
     exit 1
 fi
-if [[ "$(sw_vers -productVersion | cut -d . -f 1)" -lt 27 ]]; then
-    echo "需要 macOS 27 或更高版本。" >&2
+if [[ "$(sw_vers -productVersion | cut -d . -f 1)" -lt 26 ]]; then
+    echo "需要 macOS 26 或更高版本。" >&2
     exit 1
 fi
 if [[ -z "${DEVELOPER_DIR:-}" && -d /Applications/Xcode.app/Contents/Developer ]]; then
@@ -26,12 +28,7 @@ if [[ -z "${DEVELOPER_DIR:-}" && -d /Applications/Xcode.app/Contents/Developer ]
 fi
 command -v cargo >/dev/null || { echo "请先按 docs/runbooks/local-signing.md 安装 Rust。" >&2; exit 1; }
 
-IDENTITIES="$(security find-identity -v -p codesigning | awk -F '"' -v name="$IDENTITY_NAME" '$2 == name { print $1 }' | awk '{ print $2 }')"
-IDENTITY_COUNT="$(printf '%s\n' "$IDENTITIES" | awk 'NF { count++ } END { print count+0 }')"
-if [[ "$IDENTITY_COUNT" != 1 ]]; then
-    echo "需要唯一有效的 $IDENTITY_NAME 签名身份，当前数量：$IDENTITY_COUNT。参见 docs/runbooks/local-signing.md。" >&2
-    exit 1
-fi
+source "$ROOT/scripts/signing-identity.sh"
 
 mkdir -p "$ROOT/build/bindings" "$ROOT/app/Sources/LightpathCore" "$ROOT/app/Sources/LightpathCoreFFI"
 cd "$ROOT/core"
@@ -44,18 +41,30 @@ cp "$ROOT/build/bindings/LightpathCore.swift" "$ROOT/app/Sources/LightpathCore/L
 cp "$ROOT/build/bindings/LightpathCoreFFI.h" "$ROOT/app/Sources/LightpathCoreFFI/LightpathCoreFFI.h"
 
 cd "$ROOT/app"
-swift build -c release --arch arm64
+# swiftc links through clang with --sysroot, which records the deployment target as the SDK version.
+# -isysroot records the real SDK, so newer macOS releases keep applying their current system behavior.
+swift build -c release --arch arm64 \
+    -Xswiftc -Xclang-linker -Xswiftc -isysroot -Xswiftc -Xclang-linker -Xswiftc "$(xcrun --show-sdk-path)"
 BIN_DIR="$(swift build -c release --arch arm64 --show-bin-path)"
-APP="$ROOT/build/Lightpath.app"
+APP="$ROOT/build/LessFinder.app"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-cp "$BIN_DIR/Lightpath" "$APP/Contents/MacOS/Lightpath"
+rm -rf "$APP/Contents/Resources/Lightpath_Lightpath.bundle" "$APP/Contents/Resources/Lightpath_LightpathAI.bundle"
+cp "$BIN_DIR/LessFinder" "$APP/Contents/MacOS/LessFinder"
+ditto "$BIN_DIR/Lightpath_LightpathKit.bundle" "$APP/Contents/Resources/Lightpath_LightpathKit.bundle"
+if [[ -d "$ROOT/app/AI" ]]; then
+    ditto "$BIN_DIR/Lightpath_LightpathAI.bundle" "$APP/Contents/Resources/Lightpath_LightpathAI.bundle"
+fi
+for LANGUAGE in en zh-Hans zh-Hant; do
+    mkdir -p "$APP/Contents/Resources/$LANGUAGE.lproj"
+    cp "$ROOT/app/Resources/$LANGUAGE.lproj/InfoPlist.strings" "$APP/Contents/Resources/$LANGUAGE.lproj/InfoPlist.strings"
+done
 cp "$ROOT/LICENSE" "$APP/Contents/Resources/LICENSE.txt"
 cp "$ROOT/app/Resources/ThirdPartyNotices.txt" "$APP/Contents/Resources/ThirdPartyNotices.txt"
 # Compiles the Icon Composer document into Assets.car (Liquid Glass) plus a fallback Lightpath.icns.
 # actool exits 0 even when it produces nothing, so the output is checked explicitly.
 rm -f "$APP/Contents/Resources/Assets.car" "$APP/Contents/Resources/Lightpath.icns"
 xcrun actool "$ROOT/app/Resources/Lightpath.icon" --compile "$APP/Contents/Resources" \
-    --platform macosx --minimum-deployment-target 27.0 --app-icon Lightpath \
+    --platform macosx --minimum-deployment-target 26.0 --app-icon Lightpath \
     --output-partial-info-plist "$ROOT/build/icon-info.plist" >/dev/null
 [[ -s "$APP/Contents/Resources/Assets.car" ]] || { echo "应用图标编译失败：未生成 Assets.car。" >&2; exit 1; }
 cat > "$APP/Contents/Info.plist" <<'PLIST'
@@ -63,28 +72,29 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
     <key>CFBundleIdentifier</key><string>dev.zhaohua.lightpath</string>
-    <key>CFBundleName</key><string>Lightpath</string>
-    <key>CFBundleDisplayName</key><string>轻径</string>
-    <key>CFBundleExecutable</key><string>Lightpath</string>
+    <key>CFBundleName</key><string>LessFinder</string>
+    <key>CFBundleDisplayName</key><string>LessFinder</string>
+    <key>CFBundleDevelopmentRegion</key><string>en</string>
+    <key>CFBundleExecutable</key><string>LessFinder</string>
     <key>CFBundleIconFile</key><string>Lightpath</string>
     <key>CFBundleIconName</key><string>Lightpath</string>
     <key>CFBundlePackageType</key><string>APPL</string>
-    <key>CFBundleShortVersionString</key><string>0.1.0</string>
-    <key>CFBundleVersion</key><string>1</string>
-    <key>CFBundleLocalizations</key><array><string>zh-Hans</string><string>en</string></array>
-    <key>LSMinimumSystemVersion</key><string>27.0</string>
+    <key>CFBundleShortVersionString</key><string>0.1.1</string>
+    <key>CFBundleVersion</key><string>2</string>
+    <key>CFBundleLocalizations</key><array><string>en</string><string>zh-Hans</string><string>zh-Hant</string></array>
+    <key>LSMinimumSystemVersion</key><string>26.0</string>
     <key>LSArchitecturePriority</key><array><string>arm64</string></array>
     <key>LSUIElement</key><true/>
     <key>NSHighResolutionCapable</key><true/>
-    <key>NSAppleEventsUsageDescription</key><string>轻径需要读取 Finder 的文件夹并切换文件位置；关机和重启命令需要控制 System Events。</string>
+    <key>NSAppleEventsUsageDescription</key><string>LessFinder needs to read Finder folders and navigate to files. Shut down and restart commands need to control System Events.</string>
 </dict></plist>
 PLIST
 plutil -lint "$APP/Contents/Info.plist"
 if [[ "$IDENTITY_NAME" == "Developer ID Application:"* ]]; then
-    codesign --force --sign "$IDENTITIES" --options runtime --timestamp \
+    codesign --force --sign "$IDENTITY_HASH" --options runtime --timestamp \
         --entitlements "$ROOT/app/Resources/Lightpath.entitlements" "$APP"
 else
-    codesign --force --sign "$IDENTITIES" --timestamp=none "$APP"
+    codesign --force --sign "$IDENTITY_HASH" --timestamp=none "$APP"
 fi
 codesign --verify --strict --verbose=2 "$APP"
 
@@ -92,16 +102,18 @@ if [[ "$INSTALL" == false ]]; then
     echo "构建完成：$APP"
     exit 0
 fi
-if pgrep -x Lightpath >/dev/null; then
-    echo "请先从菜单栏退出 Lightpath，再运行安装。构建结果：$APP" >&2
+if pgrep -x LessFinder >/dev/null || pgrep -x Lightpath >/dev/null; then
+    echo "请先从菜单栏退出轻径（LessFinder 或旧版 Lightpath），再运行安装。构建结果：$APP" >&2
     exit 1
 fi
-INSTALL_PATH="$HOME/Applications/Lightpath.app"
+INSTALL_PATH="$HOME/Applications/LessFinder.app"
 mkdir -p "$HOME/Applications"
+# ditto merges directories, so remove bundles retired by a build-variant switch.
+rm -rf "$INSTALL_PATH/Contents/Resources/Lightpath_Lightpath.bundle" "$INSTALL_PATH/Contents/Resources/Lightpath_LightpathAI.bundle"
 ditto "$APP" "$INSTALL_PATH"
 codesign --verify --strict --verbose=2 "$INSTALL_PATH"
 # ditto keeps the bundle's old mtime, so LaunchServices would keep serving a cached (possibly blank) icon.
 touch "$INSTALL_PATH"
 /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$INSTALL_PATH"
 echo "已安装：$INSTALL_PATH"
-echo '请通过 open "$HOME/Applications/Lightpath.app" 启动，使系统权限归属 Lightpath。'
+echo '请通过 open "$HOME/Applications/LessFinder.app" 启动，使系统权限归属 LessFinder。'

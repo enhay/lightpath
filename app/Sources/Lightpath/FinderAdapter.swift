@@ -27,8 +27,10 @@ final class FinderAdapter: FileWindowAdapter, @unchecked Sendable {
         // This runs after every click and key release in Finder. A full window scan costs about 150 ms of
         // Finder's main thread, so the focus chain and the previous list are tried first.
         guard let window = PlatformProbeSupport.element(app, kAXFocusedWindowAttribute),
-              OpenSavePanelAdapter.string(window, kAXIdentifierAttribute) == "FinderWindow",
-              let report = try? await readReport(),
+              OpenSavePanelAdapter.string(window, kAXIdentifierAttribute) == "FinderWindow" else { return nil }
+        // Without a known list the first read is rare enough to keep its selection.
+        let withSelection = (focusedFileList(app, window: window) ?? previous?.fileList).map(selectionIsReadable) ?? true
+        guard let report = try? await readReport(withSelection: withSelection),
               let windowID = report.split(separator: "\0").first.flatMap({ Int($0) }),
               let list = focusedFileList(app, window: window)
                 ?? reusableFileList(previous, window: window, windowID: windowID)
@@ -69,12 +71,52 @@ final class FinderAdapter: FileWindowAdapter, @unchecked Sendable {
     }
 
     func readLocation() async -> FinderLocation? {
-        guard isActive(), let report = try? await Self.readReport(windowID: windowID) else { return nil }
+        guard isActive(), let report = try? await Self.readReport(windowID: windowID, withSelection: Self.selectionIsReadable(fileList)) else { return nil }
         return location(from: report)
     }
 
-    private static func readReport(windowID: Int? = nil) async throws -> String {
+    // Finder resolves a selection one item at a time, about 20 ms each, and the script queue is serial:
+    // 3000 selected files hold every other Finder and dialog read for a minute.
+    private static let selectionReadLimit = 20
+
+    private static func selectionCount(_ list: AXUIElement) -> Int? {
+        func count(_ element: AXUIElement, _ attribute: String) -> Int? {
+            var n = 0
+            return AXUIElementGetAttributeValueCount(element, attribute as CFString, &n) == .success ? n : nil
+        }
+        switch OpenSavePanelAdapter.string(list, kAXRoleAttribute) {
+        case kAXOutlineRole: return count(list, kAXSelectedRowsAttribute)
+        // Every column lists its own selection; the widest one is the item selection.
+        case kAXBrowserRole: return OpenSavePanelAdapter.columnLists(list).compactMap { count($0, kAXSelectedChildrenAttribute) }.max() ?? 0
+        // Icon and gallery views only realize the items on screen, which still exceeds the limit for a large selection.
+        default: return count(list, kAXSelectedChildrenAttribute)
+        }
+    }
+
+    // An unreadable count counts as too large, so the stall can never come back through a failed read.
+    private static func selectionIsReadable(_ list: AXUIElement) -> Bool {
+        selectionCount(list).map { $0 <= selectionReadLimit } ?? false
+    }
+
+    static func frontSelectionIsReadable(pid: pid_t) -> Bool {
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, 0.2)
+        guard let window = PlatformProbeSupport.element(app, kAXFocusedWindowAttribute),
+              let list = focusedFileList(app, window: window)
+                ?? OpenSavePanelAdapter.nodes(window, limit: 180, descendIntoFiles: false).first(where: FocusTracker.isFileListContainer)
+        else { return false }
+        return selectionIsReadable(list)
+    }
+
+    private static func readReport(windowID: Int? = nil, withSelection: Bool = true) async throws -> String {
         let check = windowID.map { "if (id of w) is not \($0) then error \"Finder window changed\"" } ?? ""
+        let selection = withSelection ? """
+            repeat with selectedItem in (get selection)
+                try
+                    set report to report & (POSIX path of (selectedItem as alias)) & (ASCII character 0)
+                end try
+            end repeat
+        """ : ""
         return try await runScript("""
         tell application "Finder"
             set w to front Finder window
@@ -84,11 +126,7 @@ final class FinderAdapter: FileWindowAdapter, @unchecked Sendable {
                 set folderPath to POSIX path of (target of w as alias)
             end try
             set report to (id of w as text) & (ASCII character 0) & folderPath & (ASCII character 0)
-            repeat with selectedItem in (get selection)
-                try
-                    set report to report & (POSIX path of (selectedItem as alias)) & (ASCII character 0)
-                end try
-            end repeat
+            \(selection)
             return report
         end tell
         """)
@@ -179,15 +217,15 @@ final class FinderAdapter: FileWindowAdapter, @unchecked Sendable {
 
     func openFile(_ path: String) async throws {
         try Task.checkCancellation()
-        guard path.hasPrefix("/"), FileManager.default.fileExists(atPath: path) else { throw ItemExecutionError(message: "文件已不存在") }
+        guard path.hasPrefix("/"), FileManager.default.fileExists(atPath: path) else { throw ItemExecutionError(message: L10n.text("文件已不存在")) }
         let active = await Task.detached { self.isActive() }.value
         try Task.checkCancellation()
-        guard active else { throw ItemExecutionError(message: "Finder 窗口已变化，未打开文件") }
+        guard active else { throw ItemExecutionError(message: L10n.text("Finder 窗口已变化，未打开文件")) }
         guard try await MainActor.run(body: {
             try Task.checkCancellation()
             return NSWorkspace.shared.open(URL(fileURLWithPath: path))
         }) else {
-            throw ItemExecutionError(message: "系统未能打开文件")
+            throw ItemExecutionError(message: L10n.text("系统未能打开文件"))
         }
     }
 
@@ -199,10 +237,10 @@ final class FinderAdapter: FileWindowAdapter, @unchecked Sendable {
         let operation = Task.detached {
             var directory: ObjCBool = false
             guard path.hasPrefix("/"), FileManager.default.fileExists(atPath: path, isDirectory: &directory), directory.boolValue else {
-                throw ItemExecutionError(message: "目标文件夹已不存在")
+                throw ItemExecutionError(message: L10n.text("目标文件夹已不存在"))
             }
             try Task.checkCancellation()
-            guard self.isActive() else { throw ItemExecutionError(message: "Finder 窗口已变化，未跳转") }
+            guard self.isActive() else { throw ItemExecutionError(message: L10n.text("Finder 窗口已变化，未跳转")) }
             let selection = file.map { "set selection to {POSIX file \(PlatformProbeSupport.quoted($0)) as alias}" } ?? ""
             let script = """
             tell application "Finder"
@@ -221,10 +259,10 @@ final class FinderAdapter: FileWindowAdapter, @unchecked Sendable {
             try Task.checkCancellation()
             let actual = try await Self.runScript(script).split(separator: "\0").map { URL(fileURLWithPath: String($0)).standardizedFileURL.path }
             guard actual.first == URL(fileURLWithPath: path).resolvingSymlinksInPath().path else {
-                throw ItemExecutionError(message: "Finder 未返回目标文件夹")
+                throw ItemExecutionError(message: L10n.text("Finder 未返回目标文件夹"))
             }
             if let file, !actual.dropFirst().contains(URL(fileURLWithPath: file).resolvingSymlinksInPath().path) {
-                throw ItemExecutionError(message: "Finder 未选中目标文件")
+                throw ItemExecutionError(message: L10n.text("Finder 未选中目标文件"))
             }
         }
         try await withTaskCancellationHandler(operation: { try await operation.value }, onCancel: { operation.cancel() })

@@ -16,6 +16,7 @@ final class PreviewModel: ObservableObject {
     @Published private(set) var created: Date?
     @Published private(set) var modified: Date?
     @Published private(set) var errorMessage: String?
+    @Published var featureDetails: AnyView?
     private var generation = 0
     private var request: QLThumbnailGenerator.Request?
     private var metadataTask: Task<Void, Never>?
@@ -52,7 +53,7 @@ final class PreviewModel: ObservableObject {
                 self.modified = metadata.modified
             } catch {
                 guard let self, !Task.isCancelled, self.generation == current else { return }
-                self.errorMessage = "无法读取文件属性：\(error.localizedDescription)"
+                self.errorMessage = L10n.text("无法读取文件属性：%1$@", String(describing: error.localizedDescription))
             }
         }
         guard generatesThumbnails else { return }
@@ -70,13 +71,14 @@ final class PreviewModel: ObservableObject {
     }
 
     func clear() {
-        guard item != nil || request != nil || metadataTask != nil else { return }
+        guard item != nil || request != nil || metadataTask != nil || featureDetails != nil else { return }
         generation += 1
         if let request { QLThumbnailGenerator.shared.cancel(request) }
         request = nil
         metadataTask?.cancel()
         metadataTask = nil
         item = nil
+        featureDetails = nil
         image = nil
         fileSize = nil
         created = nil
@@ -118,6 +120,7 @@ struct PreviewContent: View {
                             attribute(L10n.created, model.created.map(Self.dateText) ?? "—")
                             attribute(L10n.modified, model.modified.map(Self.dateText) ?? "—")
                         }.font(.system(size: 12))
+                        if let details = model.featureDetails { details.foregroundStyle(ThemeToken.previewSecondary.color).padding(.top, 8) }
                         if let error = model.errorMessage {
                             Text(error).font(.system(size: 12)).foregroundColor(ThemeToken.previewSecondary.color)
                                 .padding(.top, 8)
@@ -133,6 +136,8 @@ struct PreviewContent: View {
                             .foregroundColor(ThemeToken.previewSecondary.color)
                     }.padding(24).frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
+            } else if let details = model.featureDetails {
+                ScrollView { details.foregroundStyle(ThemeToken.previewSecondary.color).padding(24) }
             }
         }
         .frame(width: 300)

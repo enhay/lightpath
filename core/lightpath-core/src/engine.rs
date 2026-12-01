@@ -1,6 +1,6 @@
 use crate::folder_index::FolderIndex;
 use crate::{FolderIndexConfig, FolderIndexEvent, FolderIndexStatus};
-use crate::files::{file_item, merge_candidate, normalize_path, FileConfig, IndexedMatch};
+use crate::files::{file_item, merge_candidate, normalize_path, within, FileConfig, IndexedMatch};
 use crate::history::{Execution, History, PathHistory};
 use crate::matcher::fuzzy_match;
 use crate::{FileSearchOptions, FileSearchSort, FileSearchRow, FileSearchResults, AppEntry, Candidate, HistoryKey, KeywordEntry, PathHistoryEntry, Results, SearchConfig, SearchContext, SearchError, SearchItem, SearchItemKind};
@@ -8,6 +8,9 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
+
+// Spotlight time grows with the number of scopes; 716 scopes once took 154 seconds on the development machine.
+const MAX_SPOTLIGHT_BRANCH_ROOTS: usize = 40;
 
 #[derive(Clone)]
 struct Session {
@@ -20,6 +23,8 @@ struct Session {
     cancelled: Arc<AtomicBool>,
     file_options: Option<FileSearchOptions>,
     indexed_matches: HashMap<String, IndexedMatch>,
+    /// Folders the user recently opened through the app, most recent first; structured queries rank files in them higher.
+    recent_folders: Vec<String>,
 }
 
 struct State {
@@ -96,7 +101,29 @@ impl SearchEngine {
     }
 
     pub fn search_files(&self, session: u64, query_id: u64, query: String, options: FileSearchOptions) {
+        // The compatibility entry has no error return: invalid structured options execute nothing.
+        // AI callers use search_files_with_criteria to receive the validation error.
+        let mut options = options;
+        if let Some(criteria) = options.criteria.take() {
+            if !query.is_empty() || options.filter_keyword.is_some() || options.modified_within_days.is_some() { return; }
+            let Ok(criteria) = criteria.validated() else { return; };
+            options.criteria = Some(criteria);
+        }
         self.search_request(session, query_id, query, SearchContext::FileSearch, Some(options));
+    }
+
+    pub fn search_files_with_criteria(&self, session: u64, query_id: u64, criteria: crate::FileSearchCriteria) -> Result<(), SearchError> {
+        let criteria = criteria.validated()?;
+        self.search_request(session, query_id, String::new(), SearchContext::FileSearch,
+            Some(FileSearchOptions { criteria: Some(criteria), ..FileSearchOptions::default() }));
+        Ok(())
+    }
+
+    pub fn get_spotlight_directories(&self, session: u64, query_id: u64) -> Vec<String> {
+        let state = self.state.lock().expect("search state");
+        state.sessions.get(&session).filter(|request| request.query_id == Some(query_id) && !request.cancelled.load(Ordering::Acquire))
+            .and_then(|request| request.file_options.as_ref()).and_then(|options| options.criteria.as_ref())
+            .map(|criteria| criteria.directories.clone()).unwrap_or_default()
     }
 
     pub fn get_file_search_results(&self, session: u64, query_id: u64, offset: u32, limit: u32) -> FileSearchResults {
@@ -104,8 +131,16 @@ impl SearchEngine {
         let Some(request) = state.sessions.get(&session).filter(|request| request.query_id == Some(query_id) && !request.cancelled.load(Ordering::Acquire)) else {
             return FileSearchResults { query_id, rows: Vec::new(), total: 0 };
         };
-        let rows = request.results.iter().skip(offset as usize).take(limit as usize).map(|item| FileSearchRow {
-            modified_at: request.candidates.get(&item.target).and_then(|candidate| candidate.modified_at), item: item.clone(),
+        let criteria = request.file_options.as_ref().and_then(|options| options.criteria.as_ref());
+        let rows = request.results.iter().skip(offset as usize).take(limit as usize).map(|item| {
+            let candidate = request.candidates.get(&item.target);
+            FileSearchRow { item: item.clone(),
+                modified_at: candidate.and_then(|candidate| candidate.modified_at),
+                added_at: candidate.and_then(|candidate| candidate.added_at),
+                created_at: candidate.and_then(|candidate| candidate.created_at),
+                size_bytes: candidate.and_then(|candidate| candidate.size_bytes),
+                source_matched: candidate.is_some_and(|candidate| criteria.is_some_and(|criteria| criteria.source_matches(candidate))),
+            }
         }).collect();
         FileSearchResults { query_id, rows, total: request.total }
     }
@@ -115,6 +150,48 @@ impl SearchEngine {
         let request = state.sessions.get(&session).filter(|request| request.query_id == Some(query_id) && !request.cancelled.load(Ordering::Acquire))?;
         state.files.spotlight_query(&state.files.prepare(&effective_query(request)), request.file_options.as_ref(),
             matches!(request.context, SearchContext::FileSearch))
+    }
+
+    /// Spotlight query for folders whose names satisfy a concept; their contents are searched with `spotlight_branches`.
+    pub fn get_spotlight_directory_query(&self, session: u64, query_id: u64) -> Option<String> {
+        let state = self.state.lock().expect("search state");
+        state.sessions.get(&session).filter(|request| request.query_id == Some(query_id) && !request.cancelled.load(Ordering::Acquire))
+            .and_then(|request| request.file_options.as_ref()).and_then(|options| options.criteria.as_ref())
+            .and_then(|criteria| criteria.directory_query())
+    }
+
+    /// Chooses which discovered folders to search inside. Each Spotlight scope costs time, so ignored and uncommon
+    /// locations are dropped, nested folders collapse into their outermost match, and at most
+    /// `MAX_SPOTLIGHT_BRANCH_ROOTS` folders are kept, most recently modified first.
+    pub fn spotlight_branches(&self, session: u64, query_id: u64, folders: Vec<Candidate>) -> Vec<crate::FileSearchSpotlightBranch> {
+        let state = self.state.lock().expect("search state");
+        let Some(criteria) = state.sessions.get(&session).filter(|request| request.query_id == Some(query_id) && !request.cancelled.load(Ordering::Acquire))
+            .and_then(|request| request.file_options.as_ref()).and_then(|options| options.criteria.as_ref()) else { return Vec::new(); };
+        let mut folders: Vec<_> = folders.into_iter().filter(|folder| folder.is_folder).filter_map(|mut folder| {
+            folder.path = normalize_path(&folder.path)?;
+            let level = state.files.priority(&folder);
+            let allowed = !matches!(level, crate::PriorityLevel::Ignore | crate::PriorityLevel::NoIndex | crate::PriorityLevel::Low)
+                || state.files.explicitly_includes_uncommon(&folder, criteria);
+            (allowed && (criteria.directories.is_empty() || criteria.directories.iter().any(|root| within(&folder.path, root)))).then_some(folder)
+        }).collect();
+        folders.sort_by(|left, right| right.modified_at.cmp(&left.modified_at).then_with(|| left.path.cmp(&right.path)));
+        let mut roots: Vec<String> = Vec::new();
+        for folder in folders {
+            if roots.len() == MAX_SPOTLIGHT_BRANCH_ROOTS { break; }
+            if roots.iter().any(|root| within(&folder.path, root)) { continue; }
+            roots.retain(|root| !within(root, &folder.path));
+            roots.push(folder.path);
+        }
+        let mut branches: Vec<crate::FileSearchSpotlightBranch> = Vec::new();
+        for root in roots {
+            let expression = criteria.scoped_expression(&root);
+            if expression.is_empty() { continue; }
+            match branches.iter_mut().find(|branch| branch.expression == expression) {
+                Some(branch) => branch.directories.push(root),
+                None => branches.push(crate::FileSearchSpotlightBranch { expression, directories: vec![root] }),
+            }
+        }
+        branches
     }
 
     pub fn ingest_candidates(&self, session: u64, query_id: u64, items: Vec<Candidate>) {
@@ -191,6 +268,11 @@ impl SearchEngine {
         self.folder_index.apply(generation, events)
     }
 
+    /// Returns false only when a non-waiting shutdown flush finds the writer busy.
+    pub fn flush_folder_index(&self, generation: u64, wait_for_writer: bool) -> Result<bool, SearchError> {
+        self.folder_index.flush(generation, wait_for_writer)
+    }
+
     pub fn folder_index_status(&self) -> FolderIndexStatus { self.folder_index.status() }
 
     pub fn record_execution(&self, key: HistoryKey, used_query: String, parameters: Option<String>) -> Result<(), SearchError> {
@@ -207,7 +289,7 @@ impl SearchEngine {
         state.path_history.entries.iter()
             .filter(|entry| {
                 let candidate = Candidate { path: entry.path.clone(), name: std::path::Path::new(&entry.path).file_name().and_then(|name| name.to_str()).unwrap_or("/").to_owned(),
-                    is_folder: entry.is_folder, content_types: Vec::new(), modified_at: None, last_used_at: None, use_count: 0 };
+                    is_folder: entry.is_folder, content_types: Vec::new(), modified_at: None, last_used_at: None, use_count: 0 , ..Default::default() };
                 !matches!(state.files.priority(&candidate), crate::PriorityLevel::Ignore | crate::PriorityLevel::NoIndex)
             })
             .filter(|entry| source_app.as_ref().is_none_or(|source| source == &entry.source_app))
@@ -236,14 +318,28 @@ impl SearchEngine {
             (request, state.sources(), state.path_history.entries.clone(), previous)
         };
         drop(previous);
+        for visit in &path_history {
+            let folder = if visit.is_folder { visit.path.clone() } else {
+                std::path::Path::new(&visit.path).parent().and_then(|parent| parent.to_str()).unwrap_or("/").to_owned()
+            };
+            if folder != "/" && !request.recent_folders.contains(&folder) { request.recent_folders.push(folder); }
+            if request.recent_folders.len() == 200 { break; }
+        }
         for visit in path_history {
             // Visits outlive their files; only existing paths can be recalled as search results.
             if !std::path::Path::new(&visit.path).exists() { continue; }
             let name = std::path::Path::new(&visit.path).file_name().and_then(|name| name.to_str()).unwrap_or("/").to_owned();
-            request.candidates.insert(visit.path.clone(), Candidate {
-                path: visit.path, name, is_folder: visit.is_folder, content_types: Vec::new(),
+            let mut candidate = Candidate {
+                path: visit.path.clone(), name, is_folder: visit.is_folder, content_types: Vec::new(),
                 modified_at: None, last_used_at: Some((visit.visited_at / 1_000_000_000) as i64), use_count: 0,
-            });
+                ..Default::default()
+            };
+            if let Some(criteria) = request.file_options.as_ref().and_then(|options| options.criteria.as_ref()) {
+                if criteria.accepts_base(&candidate) && !matches!(sources.files.priority(&candidate), crate::PriorityLevel::Ignore | crate::PriorityLevel::NoIndex) {
+                    crate::file_metadata::enrich(&mut candidate, criteria);
+                }
+            }
+            request.candidates.insert(visit.path, candidate);
         }
         update_results(&sources, &mut request);
         self.publish_request(session, request);
@@ -282,7 +378,8 @@ impl SearchEngine {
 impl Session {
     fn empty() -> Self {
         Self { query_id: None, results: Vec::new(), total: 0, query: String::new(), context: SearchContext::Launcher,
-            candidates: HashMap::new(), cancelled: Arc::new(AtomicBool::new(false)), file_options: None, indexed_matches: HashMap::new() }
+            candidates: HashMap::new(), cancelled: Arc::new(AtomicBool::new(false)), file_options: None, indexed_matches: HashMap::new(),
+            recent_folders: Vec::new() }
     }
 }
 
@@ -316,13 +413,40 @@ fn collect_ranked(state: &SearchSources, request: &Session) -> Vec<RankedItem> {
         if options.and_then(|options| options.modified_within_days).is_some_and(|days| {
             !candidate.modified_at.is_some_and(|time| time >= now.saturating_sub(i64::from(days) * 86400))
         }) { continue; }
-        let hide_low = options.is_some_and(|options| !options.include_uncommon);
+        let criteria = options.and_then(|options| options.criteria.as_ref());
+        if criteria.is_some_and(|criteria| !criteria.accepts(candidate)) { continue; }
+        let hide_low = options.is_some_and(|options| !options.include_uncommon)
+            && !criteria.is_some_and(|criteria| state.files.explicitly_includes_uncommon(candidate, criteria));
         let matched = if let Some(indexed) = request.indexed_matches.get(&candidate.path) {
             state.files.matched_indexed(candidate, &parsed, now, hide_low, indexed)
         } else { state.files.matched(candidate, &parsed, now, hide_low) };
-        if let Some(matched) = matched {
+        if let Some(mut matched) = matched {
+            if let Some(criteria) = criteria {
+                if matched.low && state.files.explicitly_includes_uncommon(candidate, criteria) {
+                    // The user is looking in this location for this search, so its low default
+                    // must not bury these matches behind unrelated locations.
+                    matched.low = false;
+                    matched.engine_score = matched.engine_score.saturating_add(10000);
+                }
+                let Some(filename) = criteria.filename_match(&candidate.name) else { continue; };
+                let score = filename.score.saturating_add(criteria.relevance(candidate, &request.recent_folders, now));
+                matched.engine_score = matched.engine_score.saturating_sub(matched.match_score).saturating_add(score);
+                matched.match_score = score;
+                matched.positions = filename.positions;
+            }
             let mut ranked = RankedItem::new(file_item(candidate, matched.positions), matched.match_score, &state.history, &request.query);
             ranked.engine_score = Some(matched.engine_score);
+            if criteria.is_some() {
+                // A structured query is a semantic form of the ordinary search: its relevance joins the engine's
+                // priority, recent use, opening history and depth in one score instead of overriding them.
+                let opened = ranked.recent.map(|time| {
+                    let days = now.saturating_sub((time / 1_000_000_000) as i64).max(0) / 86400;
+                    (crate::files::RECENT_USE_DAYS - days).max(0) as i32 * crate::files::RECENT_USE_DAILY_BOOST
+                }).unwrap_or(0);
+                let combined = matched.engine_score.saturating_add(opened);
+                ranked.score = combined;
+                ranked.engine_score = Some(combined);
+            }
             ranked.low = matched.low;
             candidates.push(ranked);
         }
@@ -340,7 +464,7 @@ fn collect_ranked(state: &SearchSources, request: &Session) -> Vec<RankedItem> {
             candidates.push(RankedItem::new(item, 1, &state.history, &request.query));
             for path in &filter.search_in_folders {
                 let candidate = Candidate { path: path.clone(), name: std::path::Path::new(path).file_name().and_then(|name| name.to_str()).unwrap_or("/").to_owned(),
-                    is_folder: true, content_types: Vec::new(), modified_at: None, last_used_at: None, use_count: 0 };
+                    is_folder: true, content_types: Vec::new(), modified_at: None, last_used_at: None, use_count: 0 , ..Default::default() };
                 if matches!(state.files.priority(&candidate), crate::PriorityLevel::Ignore | crate::PriorityLevel::NoIndex) { continue; }
                 let mut item = file_item(&candidate, Vec::new());
                 item.kind = SearchItemKind::FilterFolder;
@@ -502,6 +626,8 @@ fn launch_candidates(apps: &[AppEntry], keywords: &[KeywordEntry], history: &[Ex
                 (Some(display), Some(alternate)) if alternate.score > display.score => (alternate.score, Vec::new()),
                 (Some(display), _) => (display.score, display.positions),
                 (None, Some(alternate)) => (alternate.score, Vec::new()),
+                (None, None) if !query.trim().is_empty() && app.search_terms.iter()
+                    .any(|term| crate::matcher::keyword_matches(term, query)) => (0, Vec::new()),
                 (None, None) => continue,
             };
             let key = HistoryKey { kind: SearchItemKind::Application, id: app.path.clone() };
@@ -571,6 +697,33 @@ fn url_target(query: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Name-only recall after an index refactor must not silently drop purpose-based app searches.
+    #[test]
+    fn application_purposes_recall_installed_apps_after_name_matches() {
+        let root = std::env::temp_dir().join(format!("lightpath-app-purpose-{}-{}", std::process::id(),
+            SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()));
+        std::fs::create_dir_all(&root).unwrap();
+        let engine = SearchEngine::new(root.to_str().unwrap().into()).unwrap();
+        engine.replace_apps(vec![
+            AppEntry { path: "/Applications/Safari.app".into(), display_name: "Safari".into(), alternate_name: "Safari".into(),
+                search_terms: vec!["浏览器".into(), "网页浏览".into(), "browser".into()] },
+            AppEntry { path: "/Applications/Browser Notes.app".into(), display_name: "浏览器笔记".into(), alternate_name: "Browser Notes".into(),
+                search_terms: vec!["笔记".into()] },
+            AppEntry { path: "/Applications/Capture.app".into(), display_name: "Capture".into(), alternate_name: "Capture".into(),
+                search_terms: vec!["截图标注".into()] },
+        ]);
+        let session = engine.open_session();
+        engine.search(session, 1, "浏览器".into(), SearchContext::Launcher);
+        let results = engine.get_search_results(session, 1, 0, 50);
+        assert_eq!(results.items.iter().map(|item| item.target.as_str()).collect::<Vec<_>>(),
+            ["/Applications/Browser Notes.app", "/Applications/Safari.app"]);
+        assert!(results.items[1].highlight_positions.is_empty());
+        engine.search(session, 2, "截图标注".into(), SearchContext::Launcher);
+        let results = engine.get_search_results(session, 2, 0, 50);
+        assert_eq!(results.items.iter().map(|item| item.target.as_str()).collect::<Vec<_>>(), ["/Applications/Capture.app"]);
+        std::fs::remove_dir_all(root).unwrap();
+    }
 
     // Recalling Finder/dialog history must not resurrect deleted paths after a new search.
     #[test]
@@ -642,8 +795,8 @@ mod tests {
     #[test]
     fn name_quality_precedes_general_history_but_exact_query_learning_wins() {
         let apps = vec![
-            AppEntry { path: "/Applications/Report.app".into(), display_name: "Report".into(), alternate_name: "Report".into() },
-            AppEntry { path: "/Applications/My Report Archive.app".into(), display_name: "My Report Archive".into(), alternate_name: "My Report Archive".into() },
+            AppEntry { path: "/Applications/Report.app".into(), display_name: "Report".into(), alternate_name: "Report".into(), search_terms: Vec::new() },
+            AppEntry { path: "/Applications/My Report Archive.app".into(), display_name: "My Report Archive".into(), alternate_name: "My Report Archive".into(), search_terms: Vec::new() },
         ];
         let mut history = vec![Execution { timestamp: 1, key: HistoryKey { kind: SearchItemKind::Application, id: apps[1].path.clone() }, used_query: "report archive".into(), parameters: None }];
         assert_eq!(collect_results(&apps, &[], &history, "report")[0].target, apps[0].path);
@@ -654,12 +807,12 @@ mod tests {
     // A better-named file must not bury an application, and low-priority files follow normal ones.
     #[test]
     fn applications_precede_files_and_low_priority_files_follow() {
-        let apps = vec![AppEntry { path: "/Applications/Google Chrome.app".into(), display_name: "Google Chrome".into(), alternate_name: "Google Chrome".into() }];
+        let apps = vec![AppEntry { path: "/Applications/Google Chrome.app".into(), display_name: "Google Chrome".into(), alternate_name: "Google Chrome".into(), search_terms: Vec::new() }];
         let files = crate::files::FileConfig::new(&SearchConfig { keywords: Vec::new(), filters: Vec::new(), priority_rules: Vec::new(), home_path: "/Users/test".into() }).unwrap();
         let parsed = files.prepare("chrome");
         let mut candidates = launch_candidates(&apps, &[], &[], "chrome");
         for path in ["/Users/test/Library/Chrome", "/Library/Google/Chrome"] {
-            let candidate = Candidate { path: path.into(), name: "Chrome".into(), is_folder: true, content_types: Vec::new(), modified_at: None, last_used_at: None, use_count: 0 };
+            let candidate = Candidate { path: path.into(), name: "Chrome".into(), is_folder: true, content_types: Vec::new(), modified_at: None, last_used_at: None, use_count: 0 , ..Default::default() };
             let matched = files.matched(&candidate, &parsed, 0, false).unwrap();
             let mut ranked = RankedItem::new(file_item(&candidate, matched.positions), matched.match_score, &[], "chrome");
             ranked.engine_score = Some(matched.engine_score);
@@ -668,6 +821,231 @@ mod tests {
         }
         assert_eq!(merge(candidates).iter().map(|item| item.target.as_str()).collect::<Vec<_>>(),
             vec!["/Applications/Google Chrome.app", "/Library/Google/Chrome", "/Users/test/Library/Chrome"]);
+    }
+
+    // Name-only prefilters must not lose concepts carried by parent directories in either source.
+    #[test]
+    fn concepts_match_across_name_and_directory_in_both_sources() {
+        use crate::{FileSearchCriteria, FileSearchConcept, FileSearchConceptScope, FileSearchItemType, FolderIndexRoot};
+        let nonce = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let root = std::env::temp_dir().join(format!("lightpath-concepts-{nonce}"));
+        let mut candidates = Vec::new();
+        for (relative, time) in [("plans/门店.md", 1500), ("门店/plans/工作台.md", 1500),
+            ("other/门店.md", 1500), ("plans/其他.md", 1500), ("plans/门店-old.md", 999)] {
+            let path = root.join(relative);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            let file = std::fs::File::create(&path).unwrap();
+            file.set_times(std::fs::FileTimes::new().set_modified(UNIX_EPOCH + std::time::Duration::from_secs(time))).unwrap();
+            candidates.push(Candidate { path: path.to_str().unwrap().into(), name: path.file_name().unwrap().to_str().unwrap().into(),
+                is_folder: false, content_types: Vec::new(), modified_at: Some(time as i64), last_used_at: None, use_count: 0 , ..Default::default() });
+        }
+        let engine = SearchEngine::new(root.join("state").to_str().unwrap().into()).unwrap();
+        let status = engine.configure_folder_index(FolderIndexConfig { enabled: true,
+            roots: vec![FolderIndexRoot { path: root.to_str().unwrap().into(), volume_id: "test".into() }], excluded_directory_names: Vec::new() }).unwrap();
+        engine.rebuild_folder_index(status.generation, 0).unwrap();
+        let criteria = FileSearchCriteria { concepts: vec![
+            FileSearchConcept { terms: vec!["门店".into(), "店铺".into()], scope: FileSearchConceptScope::NameOrDirectory, required: true },
+            FileSearchConcept { terms: vec!["plan".into()], scope: FileSearchConceptScope::NameOrDirectory, required: true }],
+            exact_filename: None, filename_groups: Vec::new(), directories: vec![root.to_str().unwrap().into()], path_fragments: Vec::new(),
+            extensions: vec!["md".into()], item_type: FileSearchItemType::File, modified_after: Some(1000), modified_before: Some(2000), preferred_after: None, preferred_before: None, query_text: None, preferred_extensions: Vec::new(), preferred_directories: Vec::new() , ..Default::default() };
+        let expected: HashSet<_> = ["plans/门店.md", "门店/plans/工作台.md"].map(|p| root.join(p).to_str().unwrap().to_owned()).into_iter().collect();
+        let session = engine.open_session();
+        for query in [1, 2] {
+            engine.search_files_with_criteria(session, query, criteria.clone()).unwrap();
+            if query == 1 { engine.ingest_candidates(session, query, candidates.clone()); }
+            else { engine.search_index(session, query); }
+            let paths: HashSet<_> = engine.get_file_search_results(session, query, 0, 100).rows.into_iter().map(|r| r.item.target).collect();
+            assert_eq!(paths, expected);
+        }
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    // Optional concepts are recollections: any one recalls a file, a fuller match outranks a closer remembered time,
+    // and a file matching none is not recalled.
+    #[test]
+    fn structured_file_search_ranks_fuller_optional_matches_first() {
+        use crate::{FileSearchConcept, FileSearchConceptScope, FileSearchCriteria, FileSearchItemType};
+        let nonce = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let root = std::env::temp_dir().join(format!("lightpath-ranking-{nonce}"));
+        let engine = SearchEngine::new(root.join("state").to_str().unwrap().into()).unwrap();
+        let (week_start, week_end) = (1_792_944_000, 1_793_548_800);
+        let file = |path: &str, modified: i64| Candidate { path: path.into(), name: path.rsplit('/').next().unwrap().into(), is_folder: false,
+            content_types: Vec::new(), modified_at: Some(modified), last_used_at: None, use_count: 0 , ..Default::default() };
+        let criteria = FileSearchCriteria { concepts: vec![
+            FileSearchConcept { terms: vec!["门店".into(), "店铺".into()], scope: FileSearchConceptScope::NameOrDirectory, required: false },
+            FileSearchConcept { terms: vec!["plan".into()], scope: FileSearchConceptScope::NameOrDirectory, required: false }],
+            exact_filename: None, filename_groups: Vec::new(), directories: Vec::new(), path_fragments: Vec::new(), extensions: Vec::new(),
+            item_type: FileSearchItemType::Any, modified_after: None, modified_before: None,
+            preferred_after: Some(week_start), preferred_before: Some(week_end), query_text: Some("上周关于门店的 plan".into()), preferred_extensions: Vec::new(), preferred_directories: Vec::new() , ..Default::default() };
+        let session = engine.open_session();
+        engine.search_files_with_criteria(session, 1, criteria).unwrap();
+        engine.ingest_candidates(session, 1, vec![
+            file("/work/notes/plan.md", week_start + 86400),
+            file("/work/src/main.rs", week_start + 86400),
+            file("/work/docs/plans/门店工作台.md", week_end + 3 * 86400)]);
+        let paths: Vec<_> = engine.get_file_search_results(session, 1, 0, 10).rows.into_iter().map(|row| row.item.target).collect();
+        assert_eq!(paths, ["/work/docs/plans/门店工作台.md", "/work/notes/plan.md"]);
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    // Relevance joins the engine's existing signals: a file the user opened recently outranks a slightly more
+    // specific match they never used, as in the ordinary search.
+    #[test]
+    fn structured_file_search_keeps_recent_use_in_the_ranking() {
+        use crate::{FileSearchConcept, FileSearchConceptScope, FileSearchCriteria, FileSearchItemType};
+        let nonce = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let root = std::env::temp_dir().join(format!("lightpath-recent-{nonce}"));
+        let engine = SearchEngine::new(root.join("state").to_str().unwrap().into()).unwrap();
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs() as i64;
+        let file = |path: &str, used: Option<i64>| Candidate { path: path.into(), name: path.rsplit('/').next().unwrap().into(), is_folder: false,
+            content_types: Vec::new(), modified_at: None, last_used_at: used, use_count: 0 , ..Default::default() };
+        let criteria = FileSearchCriteria { concepts: vec![FileSearchConcept { terms: vec!["门店工作台".into(), "门店".into()],
+                scope: FileSearchConceptScope::NameOrDirectory, required: false }],
+            exact_filename: None, filename_groups: Vec::new(), directories: Vec::new(), path_fragments: Vec::new(), extensions: Vec::new(),
+            item_type: FileSearchItemType::Any, modified_after: None, modified_before: None, preferred_after: None, preferred_before: None,
+            query_text: None, preferred_extensions: Vec::new(), preferred_directories: Vec::new() , ..Default::default() };
+        let session = engine.open_session();
+        engine.search_files_with_criteria(session, 1, criteria).unwrap();
+        engine.ingest_candidates(session, 1, vec![file("/work/a/门店工作台说明.md", None), file("/work/b/门店资料.md", Some(now - 86400))]);
+        let paths: Vec<_> = engine.get_file_search_results(session, 1, 0, 10).rows.into_iter().map(|row| row.item.target).collect();
+        assert_eq!(paths, ["/work/b/门店资料.md", "/work/a/门店工作台说明.md"]);
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    // An OR-branch recall optimization must not bypass hard conditions or duplicate merged paths.
+    #[test]
+    fn structured_file_search_keeps_the_same_hard_conditions_across_sources() {
+        use crate::{FileSearchCriteria, FileSearchItemType, FolderIndexRoot};
+        let nonce = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let root = std::env::temp_dir().join(format!("lightpath-structured-{nonce}"));
+        let reports = root.join("reports");
+        std::fs::create_dir_all(&reports).unwrap();
+        let mut injected = Vec::new();
+        for (name, time) in [("budget-final.pdf", 1000), ("forecast.pdf", 1500), ("budget-draft.pdf", 1500),
+            ("forecast.txt", 1500), ("forecast-old.pdf", 999), ("forecast-later.pdf", 2000), ("copy-forecast.pdf", 2000)] {
+            let path = reports.join(name);
+            let file = std::fs::File::create(&path).unwrap();
+            file.set_times(std::fs::FileTimes::new().set_modified(UNIX_EPOCH + std::time::Duration::from_secs(time))).unwrap();
+            injected.push(Candidate { path: path.to_str().unwrap().into(), name: name.into(), is_folder: false,
+                content_types: Vec::new(), modified_at: Some(time as i64), last_used_at: None, use_count: 0 , ..Default::default() });
+        }
+        let engine = SearchEngine::new(root.join("state").to_str().unwrap().into()).unwrap();
+        let status = engine.configure_folder_index(FolderIndexConfig { enabled: true,
+            roots: vec![FolderIndexRoot { path: reports.to_str().unwrap().into(), volume_id: "test".into() }], excluded_directory_names: Vec::new() }).unwrap();
+        engine.rebuild_folder_index(status.generation, 0).unwrap();
+        let criteria = FileSearchCriteria { concepts: Vec::new(), exact_filename: None, filename_groups: vec![vec!["budget".into(), "final".into()], vec!["forecast".into()]],
+            directories: vec![reports.to_str().unwrap().into()], path_fragments: vec!["reports".into()], extensions: vec!["pdf".into()],
+            item_type: FileSearchItemType::File, modified_after: Some(1000), modified_before: Some(2000), preferred_after: None, preferred_before: None, query_text: None, preferred_extensions: Vec::new(), preferred_directories: Vec::new() , ..Default::default() };
+        let session = engine.open_session();
+        let paths = |id| engine.get_file_search_results(session, id, 0, 100).rows.into_iter().map(|row| row.item.target).collect::<HashSet<_>>();
+        let expected = ["budget-final.pdf", "forecast.pdf"].map(|name| reports.join(name).to_str().unwrap().to_owned()).into_iter().collect::<HashSet<_>>();
+        engine.search_files_with_criteria(session, 1, criteria.clone()).unwrap();
+        engine.ingest_candidates(session, 1, injected.clone());
+        assert_eq!(paths(1), expected);
+        engine.search_files_with_criteria(session, 2, criteria.clone()).unwrap();
+        engine.search_index(session, 2);
+        assert_eq!(paths(2), expected);
+        engine.ingest_candidates(session, 2, injected.clone());
+        assert_eq!(paths(2), expected);
+        let mut invalid = criteria.clone();
+        invalid.modified_before = Some(1000);
+        assert!(matches!(engine.search_files_with_criteria(session, 3, invalid), Err(SearchError::Configuration { .. })));
+        let mut browse = criteria;
+        browse.filename_groups.clear(); browse.extensions.clear(); browse.modified_after = None; browse.modified_before = None;
+        engine.search_files_with_criteria(session, 4, browse.clone()).unwrap();
+        engine.search_index(session, 4);
+        assert_eq!(engine.get_file_search_results(session, 4, 0, 100).total, 7);
+        browse.directories.clear();
+        assert!(matches!(engine.search_files_with_criteria(session, 5, browse), Err(SearchError::Configuration { .. })));
+        let exact = FileSearchCriteria { concepts: Vec::new(), exact_filename: Some("FORECAST.PDF".into()), filename_groups: Vec::new(), directories: Vec::new(),
+            path_fragments: Vec::new(), extensions: Vec::new(), item_type: FileSearchItemType::Any, modified_after: None, modified_before: None, preferred_after: None, preferred_before: None, query_text: None, preferred_extensions: Vec::new(), preferred_directories: Vec::new() , ..Default::default() };
+        engine.search_files_with_criteria(session, 6, exact.clone()).unwrap();
+        engine.search_index(session, 6);
+        let exact_expected = HashSet::from([reports.join("forecast.pdf").to_str().unwrap().to_owned()]);
+        assert_eq!(paths(6), exact_expected);
+        engine.search_files_with_criteria(session, 7, exact).unwrap();
+        engine.ingest_candidates(session, 7, injected);
+        assert_eq!(paths(7), exact_expected);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    // D3: all four metadata requirements filter results, including absent attributes.
+    #[test]
+    fn structured_metadata_filters_missing_and_boundary_values() {
+        use crate::FileSearchCriteria;
+        let directory = std::env::temp_dir().join(format!("lightpath-metadata-{}", SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()));
+        std::fs::create_dir_all(&directory).unwrap();
+        let engine = SearchEngine::new(directory.to_str().unwrap().into()).unwrap();
+        let session = engine.open_session();
+        engine.search_files_with_criteria(session, 1, FileSearchCriteria {
+            filename_groups: vec![vec!["report".into()]], added_after: Some(100), added_before: Some(200),
+            created_after: Some(100), created_before: Some(200), size_min: Some(10), size_max: Some(20),
+            source_terms: vec!["example.com".into()], ..Default::default()
+        }).unwrap();
+        let good = Candidate { path: "/tmp/report-good.pdf".into(), name: "report-good.pdf".into(),
+            added_at: Some(100), created_at: Some(199), size_bytes: Some(20), where_froms: vec!["https://example.com/file".into()], ..Default::default() };
+        let mut candidates = vec![good.clone()];
+        for index in 0..8 {
+            let mut candidate = good.clone(); candidate.path = format!("/tmp/report-{index}.pdf");
+            match index { 0 => candidate.added_at = None, 1 => candidate.created_at = None,
+                2 => candidate.size_bytes = None, 3 => candidate.where_froms.clear(),
+                4 => candidate.added_at = Some(200), 5 => candidate.created_at = Some(99),
+                6 => candidate.size_bytes = Some(21), _ => candidate.is_folder = true }
+            candidates.push(candidate);
+        }
+        engine.ingest_candidates(session, 1, candidates);
+        let results = engine.get_file_search_results(session, 1, 0, 100);
+        assert_eq!(results.rows.iter().map(|row| row.item.target.as_str()).collect::<Vec<_>>(), vec!["/tmp/report-good.pdf"]);
+        let row = &results.rows[0];
+        assert_eq!((row.added_at, row.created_at, row.size_bytes, row.source_matched), (Some(100), Some(199), Some(20), true));
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    // D4: a specific parent location includes low-priority descendants without bypassing exclusions.
+    #[test]
+    fn location_clues_restore_low_priority_descendants() {
+        use crate::{FileSearchCriteria, FileSearchConcept, FileSearchConceptScope, PriorityRule, PriorityLevel};
+        let directory = std::env::temp_dir().join(format!("lightpath-location-{}", SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()));
+        std::fs::create_dir_all(&directory).unwrap();
+        let engine = SearchEngine::new(directory.to_str().unwrap().into()).unwrap();
+        engine.set_config(SearchConfig { keywords: vec![], filters: vec![], home_path: "/Users/test".into(), priority_rules: vec![
+            PriorityRule { folder: Some("/Users/test/Downloads/archive".into()), filename_regex: None, level: PriorityLevel::Low },
+            PriorityRule { folder: Some("/Users/test/Downloads/blocked".into()), filename_regex: None, level: PriorityLevel::Ignore },
+            PriorityRule { folder: Some("/Users/test/Downloads/excluded".into()), filename_regex: None, level: PriorityLevel::NoIndex }] }).unwrap();
+        let session = engine.open_session();
+        let candidates = ["archive", "blocked", "excluded"].map(|folder| Candidate {
+            path: format!("/Users/test/Downloads/{folder}/report.pdf"), name: "report.pdf".into(), ..Default::default()
+        }).to_vec();
+        let criteria = FileSearchCriteria { concepts: vec![FileSearchConcept { terms: vec!["report".into()], scope: FileSearchConceptScope::Name, required: true }], ..Default::default() };
+        engine.search_files_with_criteria(session, 1, criteria.clone()).unwrap();
+        engine.ingest_candidates(session, 1, candidates.clone());
+        assert!(engine.get_file_search_results(session, 1, 0, 10).rows.is_empty());
+        engine.search_files_with_criteria(session, 2, FileSearchCriteria { preferred_directories: vec!["/Users/test/Downloads".into()], ..criteria }).unwrap();
+        engine.ingest_candidates(session, 2, candidates);
+        assert_eq!(engine.get_file_search_results(session, 2, 0, 10).rows.iter().map(|row| row.item.target.as_str()).collect::<Vec<_>>(), vec!["/Users/test/Downloads/archive/report.pdf"]);
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    // Broadening a normal root must not silently include noise or bypass configured ignores.
+    #[test]
+    fn explicit_uncommon_roots_preserve_ignore_rules() {
+        use crate::{FileSearchCriteria, FileSearchItemType, PriorityRule, PriorityLevel};
+        let directory = std::env::temp_dir().join(format!("lightpath-uncommon-{}", SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()));
+        std::fs::create_dir_all(&directory).unwrap();
+        let engine = SearchEngine::new(directory.to_str().unwrap().into()).unwrap();
+        engine.set_config(SearchConfig { home_path: "/Users/test".into(), keywords: Vec::new(), filters: Vec::new(),
+            priority_rules: vec![PriorityRule { folder: Some("/Users/test/Library/blocked".into()), filename_regex: None, level: PriorityLevel::Ignore }] }).unwrap();
+        let candidates = ["/Users/test/report.pdf", "/Users/test/Library/report.pdf", "/Users/test/Library/blocked/report.pdf"]
+            .map(|path| Candidate { path: path.into(), name: "report.pdf".into(), is_folder: false, content_types: Vec::new(),
+                modified_at: None, last_used_at: None, use_count: 0 , ..Default::default() }).to_vec();
+        let session = engine.open_session();
+        for (id, root, expected) in [(1, "/Users/test", "/Users/test/report.pdf"), (2, "/Users/test/Library", "/Users/test/Library/report.pdf")] {
+            engine.search_files_with_criteria(session, id, FileSearchCriteria { concepts: Vec::new(), exact_filename: None, filename_groups: Vec::new(), directories: vec![root.into()],
+                path_fragments: Vec::new(), extensions: Vec::new(), item_type: FileSearchItemType::File, modified_after: None, modified_before: None, preferred_after: None, preferred_before: None, query_text: None, preferred_extensions: Vec::new(), preferred_directories: Vec::new() , ..Default::default() }).unwrap();
+            engine.ingest_candidates(session, id, candidates.clone());
+            assert_eq!(engine.get_file_search_results(session, id, 0, 10).rows.into_iter().map(|row| row.item.target).collect::<Vec<_>>(), vec![expected]);
+        }
+        std::fs::remove_dir_all(directory).unwrap();
     }
 
     // Filtering must precede limiting without deleting records needed after a rule is removed.
@@ -692,8 +1070,8 @@ mod tests {
     #[test]
     fn exact_execution_promotes_selected_app_above_new_apps_and_keyword_bucket() {
         let apps = vec![
-            AppEntry { path: "/Applications/Safari.app".into(), display_name: "Safari".into(), alternate_name: "Safari".into() },
-            AppEntry { path: "/Applications/Visual Studio Code.app".into(), display_name: "Visual Studio Code".into(), alternate_name: "Visual Studio Code".into() },
+            AppEntry { path: "/Applications/Safari.app".into(), display_name: "Safari".into(), alternate_name: "Safari".into(), search_terms: Vec::new() },
+            AppEntry { path: "/Applications/Visual Studio Code.app".into(), display_name: "Visual Studio Code".into(), alternate_name: "Visual Studio Code".into(), search_terms: Vec::new() },
         ];
         let keyword = KeywordEntry { id: "search".into(), title: "Search".into(), keyword: "s".into(), kind: SearchItemKind::WebSearch, target: "https://example.com?q={query}".into(), hotkey: None };
         let history = vec![Execution { timestamp: 1, key: HistoryKey { kind: SearchItemKind::Application, id: apps[1].path.clone() }, used_query: "s".into(), parameters: None }];
@@ -706,7 +1084,7 @@ mod tests {
     fn file_engine_score_breaks_equal_name_match_ties() {
         let mut candidates = Vec::new();
         for (path, engine_score) in [("/tmp/first", -100), ("/tmp/second", 100)] {
-            let candidate = Candidate { path: path.into(), name: "report".into(), is_folder: false, content_types: Vec::new(), modified_at: None, last_used_at: None, use_count: 0 };
+            let candidate = Candidate { path: path.into(), name: "report".into(), is_folder: false, content_types: Vec::new(), modified_at: None, last_used_at: None, use_count: 0 , ..Default::default() };
             let match_score = fuzzy_match(&candidate.name, "report").unwrap().score;
             let mut ranked = RankedItem::new(file_item(&candidate, Vec::new()), match_score, &[], "report");
             ranked.engine_score = Some(engine_score);
@@ -719,7 +1097,7 @@ mod tests {
     #[test]
     fn more_row_takes_a_launcher_slot_before_truncation() {
         let ordered: Vec<_> = (0..50).map(|index| {
-            let candidate = Candidate { path: format!("/tmp/{index}"), name: index.to_string(), is_folder: false, content_types: Vec::new(), modified_at: None, last_used_at: None, use_count: 0 };
+            let candidate = Candidate { path: format!("/tmp/{index}"), name: index.to_string(), is_folder: false, content_types: Vec::new(), modified_at: None, last_used_at: None, use_count: 0 , ..Default::default() };
             file_item(&candidate, Vec::new())
         }).collect();
         let results = ResultShape::new(ordered.len(), true, 50).apply(ordered, "q");
@@ -728,5 +1106,32 @@ mod tests {
         assert!(kinds[8] && kinds[50]);
         assert_eq!(kinds.iter().filter(|more| **more).count(), 2);
         assert_eq!(results[49].id, "/tmp/48");
+    }
+
+    // A future checkpoint-only write must not skip unpersisted file changes on restart.
+    #[test]
+    fn unpersisted_index_events_keep_the_disk_replay_checkpoint() {
+        let nonce = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let root = std::env::temp_dir().join(format!("lightpath-checkpoint-{nonce}"));
+        let files = root.join("files");
+        std::fs::create_dir_all(&files).unwrap();
+        let history = root.join("state").to_str().unwrap().to_owned();
+        let config = FolderIndexConfig { enabled: true,
+            roots: vec![crate::FolderIndexRoot { path: files.to_str().unwrap().into(), volume_id: "test".into() }],
+            excluded_directory_names: Vec::new() };
+        let engine = SearchEngine::new(history.clone()).unwrap();
+        let status = engine.configure_folder_index(config.clone()).unwrap();
+        engine.rebuild_folder_index(status.generation, 100).unwrap();
+        let path = files.join("report.txt");
+        std::fs::write(&path, b"report").unwrap();
+        let updated = engine.apply_fs_events(status.generation, vec![
+            FolderIndexEvent { path: path.to_str().unwrap().into(), event_id: 101, flags: 0 },
+            FolderIndexEvent { path: String::new(), event_id: 102, flags: 16 },
+        ]).unwrap();
+        assert_eq!(updated.event_id, 102);
+        drop(engine);
+        let restarted = SearchEngine::new(history).unwrap();
+        assert_eq!(restarted.configure_folder_index(config).unwrap().event_id, 100);
+        std::fs::remove_dir_all(root).unwrap();
     }
 }
