@@ -89,9 +89,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         focusTracker.start()
         dialogs?.start()
         finder?.start()
+        finder?.onGuideMenu = { [weak self] folder, open in self?.welcomeWindow.finderMenu(folder: folder, open: open) }
+        finder?.onFolderNavigation = { [weak self] origin, path in self?.welcomeWindow.navigated(from: origin, to: path) }
+        windows.launcherModel.onOpenedFolder = { [weak self] in self?.welcomeWindow.openedFolder($0) }
         eventMonitor.dialogInterceptor = { [weak self] type, event in
             guard let self else { return false }
-            return (self.dialogs?.intercept(type, event: event) ?? false) || (self.finder?.intercept(type, event: event) ?? false)
+            return self.welcomeWindow.intercept(type, event: event) || (self.dialogs?.intercept(type, event: event) ?? false) || (self.finder?.intercept(type, event: event) ?? false)
         }
         eventMonitor.onDoubleCommand = { [weak self] in self?.windows.showLauncher() }
         eventMonitor.onEscape = { [weak self] in
@@ -126,6 +129,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        welcomeWindow.stop()
         permissionTimer?.invalidate()
         configurationObserver?.cancel()
         settingsObserver?.cancel()
@@ -168,7 +172,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        if welcomeWindow.isVisible { showWelcome() }
+        if welcomeWindow.isVisible { refreshGuide() }
         else { openSettings() }
         return true
     }
@@ -192,6 +196,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
         }
         permissionWindow.state.eventTapRunning = eventMonitor.snapshot.isRunning
+        refreshGuide()
         let warning = !trusted || !eventMonitor.snapshot.isRunning || configuration.issue != nil
         let toolTip: String
         if let issue = configuration.issue {
@@ -258,11 +263,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func showWelcome() {
         permissionWindow.hide()
         _ = windows.dismissLauncher()
-        welcomeWindow.show(configuration: configuration, permissions: permissionWindow.state,
-                           openLauncher: { [weak self] in self?.showLauncher() },
-                           openFileSearch: { [weak self] in self?.showFileSearch() },
-                           openFeatureSettings: { [weak self] in self?.showFeatureSettings() })
+        welcomeWindow.start(model: windows.launcherModel) { [weak self] in self?.refreshGuide() }
     }
+
+    private func refreshGuide() {
+        guard welcomeWindow.isVisible else { return }
+        let statusAnchor = statusItem?.button.flatMap { button in
+            button.window?.convertToScreen(button.convert(button.bounds, to: nil))
+        }
+        welcomeWindow.update(configuration: configuration, permissions: permissionWindow.state,
+                             statusAnchor: statusAnchor, launcher: windows.launcher,
+                             finderBounds: finder?.location?.bounds)
+    }
+
     @objc private func showIndexPermission() { folderIndex?.showPermission() }
     @objc private func toggleEnhancedIndex() {
         do { try configuration.saveEnhancedIndexEnabled(!configuration.value.fileSearch.enhancedIndexEnabled) }
@@ -273,11 +286,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func openSettings() {
         _ = windows.dismissLauncher()
         settingsWindow.show(configuration: configuration, index: folderIndex)
-    }
-
-    private func showFeatureSettings() {
-        _ = windows.dismissLauncher()
-        settingsWindow.show(configuration: configuration, index: folderIndex, page: .feature)
     }
 
     private func executionContext() async -> ExecutionContext {

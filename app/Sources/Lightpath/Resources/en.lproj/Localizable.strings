@@ -520,3 +520,13 @@
 "下一步" = "Next";
 "配置格式不正确，请检查该行的设置值、引号和括号。" = "Invalid configuration format. Check the setting values, quotation marks, and brackets on this line.";
 "常用聊天软件的文件目录会自动纳入，隐藏和不索引规则仍然生效。" = "File folders of supported chat apps are included automatically. Hidden and excluded rules still apply.";
+"轻径练习" = "LessFinder Practice";
+"开启辅助功能，开始快捷键练习" = "Enable Accessibility to try the launcher shortcut";
+"输入「%1$@」，按回车打开文件夹" = "Type “%1$@” and press Return to open the folder";
+"%1$@，呼出启动器" = "%1$@ to open the launcher";
+"选择「返回上级」" = "Choose “Parent Folder”";
+"在设置中开启 Finder 集成与双击空白处菜单" = "Enable Finder integration and the double-click menu in Settings";
+"双击 Finder 文件列表的空白处" = "Double-click a blank area in the Finder file list";
+"按 ⌘G，跳到「%1$@」" = "Press ⌘G to jump to “%1$@”";
+"按 ⌘G 再试一次" = "Press ⌘G to try again";
+"已跳到 Finder 目录，练习完成" = "You jumped to the Finder folder. Practice complete.";
