@@ -15,7 +15,10 @@ struct FileSearchTable: NSViewRepresentable {
         table.allowsMultipleSelection = true; table.allowsEmptySelection = true
         table.backgroundColor = ThemeToken.standaloneGridBackground.nsColor
         table.target = context.coordinator; table.doubleAction = #selector(Coordinator.openSelected)
-        table.onOpen = { [weak model] row in model?.open(row) }
+        table.onOpen = { [weak coordinator = context.coordinator] row in
+            guard let coordinator, let index = coordinator.resultIndex(row) else { return }; coordinator.model.open(index)
+        }
+        table.canActOnRow = { [weak coordinator = context.coordinator] row in coordinator?.resultIndex(row) != nil }
         table.makeContextMenu = { [weak coordinator = context.coordinator] in coordinator?.contextMenu() }
         table.onHotkey = { [weak model] event in
             guard let model, let action = model.availableActions().first(where: {
@@ -41,7 +44,7 @@ struct FileSearchTable: NSViewRepresentable {
         model.focusResults = { [weak table, weak model] in
             guard let table, let model else { return }
             table.window?.makeFirstResponder(table)
-            if table.selectedRow < 0, !model.rows.isEmpty { table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false) }
+            if table.selectedRow < 0, let first = model.tableRows.firstIndex(where: { $0 != nil }) { table.selectRowIndexes(IndexSet(integer: first), byExtendingSelection: false) }
         }
         return scroll
     }
@@ -50,32 +53,58 @@ struct FileSearchTable: NSViewRepresentable {
         let coordinator = context.coordinator
         coordinator.updating = true
         defer { coordinator.updating = false }
-        let selection = IndexSet(model.rows.indices.filter { model.selectedIDs.contains(model.rows[$0].item.id) })
-        if coordinator.previousRows != model.rows {
-            coordinator.previousRows = model.rows
+        let entries = model.tableRows
+        coordinator.entries = entries
+        let selection = IndexSet(entries.indices.filter { entries[$0].map { model.selectedIDs.contains(model.rows[$0].item.id) } ?? false })
+        let oldSelected = coordinator.previousPrimaryID.flatMap { id in coordinator.previousEntries.firstIndex { index in index.map { coordinator.previousRows[$0].item.id == id } ?? false } }
+        let newSelected = model.selectedID.flatMap { id in entries.firstIndex { index in index.map { model.rows[$0].item.id == id } ?? false } }
+        let anchorY = oldSelected.map { table.rect(ofRow: $0).minY - scroll.contentView.bounds.minY }
+        let decorations = model.isFeatureMode ? model.rows.map { model.resultDecoration(for: $0.item) } : []
+        if coordinator.previousRows != model.rows || coordinator.previousEntries != entries || coordinator.previousDecorations != decorations {
+            coordinator.previousRows = model.rows; coordinator.previousEntries = entries; coordinator.previousDecorations = decorations
             table.reloadData()
+            if model.isFeatureMode, coordinator.previousPrimaryID == model.selectedID, let anchorY, let newSelected {
+                var point = scroll.contentView.bounds.origin
+                point.y = min(max(0, table.rect(ofRow: newSelected).minY - anchorY), max(0, table.bounds.height - scroll.contentView.bounds.height))
+                scroll.contentView.scroll(to: point); scroll.reflectScrolledClipView(scroll.contentView)
+            }
         }
-        if table.selectedRowIndexes != selection {
-            table.selectRowIndexes(selection, byExtendingSelection: false)
-        }
-        let key = model.sort == .name ? "name" : model.sort == .modified ? "modified" : nil
+        coordinator.previousPrimaryID = model.selectedID
+        if table.selectedRowIndexes != selection { table.selectRowIndexes(selection, byExtendingSelection: false) }
+        let key = model.isFeatureMode ? nil : model.sort == .name ? "name" : model.sort == .modified ? "modified" : nil
         let descriptors = key.map { [NSSortDescriptor(key: $0, ascending: model.ascending)] } ?? []
         if table.sortDescriptors != descriptors { table.sortDescriptors = descriptors }
+        for column in table.tableColumns where column.identifier.rawValue != "path" {
+            column.sortDescriptorPrototype = model.isFeatureMode ? nil : NSSortDescriptor(key: column.identifier.rawValue, ascending: column.identifier.rawValue == "name")
+        }
     }
 
     @MainActor final class Coordinator: NSObject, NSTableViewDataSource, NSTableViewDelegate {
         let model: LauncherFileResultsModel
         weak var table: NSTableView?
+        var entries: [Int?]
         var previousRows: [FileSearchRow] = []
+        var previousEntries: [Int?] = []
+        var previousDecorations: [SearchResultDecoration?] = []
+        var previousPrimaryID: String?
+        func resultIndex(_ row: Int) -> Int? { entries.indices.contains(row) ? entries[row] : nil }
+        var menuTargets: [SearchItem] = []
         var updating = false
-        init(model: LauncherFileResultsModel) { self.model = model }
-        func numberOfRows(in tableView: NSTableView) -> Int { model.rows.count }
+        init(model: LauncherFileResultsModel) { self.model = model; entries = model.tableRows }
+        func numberOfRows(in tableView: NSTableView) -> Int { entries.count }
+        func tableView(_ tableView: NSTableView, isGroupRow row: Int) -> Bool { resultIndex(row) == nil }
+        func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool { resultIndex(row) != nil }
         func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
-            guard model.rows.indices.contains(row), let column = tableColumn else { return nil }
-            let result = model.rows[row]
+            guard let column = tableColumn else { return nil }
+            guard let index = resultIndex(row) else {
+                let label = NSTextField(labelWithString: model.sectionTitle(at: row) ?? "")
+                label.font = .systemFont(ofSize: 11); label.textColor = ThemeToken.foregroundSecondary.nsColor
+                return column.identifier.rawValue == "name" ? label : nil
+            }
+            let result = model.rows[index]
             if column.identifier.rawValue == "name" {
                 let cell = (tableView.makeView(withIdentifier: column.identifier, owner: self) as? FileResultNameCell) ?? FileResultNameCell()
-                cell.identifier = column.identifier; cell.configure(result.item); return cell
+                cell.identifier = column.identifier; cell.configure(result.item, decoration: model.resultDecoration(for: result.item)); return cell
             }
             let cell = (tableView.makeView(withIdentifier: column.identifier, owner: self) as? NSTableCellView) ?? textCell(column.identifier)
             if column.identifier.rawValue == "path" { cell.textField?.stringValue = result.item.target }
@@ -97,33 +126,36 @@ struct FileSearchTable: NSViewRepresentable {
         }
         func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? { FileResultRowView() }
         func tableViewSelectionDidChange(_ notification: Notification) {
-            guard !updating, let table else { return }; model.select(table.selectedRowIndexes, primary: table.selectedRow)
+            guard !updating, let table else { return }
+            model.select(IndexSet(table.selectedRowIndexes.compactMap(resultIndex)), primary: resultIndex(table.selectedRow) ?? -1)
         }
         func tableView(_ tableView: NSTableView, sortDescriptorsDidChange oldDescriptors: [NSSortDescriptor]) {
-            guard !updating else { return }
+            guard !updating, !model.isFeatureMode else { return }
             guard let descriptor = tableView.sortDescriptors.first else { model.setSort(.relevance, ascending: true); return }
             model.setSort(descriptor.key == "name" ? .name : .modified, ascending: descriptor.ascending)
         }
         func tableView(_ tableView: NSTableView, pasteboardWriterForRow row: Int) -> NSPasteboardWriting? {
-            guard model.rows.indices.contains(row) else { return nil }
-            return URL(fileURLWithPath: model.rows[row].item.target) as NSURL
+            guard let index = resultIndex(row) else { return nil }
+            return URL(fileURLWithPath: model.rows[index].item.target) as NSURL
         }
-        @objc func openSelected() { if let table { model.open(table.clickedRow >= 0 ? table.clickedRow : table.selectedRow) } }
+        @objc func openSelected() { if let table, let index = resultIndex(table.clickedRow >= 0 ? table.clickedRow : table.selectedRow) { model.open(index) } }
+        @objc func openMenuTarget() { if menuTargets.count == 1, let item = menuTargets.first { model.openItem(item) } }
         func contextMenu() -> NSMenu {
+            menuTargets = model.selectedItems
             let menu = NSMenu()
-            let open = NSMenuItem(title: "打开", action: #selector(openSelected), keyEquivalent: "")
+            let open = NSMenuItem(title: L10n.text("打开"), action: #selector(openMenuTarget), keyEquivalent: "")
             open.target = self
             if model.selectedIDs.count == 1 { menu.addItem(open); menu.addItem(.separator()) }
             for action in model.availableActions() {
-                let item = NSMenuItem(title: action.builtin == "cut" && action.title == "剪切" ? L10n.prepareMove : action.title,
+                let item = NSMenuItem(title: action.displayTitle,
                                       action: #selector(performAction(_:)), keyEquivalent: "")
                 item.target = self; item.representedObject = action.id; menu.addItem(item)
             }
             return menu
         }
         @objc func performAction(_ sender: NSMenuItem) {
-            guard let id = sender.representedObject as? String, let action = model.availableActions().first(where: { $0.id == id }) else { return }
-            model.executeAction(action)
+            guard let id = sender.representedObject as? String, let action = model.availableActions(for: menuTargets).first(where: { $0.id == id }) else { return }
+            model.executeAction(action, targets: menuTargets)
         }
     }
 }
@@ -142,6 +174,7 @@ private final class FileResultsTableView: NSTableView {
     var onOpen: ((Int) -> Void)?
     var onHotkey: ((NSEvent) -> Bool)?
     var makeContextMenu: (() -> NSMenu?)?
+    var canActOnRow: ((Int) -> Bool)?
     override func keyDown(with event: NSEvent) {
         if (window?.firstResponder as? NSTextView)?.hasMarkedText() == true {
             super.keyDown(with: event); return
@@ -153,7 +186,7 @@ private final class FileResultsTableView: NSTableView {
     }
     override func menu(for event: NSEvent) -> NSMenu? {
         let clicked = row(at: convert(event.locationInWindow, from: nil))
-        guard clicked >= 0 else { return nil }
+        guard clicked >= 0, canActOnRow?(clicked) != false else { return nil }
         if !selectedRowIndexes.contains(clicked) { selectRowIndexes(IndexSet(integer: clicked), byExtendingSelection: false) }
         return makeContextMenu?()
     }
@@ -200,6 +233,7 @@ private final class FileResultRowView: NSTableRowView {
 private final class FileResultNameCell: NSTableCellView {
     private var imageTask: Task<Void, Never>?
     private var path: String?
+    private let grade = NSTextField(labelWithString: "")
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         let icon = NSImageView(); icon.imageScaling = .scaleProportionallyUpOrDown
@@ -207,16 +241,20 @@ private final class FileResultNameCell: NSTableCellView {
         label.maximumNumberOfLines = 1; label.usesSingleLineMode = true
         label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         label.font = .systemFont(ofSize: 13); label.textColor = ThemeToken.standaloneForeground.nsColor
-        for view in [icon, label] { view.translatesAutoresizingMaskIntoConstraints = false; addSubview(view) }
+        grade.font = .systemFont(ofSize: 11); grade.textColor = ThemeToken.foregroundSecondary.nsColor
+        grade.setContentCompressionResistancePriority(.required, for: .horizontal)
+        for view in [icon, label, grade] { view.translatesAutoresizingMaskIntoConstraints = false; addSubview(view) }
         imageView = icon; textField = label
         NSLayoutConstraint.activate([icon.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8), icon.widthAnchor.constraint(equalToConstant: 20),
             icon.heightAnchor.constraint(equalToConstant: 20), icon.centerYAnchor.constraint(equalTo: centerYAnchor),
-            label.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 8), label.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
+            label.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 8), label.trailingAnchor.constraint(lessThanOrEqualTo: grade.leadingAnchor, constant: -6),
+            grade.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8), grade.centerYAnchor.constraint(equalTo: centerYAnchor),
             label.centerYAnchor.constraint(equalTo: centerYAnchor)])
     }
     convenience init() { self.init(frame: .zero) }
     required init?(coder: NSCoder) { nil }
-    func configure(_ item: SearchItem) {
+    func configure(_ item: SearchItem, decoration: SearchResultDecoration?) {
+        grade.stringValue = decoration?.labels.joined(separator: " · ") ?? ""
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineBreakMode = .byTruncatingMiddle
         let text = NSMutableAttributedString(string: item.title, attributes: [.font: NSFont.systemFont(ofSize: 13), .foregroundColor: ThemeToken.standaloneForeground.nsColor, .paragraphStyle: paragraph])

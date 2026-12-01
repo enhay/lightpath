@@ -24,6 +24,10 @@ struct DialogLocation: Sendable {
     let selectedFiles: [String]
     let selectedNames: [String]
     let listFocused: Bool
+
+    func moved(to frame: CGRect) -> DialogLocation {
+        DialogLocation(frame: frame, folder: folder, selectedFiles: selectedFiles, selectedNames: selectedNames, listFocused: listFocused)
+    }
 }
 
 // AX references are immutable handles. All reads and writes below run outside the main actor.
@@ -86,6 +90,23 @@ final class OpenSavePanelAdapter: FileWindowAdapter, @unchecked Sendable {
            let locationControl, Self.string(locationControl, kAXIdentifierAttribute) == "where popup" { return self }
         // AppKit replaces these controls on navigation while retaining the same panel element.
         return OpenSavePanelAdapter(pid: pid, sourceApp: sourceApp, bundleIdentifier: bundleIdentifier, element: element)
+    }
+
+    // The window a sheet panel hangs from; nil when the panel is a window itself.
+    var hostWindow: AXUIElement? {
+        guard Self.string(element, kAXRoleAttribute) != kAXWindowRole else { return nil }
+        var node = PlatformProbeSupport.element(element, kAXParentAttribute)
+        for _ in 0..<6 {
+            guard let current = node else { return nil }
+            if Self.string(current, kAXRoleAttribute) == kAXWindowRole { return current }
+            node = PlatformProbeSupport.element(current, kAXParentAttribute)
+        }
+        return nil
+    }
+
+    // Window geometry alone, for following a moved or resized dialog without rereading its contents.
+    func currentFrame() -> CGRect? {
+        Self.isPanel(element) ? Self.frame(element) : nil
     }
 
     func readLocation() -> DialogLocation? {
@@ -151,19 +172,19 @@ final class OpenSavePanelAdapter: FileWindowAdapter, @unchecked Sendable {
     }
 
     private func navigateOffMain(_ path: String, isFolder: Bool) async throws {
-        guard path.hasPrefix("/") else { throw ItemExecutionError(message: "需要完整文件路径") }
+        guard path.hasPrefix("/") else { throw ItemExecutionError(message: L10n.text("需要完整文件路径")) }
         var directory: ObjCBool = false
         guard FileManager.default.fileExists(atPath: path, isDirectory: &directory), directory.boolValue == isFolder else {
-            throw ItemExecutionError(message: "文件或文件夹已不存在：\(path)")
+            throw ItemExecutionError(message: L10n.text("文件或文件夹已不存在：%1$@", String(describing: path)))
         }
         try Task.checkCancellation()
-        guard Self.activePanelMatches(self) else { throw ItemExecutionError(message: "焦点已离开目标对话框，未发送路径") }
+        guard Self.activePanelMatches(self) else { throw ItemExecutionError(message: L10n.text("焦点已离开目标对话框，未发送路径")) }
         if isFolder, readLocation()?.folder == URL(fileURLWithPath: path).resolvingSymlinksInPath().path { return }
         try await expandSavePanelForNavigation()
         try Task.checkCancellation()
-        guard Self.activePanelMatches(self) else { throw ItemExecutionError(message: "焦点已离开目标对话框，未发送路径") }
+        guard Self.activePanelMatches(self) else { throw ItemExecutionError(message: L10n.text("焦点已离开目标对话框，未发送路径")) }
         guard PlatformProbeSupport.postKey(5, flags: [.maskCommand, .maskShift], pid: pid) else {
-            throw ItemExecutionError(message: "前台应用已变化，未发送路径")
+            throw ItemExecutionError(message: L10n.text("前台应用已变化，未发送路径"))
         }
         var pathField: AXUIElement?
         for _ in 0..<40 {
@@ -176,26 +197,26 @@ final class OpenSavePanelAdapter: FileWindowAdapter, @unchecked Sendable {
                 break
             }
         }
-        guard let field = pathField else { throw ItemExecutionError(message: "未找到“前往文件夹”输入框，未写入路径") }
+        guard let field = pathField else { throw ItemExecutionError(message: L10n.text("未找到“前往文件夹”输入框，未写入路径")) }
         try Task.checkCancellation()
         guard Self.frontPID() == pid,
               let focusedForWrite = PlatformProbeSupport.element(AXUIElementCreateSystemWide(), kAXFocusedUIElementAttribute),
               CFEqual(field, focusedForWrite), Self.hasAncestor(field, element), Self.hasGoToAncestor(field) else {
-            throw ItemExecutionError(message: "焦点已变化，未写入路径")
+            throw ItemExecutionError(message: L10n.text("焦点已变化，未写入路径"))
         }
         try Task.checkCancellation()
         guard AXUIElementSetAttributeValue(field, kAXValueAttribute as CFString, path as CFString) == .success else {
-            throw ItemExecutionError(message: "无法写入目标路径")
+            throw ItemExecutionError(message: L10n.text("无法写入目标路径"))
         }
         try Task.checkCancellation()
         guard Self.frontPID() == pid,
               let focused = PlatformProbeSupport.element(AXUIElementCreateSystemWide(), kAXFocusedUIElementAttribute),
               CFEqual(field, focused), Self.string(field, kAXValueAttribute) == path,
               Self.hasGoToAncestor(field) else {
-            throw ItemExecutionError(message: "焦点或路径已变化，未确认跳转")
+            throw ItemExecutionError(message: L10n.text("焦点或路径已变化，未确认跳转"))
         }
         try Task.checkCancellation()
-        guard PlatformProbeSupport.postKey(36, pid: pid) else { throw ItemExecutionError(message: "前台应用已变化，未确认跳转") }
+        guard PlatformProbeSupport.postKey(36, pid: pid) else { throw ItemExecutionError(message: L10n.text("前台应用已变化，未确认跳转")) }
         // Confirm only Go to Folder. Never send a second Return to Open/Save.
         let resolvedPath = URL(fileURLWithPath: path).resolvingSymlinksInPath().path
         var selectionWritten = false
@@ -213,7 +234,7 @@ final class OpenSavePanelAdapter: FileWindowAdapter, @unchecked Sendable {
                 selectionWritten = try selectSaveFile(resolvedPath)
             }
         }
-        throw ItemExecutionError(message: "已发送跳转，但未能读回目标目录或文件选择，请检查对话框")
+        throw ItemExecutionError(message: L10n.text("已发送跳转，但未能读回目标目录或文件选择，请检查对话框"))
     }
 
     private func selectSaveFile(_ path: String) throws -> Bool {
@@ -226,16 +247,16 @@ final class OpenSavePanelAdapter: FileWindowAdapter, @unchecked Sendable {
         for child in PlatformProbeSupport.children(list) {
             guard let file = Self.nodes(child, limit: 24, descendIntoFiles: true).first(where: { Self.path($0) == path }) else { continue }
             guard Self.value(file, kAXEnabledAttribute) as? Bool != false else {
-                throw ItemExecutionError(message: "保存对话框当前不允许选择这个文件")
+                throw ItemExecutionError(message: L10n.text("保存对话框当前不允许选择这个文件"))
             }
             var writable = DarwinBoolean(false)
             guard AXUIElementIsAttributeSettable(list, kAXSelectedChildrenAttribute as CFString, &writable) == .success,
-                  writable.boolValue else { throw ItemExecutionError(message: "保存对话框不允许选中这个文件") }
+                  writable.boolValue else { throw ItemExecutionError(message: L10n.text("保存对话框不允许选中这个文件")) }
             try Task.checkCancellation()
             guard Self.activePanelMatches(self), Self.hasAncestor(list, element), Self.hasAncestor(child, list),
                   Self.hasAncestor(file, child), Self.path(file) == path,
                   FileManager.default.fileExists(atPath: path) else {
-                throw ItemExecutionError(message: "目标文件或对话框已变化，未选中文件")
+                throw ItemExecutionError(message: L10n.text("目标文件或对话框已变化，未选中文件"))
             }
             try Task.checkCancellation()
             // AppKit can apply this selection yet return attributeUnsupported; only the subsequent URL readback proves success.
@@ -254,11 +275,11 @@ final class OpenSavePanelAdapter: FileWindowAdapter, @unchecked Sendable {
         // A collapsed save panel exposes only a folder name, so navigation needs its native file browser for readback.
         try Task.checkCancellation()
         guard Self.activePanelMatches(self), Self.hasAncestor(disclosure, element) else {
-            throw ItemExecutionError(message: "焦点已离开目标保存对话框，未展开")
+            throw ItemExecutionError(message: L10n.text("焦点已离开目标保存对话框，未展开"))
         }
         try Task.checkCancellation()
         guard AXUIElementPerformAction(disclosure, kAXPressAction as CFString) == .success else {
-            throw ItemExecutionError(message: "无法展开保存对话框，未发送路径")
+            throw ItemExecutionError(message: L10n.text("无法展开保存对话框，未发送路径"))
         }
         for _ in 0..<40 {
             try await Task.sleep(for: .milliseconds(50))
@@ -266,17 +287,17 @@ final class OpenSavePanelAdapter: FileWindowAdapter, @unchecked Sendable {
             let controls = Self.nodes(element, limit: 180, descendIntoFiles: false)
             if controls.contains(where: { FocusTracker.isFileListContainer($0) }) { return }
         }
-        throw ItemExecutionError(message: "保存对话框尚未显示文件列表，未发送路径")
+        throw ItemExecutionError(message: L10n.text("保存对话框尚未显示文件列表，未发送路径"))
     }
 
     private func panelAvailableDuringTransition() throws -> Bool {
-        guard Self.frontPID() == pid else { throw ItemExecutionError(message: "已停止跳转：前台应用已变化") }
+        guard Self.frontPID() == pid else { throw ItemExecutionError(message: L10n.text("已停止跳转：前台应用已变化")) }
         var identifier: CFTypeRef?
         let result = AXUIElementCopyAttributeValue(element, kAXIdentifierAttribute as CFString, &identifier)
         // AppKit transiently returns cannotComplete while its Go to Folder sheet animates.
         if result == .cannotComplete { return false }
         guard result == .success, let name = identifier as? String, ["open-panel", "save-panel"].contains(name) else {
-            throw ItemExecutionError(message: "已停止跳转：目标对话框已关闭或变化")
+            throw ItemExecutionError(message: L10n.text("已停止跳转：目标对话框已关闭或变化"))
         }
         return true
     }

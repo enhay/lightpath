@@ -1,0 +1,522 @@
+"\n旧数据未改动。解决问题后请重新打开轻径。" = "\nYour previous data has not changed. Resolve the problem, then reopen LessFinder.";
+"%1$@ 个项目" = "%1$@ items";
+"%1$@必须填写正整数，或留空。" = "%1$@ must be a positive integer or left blank.";
+"%1$@的更多操作" = "More actions for %1$@";
+"AppleScript 命令执行失败" = "The AppleScript command failed";
+"Finder 未返回目标文件夹" = "Finder did not return the target folder";
+"Finder 未选中目标文件" = "Finder did not select the target file";
+"Finder 窗口已变化，未打开文件" = "The Finder window changed. The file was not opened.";
+"Finder 窗口已变化，未跳转" = "The Finder window changed. Navigation was cancelled.";
+"LessFinder: 无法创建应用目录的 FSEvents 监听" = "LessFinder: Could not create FSEvents monitoring for app folders";
+"LessFinder: 无法启动应用目录的 FSEvents 监听" = "LessFinder: Could not start FSEvents monitoring for app folders";
+"LessFinder: 无法扫描应用目录 %@：%@" = "LessFinder: Could not scan app folder %@: %@";
+"[失败] AppleScript: %1$@" = "[Failed] AppleScript: %1$@";
+"action_path 只用于条目动作，不能在此命令中使用" = "action_path is only available for item actions and cannot be used in this command";
+"hotkeyScope 必须是 Local、FileManager 或 Global" = "hotkeyScope must be Local, FileManager, or Global";
+"launcher 必须是 doubleCommand、含修饰键的组合（如 cmd+space）或 F1–F20" = "launcher must be doubleCommand, a key combination with modifiers (such as cmd+space), or F1–F20";
+"repeatAction 必须是 fileSearch 或 hide" = "repeatAction must be fileSearch or hide";
+"suggestionProvider 必须是 google、bing、baidu 或 null" = "suggestionProvider must be google, bing, baidu, or null";
+"terminal 不能为空" = "terminal must not be empty";
+"theme 必须是 light、dark 或 system" = "theme must be light, dark, or system";
+"上一个／下一个结果" = "Previous / Next Result";
+"上移" = "Move Up";
+"上级目录" = "Parent Folder";
+"下移" = "Move Down";
+"下载" = "Downloads";
+"不常用文件" = "Uncommon Files";
+"不索引" = "Do Not Index";
+"不限时间" = "Any Time";
+"个人目录" = "Home";
+"中键打开目录菜单" = "Open folder menu with middle click";
+"主题" = "Theme";
+"优先级" = "Priority";
+"优先级必须是 high、normal、low、ignore 或 notIndex" = "Priority must be high, normal, low, ignore, or notIndex";
+"优先级文件夹必须使用绝对路径或 ~/ 路径" = "Priority folders must use absolute paths or ~/ paths";
+"优先级规则 kind 必须是 folder 或 regex" = "Priority rule kind must be folder or regex";
+"优先级规则必须提供 pattern" = "Priority rules require a pattern";
+"低" = "Low";
+"低优先级" = "Low Priority";
+"例如 cmd+shift+c；留空表示不设置。" = "For example, cmd+shift+c. Leave blank for no shortcut.";
+"例如 ctrl+space" = "For example, ctrl+space";
+"保存" = "Save";
+"保存对话框不允许选中这个文件" = "The save dialog does not allow this file to be selected";
+"保存对话框尚未显示文件列表，未发送路径" = "The save dialog has not displayed its file list. The path was not sent.";
+"保存对话框当前不允许选择这个文件" = "The save dialog does not currently allow this file to be selected";
+"修改日期范围必须是正整数天数，且不超过 4294967295" = "The modification date range must be a positive number of days, no greater than 4294967295";
+"修改日期范围必须是非负天数" = "The modification date range must be a nonnegative number of days";
+"修改时间" = "Date Modified";
+"修改时间：最新在前" = "Date Modified: Newest First";
+"修改时间：最早在前" = "Date Modified: Oldest First";
+"允许轻径 读取当前窗口并响应双击 ⌘。授权后会自动启用，无需重启。" = "Allow LessFinder to read the current window and respond to a double press of ⌘. It activates automatically after access is granted, without restarting.";
+"全屏应用中禁用启动热键" = "Disable launcher hotkey in full-screen apps";
+"全选" = "Select All";
+"全部" = "All";
+"关机" = "Shut Down";
+"关键词" = "Keyword";
+"关闭" = "Close";
+"其他已打开的目录" = "Other Open Folders";
+"这是内置功能，可调整名称、启用状态和快捷键。" = "This is a built-in feature. You can change its name, enabled state, and shortcut.";
+"再次按启动热键" = "Pressing the launcher hotkey again";
+"准备移动（Finder ⌥⌘V）" = "Prepare to Move (Finder ⌥⌘V)";
+"切回打开／保存对话框时跳到 Finder 当前目录" = "Jump to the current Finder folder when returning to an open/save dialog";
+"切换到文件搜索窗口" = "Switch to File Search";
+"切换预览（⌥P）" = "Toggle Preview (⌥P)";
+"创建时间" = "Date Created";
+"删除" = "Delete";
+"前台应用已变化，未发送路径" = "The frontmost app changed. The path was not sent.";
+"前台应用已变化，未确认跳转" = "The frontmost app changed. Navigation was not confirmed.";
+"前往完全磁盘访问" = "Open Full Disk Access";
+"剪切" = "Cut";
+"加载更多（已显示 %1$@ / %2$@）" = "Load More (%1$@ of %2$@ shown)";
+"动作" = "Actions";
+"动作 id 必须非空且不重复" = "Action IDs must be nonempty and unique";
+"动作已完成，但未能保存搜索历史：%1$@" = "Action completed, but could not save search history: %1$@";
+"动作必须提供标题" = "Actions require a title";
+"动作快捷键无效：%1$@" = "Invalid action shortcut: %1$@";
+"动作菜单" = "Actions Menu";
+"包含不常用文件" = "Include uncommon files";
+"包含文件" = "Include Files";
+"包含文件夹" = "Include Folders";
+"匹配内容" = "Pattern";
+"匹配方式" = "Match By";
+"历史" = "History";
+"去授权" = "Grant Access";
+"参数" = "Arguments";
+"参数 %1$@" = "Argument %1$@";
+"双击 ⌘" = "Double-press ⌘";
+"双击空白打开目录菜单" = "Open folder menu by double-clicking blank space";
+"取消" = "Cancel";
+"只支持有效的 http 或 https 网页地址" = "Only valid http or https URLs are supported";
+"可留空；使用绝对路径或 ~/ 路径。打开 .app 时不支持指定工作目录。" = "Optional. Use an absolute path or ~/ path. A working directory cannot be set when opening an .app.";
+"可选择应用，或填写应用标识，例如 com.apple.finder。" = "Choose an app or enter its bundle identifier, for example com.apple.finder.";
+"名称" = "Name";
+"名称：升序" = "Name: Ascending";
+"名称：降序" = "Name: Descending";
+"启动与外观" = "Startup and Appearance";
+"启动器" = "Launcher";
+"启动器组合键" = "Launcher Key Combination";
+"启动快捷键" = "Activation Shortcuts";
+"启用" = "Enabled";
+"启用增强索引" = "Enable enhanced indexing";
+"命令" = "Commands";
+"命令和文件动作的快捷键在各自页面编辑。目录菜单快捷键在文件窗口中使用。" = "Edit command and file action shortcuts on their respective pages. The folder menu shortcut works in file windows.";
+"命令快捷键无效：%1$@" = "Invalid command shortcut: %1$@";
+"命令未配置程序路径" = "No program path is configured for this command";
+"命令需有标题和不含空格的关键字" = "Commands require a title and a keyword without spaces";
+"固定快捷键" = "Built-in Shortcuts";
+"图片" = "Images";
+"在此处打开终端" = "Open Terminal Here";
+"在浏览器中打开" = "Open in Browser";
+"增强索引" = "Enhanced Index";
+"增强索引仅支持本地磁盘：%1$@" = "Enhanced indexing only supports local disks: %1$@";
+"增强索引未开启" = "Enhanced indexing is disabled";
+"增强索引范围" = "Enhanced Index Scope";
+"增强索引需要完全磁盘访问权限" = "Enhanced indexing requires Full Disk Access";
+"复制" = "Copy";
+"复制当前目录路径" = "Copy Current Folder Path";
+"复制文件名" = "Copy Filename";
+"复制路径" = "Copy Path";
+"大小" = "Size";
+"失去焦点时隐藏启动器" = "Hide launcher when it loses focus";
+"好" = "OK";
+"尚未添加项目" = "No items added yet";
+"展示更多“%1$@”的文件搜索结果" = "Show more file results for “%1$@”";
+"展示更多文件搜索结果" = "Show more file search results";
+"工作目录" = "Working Directory";
+"已停止跳转：前台应用已变化" = "Navigation stopped: The frontmost app changed";
+"已停止跳转：目标对话框已关闭或变化" = "Navigation stopped: The target dialog closed or changed";
+"已停用" = "Disabled";
+"已准备移动，到 Finder 按 ⌥⌘V" = "Ready to move. Press ⌥⌘V in Finder.";
+"已发送跳转，但未能读回目标目录或文件选择，请检查对话框" = "Navigation was sent, but the target folder or file selection could not be verified. Check the dialog.";
+"已展开" = "Expanded";
+"已打开，但未能保存搜索历史：%1$@" = "Opened, but could not save search history: %1$@";
+"已折叠" = "Collapsed";
+"已授权" = "Granted";
+"已索引 %1$@ 个项目" = "%1$@ items indexed";
+"应用" = "App";
+"应用已不存在或不是有效的应用：%1$@" = "The app no longer exists or is invalid: %1$@";
+"应用集成" = "App Integration";
+"开启增强索引" = "Enable Enhanced Indexing";
+"开启增强索引时至少指定一个目录" = "Specify at least one folder when enabling enhanced indexing";
+"当前文件窗口的目录跳转尚未接入" = "Folder navigation is not connected for the current file window";
+"当前条目不是文件或文件夹" = "The current item is not a file or folder";
+"快捷键" = "Shortcuts";
+"快捷键使用辅助功能权限，无需另行开启输入监控。" = "Hotkeys use Accessibility permission. Input Monitoring is not required.";
+"快捷键暂不可用，请在系统设置中重新开启 LessFinder 的辅助功能权限。" = "The hotkey is unavailable. Re-enable Accessibility for LessFinder in System Settings.";
+"快捷键适用范围" = "Shortcut Scope";
+"所选应用没有有效的应用标识。" = "The selected app has no valid bundle identifier.";
+"打开" = "Open";
+"打开启动器" = "Open Launcher";
+"打开所在文件夹" = "Show in Finder";
+"打开文件搜索窗口" = "Open File Search Window";
+"打开此文件夹" = "Open This Folder";
+"打开终端" = "Open Terminal";
+"打开配置文件" = "Open Configuration File";
+"扩展名" = "Extensions";
+"授权完全磁盘访问…" = "Grant Full Disk Access…";
+"排序" = "Sort";
+"排除目录名称" = "Excluded Folder Names";
+"排除项须为目录名称，不能包含路径分隔符" = "Exclusions must be folder names without path separators";
+"搜索优先级" = "Search Priorities";
+"搜索动作" = "Search actions";
+"搜索应用和文件" = "Search apps and files";
+"搜索建议" = "Search Suggestions";
+"搜索文件" = "Search Files";
+"搜索文件夹必须使用绝对路径或 ~/ 路径" = "Search folders must use absolute paths or ~/ paths";
+"搜索目录" = "Search Folders";
+"搜索目录需要绝对路径或 ~/：%1$@" = "Search folders require an absolute path or ~/ path: %1$@";
+"搜索窗口" = "Search Window";
+"搜索窗口与文件管理器" = "Search Window and File Manager";
+"搜索网页" = "Search the web";
+"搜索过滤器" = "Search Filters";
+"撤销" = "Undo";
+"收藏夹" = "Favorites";
+"收藏夹、历史和命令" = "Favorites, history, and commands";
+"收藏当前目录" = "Add Current Folder to Favorites";
+"收藏目录" = "Favorite Folders";
+"收藏目录会显示在 Finder 的目录导航菜单中。" = "Favorite folders appear in Finder’s folder navigation menu.";
+"收起" = "Show Less";
+"文件" = "Files";
+"文件动作" = "File Actions";
+"文件名正则无效：%1$@" = "Invalid filename regular expression: %1$@";
+"文件名正则表达式" = "Filename Regular Expression";
+"文件夹" = "Folders";
+"文件夹不存在：%1$@" = "The folder does not exist: %1$@";
+"文件夹填写绝对路径或 ~/ 路径；正则表达式用于匹配文件名。" = "For folders, enter an absolute path or ~/ path. Regular expressions match filenames.";
+"文件夹路径" = "Folder Path";
+"文件已不存在" = "The file no longer exists";
+"文件已不存在：%1$@" = "The file no longer exists: %1$@";
+"文件或文件夹已不存在：%1$@" = "The file or folder no longer exists: %1$@";
+"文件搜索" = "File Search";
+"文件窗口" = "File Windows";
+"文件窗口已关闭" = "The file window has closed";
+"文件窗口正在跳转" = "The file window is navigating";
+"文件管理器" = "File Manager";
+"文件索引未就绪" = "The file index is not ready";
+"文件预览" = "File Preview";
+"文档" = "Documents";
+"文稿" = "Documents";
+"新建文件" = "New File";
+"新建文件夹" = "New Folder";
+"新建目标必须位于当前文件夹内" = "The new item must be inside the current folder";
+"无搜索结果" = "No Results";
+"无法保存启动器位置：%1$@" = "Could not save launcher position: %1$@";
+"无法保存最近应用：%1$@" = "Could not save recent apps: %1$@";
+"无法保存设置" = "Could Not Save Settings";
+"无法保存访问历史：%1$@" = "Could not save folder history: %1$@";
+"无法写入剪贴板" = "Could not write to the clipboard";
+"无法写入目标路径" = "Could not enter the target path";
+"无法创建 AppleScript 命令" = "Could not create the AppleScript command";
+"无法创建文件变化监听" = "Could not create file change monitoring";
+"无法创建文件搜索" = "Could not create file search";
+"无法启动文件变化监听" = "Could not start file change monitoring";
+"无法将文件放入剪贴板" = "Could not copy the file to the clipboard";
+"无法展开保存对话框，未发送路径" = "Could not expand the save dialog. The path was not sent.";
+"无法应用搜索配置：%1$@" = "Could not apply search configuration: %1$@";
+"无法收藏目录：%1$@" = "Could not add folder to favorites: %1$@";
+"无法查询文件：%1$@" = "Could not search files: %1$@";
+"无法编码搜索内容" = "Could not encode search terms";
+"无法读取已打开的目录" = "Could not read open folders";
+"无法读取搜索历史：%1$@" = "Could not read search history: %1$@";
+"无法读取文件属性：%1$@" = "Could not read file properties: %1$@";
+"无法读取最近应用：%1$@" = "Could not read recent apps: %1$@";
+"无法读取磁盘的文件变化记录标识：%1$@" = "Could not read the disk’s file change journal identifier: %1$@";
+"普通" = "Normal";
+"普通文件搜索使用 Spotlight。增强索引用于指定目录的拼音首字母和模糊搜索，需要完全磁盘访问权限。" = "Standard file search uses Spotlight. Enhanced indexing enables pinyin initials and fuzzy search in selected folders and requires Full Disk Access.";
+"更多" = "More";
+"更多最近目录" = "More Recent Folders";
+"最近 %1$@ 天" = "Last %1$@ Days";
+"最近修改" = "Date Modified";
+"最近修改天数" = "Modified Within Days";
+"最近的 Finder 窗口没有可用的文件夹" = "The most recent Finder window has no available folder";
+"最近访问" = "Recently Visited";
+"未单独配置的应用默认启用集成。可为指定应用关闭冲突的功能。" = "Integration is enabled by default for apps without individual settings. Disable conflicting features for specific apps here.";
+"未安装 Visual Studio Code" = "Visual Studio Code is not installed";
+"未实现的命令：%1$@" = "Command not implemented: %1$@";
+"未找到“前往文件夹”输入框，未写入路径" = "Could not find the Go to Folder field. The path was not entered.";
+"未授权" = "Not Granted";
+"未知优先级：%1$@" = "Unknown priority: %1$@";
+"未知内置动作：%1$@" = "Unknown built-in action: %1$@";
+"未知内置命令：%1$@" = "Unknown built-in command: %1$@";
+"未知文件动作：%1$@" = "Unknown file action: %1$@";
+"未能导入旧版数据" = "Could not import data from the previous version";
+"未设置" = "Not Set";
+"未设置快捷键" = "No Shortcut";
+"权限" = "Permissions";
+"桌面" = "Desktop";
+"正整数；留空不限。" = "A positive integer. Leave blank for no limit.";
+"此动作不适用于当前选择" = "This action is not available for the current selection";
+"此动作已删除、停用或不适用于当前条目" = "This action was removed, disabled, or is unavailable for the current item";
+"此命令已从配置中删除或停用" = "This command was removed or disabled in the configuration";
+"此网页搜索已从配置中删除或停用" = "This web search was removed or disabled in the configuration";
+"此设置已在其他地方修改，请取消后重新编辑。" = "This setting changed elsewhere. Cancel and edit it again.";
+"每行一个目录名称，例如 .git。所有索引目录下的同名子目录都会排除。" = "One folder name per line, for example .git. Matching subfolders are excluded throughout all indexed folders.";
+"每行一个绝对路径或 ~/ 路径。" = "One absolute path or ~/ path per line.";
+"每项作为一个参数原样传递，无需添加 shell 引号。支持 {query}、{current_folder}、{selected_file}、{action_path}。" = "Each item is passed as a single argument without shell quoting. Supports {query}, {current_folder}, {selected_file}, {action_path}.";
+"每项作为一个参数原样传递，无需添加 shell 引号。支持 {query}、{current_folder}、{selected_file}。" = "Each item is passed as a single argument without shell quoting. Supports {query}, {current_folder}, {selected_file}.";
+"没有可搜索的本地磁盘" = "No searchable local disks";
+"没有可跳转的打开或保存对话框" = "No open or save dialog is available for navigation";
+"没有找到相关结果。换个关键词再试试？" = "No matching results. Try another keyword.";
+"没有找到配置的终端应用：%1$@" = "Could not find the configured terminal app: %1$@";
+"浅色" = "Light";
+"深色" = "Dark";
+"添加%1$@" = "Add %1$@";
+"添加…" = "Add…";
+"添加参数" = "Add Argument";
+"点下面的按钮，会打开“完全磁盘访问”设置，并在 Finder 中选中 LessFinder。把 LessFinder 拖进列表并打开开关即可。授权后自动索引配置中的目录，支持文件名拼音首字母和模糊搜索。" = "The button below opens Full Disk Access settings and selects LessFinder in Finder. Drag LessFinder into the list and turn it on. Once access is granted, configured folders are indexed automatically for pinyin initials and fuzzy filename search.";
+"焦点已变化，未写入路径" = "Focus changed. The path was not entered.";
+"焦点已离开目标保存对话框，未展开" = "The target save dialog lost focus. It was not expanded.";
+"焦点已离开目标对话框，未发送路径" = "The target dialog lost focus. The path was not sent.";
+"焦点或路径已变化，未确认跳转" = "Focus or the path changed. Navigation was not confirmed.";
+"用 VS Code 编辑" = "Edit in VS Code";
+"用 {query} 表示搜索内容；不含此占位符时直接打开网页。" = "Use {query} for search terms. Without this placeholder, the webpage opens directly.";
+"用关键词限定文件类型、目录或修改日期，例如 doc: 合同。" = "Use keywords to filter by file type, folder, or modification date, for example doc: contract.";
+"用分号分隔绝对路径或 ~/ 路径。留空不限。" = "Separate absolute paths or ~/ paths with semicolons. Leave blank for all folders.";
+"用分号分隔，例如 pdf;docx;md。留空不限。" = "Separate with semicolons, for example pdf;docx;md. Leave blank for all extensions.";
+"留空表示不设置。例如 ctrl+option+space。" = "Leave blank for no shortcut. For example, ctrl+option+space.";
+"登录时启动" = "Launch at login";
+"百度" = "Baidu";
+"目录" = "Folder";
+"目录菜单" = "Folder Menu";
+"目标对话框已关闭" = "The target dialog has closed";
+"目标文件夹已不存在" = "The target folder no longer exists";
+"目标文件或对话框已变化，未选中文件" = "The target file or dialog changed. The file was not selected.";
+"直接输入搜索" = "Type to Search";
+"相关性" = "Relevance";
+"移除" = "Remove";
+"移除参数 %1$@" = "Remove argument %1$@";
+"程序" = "Program";
+"程序不存在或不可执行：%1$@" = "The program does not exist or is not executable: %1$@";
+"程序不是有效应用：%1$@" = "The program is not a valid app: %1$@";
+"窗口" = "Window";
+"窗口位置必须是有限数值" = "Window coordinates must be finite numbers";
+"筛选" = "Filters";
+"筛选关键字必须非空、不重复，不能包含空白或路径分隔符" = "Filter keywords must be nonempty and unique, without whitespace or path separators";
+"筛选条件必须提供标题" = "Filters require a title";
+"筛选条件至少要包含文件或文件夹" = "Filters must include files or folders";
+"粘贴" = "Paste";
+"系统命令未完成：%1$@" = "The system command did not finish: %1$@";
+"系统未能开始文件搜索" = "The system could not start file search";
+"系统未能打开文件" = "The system could not open the file";
+"系统未能打开网页：%1$@" = "The system could not open the webpage: %1$@";
+"系统未能打开：%1$@" = "The system could not open: %1$@";
+"系统未返回 Visual Studio Code" = "The system did not return Visual Studio Code";
+"系统未返回已打开的应用" = "The system did not return the opened app";
+"系统未返回终端应用" = "The system did not return the terminal app";
+"系统登录项设置…" = "System Login Items Settings…";
+"索引更新失败：%1$@" = "Index update failed: %1$@";
+"索引未就绪：%1$@" = "Index not ready: %1$@";
+"索引正在更新，请稍后再试" = "The index is updating. Try again shortly.";
+"索引状态" = "Index Status";
+"索引目录" = "Indexed Folders";
+"索引目录不存在或不是实际目录：%1$@" = "The indexed folder does not exist or is not a physical directory: %1$@";
+"索引目录必须使用绝对路径或 ~/ 路径" = "Indexed folders must use absolute paths or ~/ paths";
+"索引范围" = "Index Scope";
+"组合键" = "Key Combination";
+"组合键需包含修饰键，例如 cmd+space；也支持 F1–F20。" = "Key combinations must include a modifier, for example cmd+space. F1–F20 are also supported.";
+"终端应用" = "Terminal App";
+"编辑" = "Edit";
+"编辑%1$@" = "Edit %1$@";
+"编辑快捷键…" = "Edit Shortcuts…";
+"编辑筛选条件" = "Edit Filters";
+"编辑索引目录…" = "Edit Indexed Folders…";
+"网址" = "URL";
+"网页搜索" = "Web Search";
+"网页搜索 URL 必须是有效的 http 或 https 地址" = "Web search URLs must be valid http or https addresses";
+"网页搜索和命令的 id 必须非空且不重复" = "Web search and command IDs must be nonempty and unique";
+"网页搜索需有标题和不含空格的关键字" = "Web searches require a title and a keyword without spaces";
+"自动附加到查询中的搜索文本，可留空。" = "Optional search text appended to the query automatically.";
+"自定义动作必须提供 programPath" = "Custom actions require programPath";
+"自定义命令必须提供 programPath" = "Custom commands require programPath";
+"自定义组合键" = "Custom Key Combination";
+"菜单快捷键须为空、含修饰键的组合或 F1–F20" = "The menu shortcut must be blank, a key combination with modifiers, or F1–F20";
+"要关闭电脑吗？" = "Shut down your computer?";
+"要重新启动电脑吗？" = "Restart your computer?";
+"视频" = "Videos";
+"设置…" = "Settings…";
+"请从文件搜索窗口查看更多结果" = "View more results in the File Search window";
+"请先保存其他应用中尚未保存的内容。" = "Save any unsaved work in other apps first.";
+"请先在菜单中开启增强索引" = "Enable enhanced indexing in the menu first";
+"请先退出旧版 Listary，再重新启动轻径以导入配置和历史。" = "Quit the previous Listary app, then restart LessFinder to import configuration and history.";
+"请填写收藏名称，并选择目录或填写绝对路径、~/ 路径。" = "Enter a favorite name and choose a folder or enter an absolute path or ~/ path.";
+"请输入当前文件夹内的相对名称" = "Enter a relative name within the current folder";
+"请输入搜索内容" = "Enter search terms";
+"请选择应用；同一个应用不能重复添加。" = "Choose an app. The same app cannot be added twice.";
+"请选择筛选条件后输入文件名" = "Choose a filter, then enter a filename";
+"请配置绝对路径：%1$@" = "Configure an absolute path: %1$@";
+"调整文件结果的优先级，或隐藏不需要的结果。" = "Adjust file result priorities or hide unwanted results.";
+"跟随系统" = "System";
+"路径" = "Path";
+"跳到 Finder 当前目录" = "Jump to Current Finder Folder";
+"轻径" = "LessFinder";
+"轻径 %1$@" = "LessFinder %1$@";
+"轻径 — %1$@" = "LessFinder — %1$@";
+"轻径权限" = "LessFinder Permissions";
+"轻径设置" = "LessFinder Settings";
+"轻径：打开菜单查看权限" = "LessFinder: Open the menu to review permissions";
+"轻径：打开菜单查看问题" = "LessFinder: Open the menu to review issues";
+"辅助功能" = "Accessibility";
+"辅助功能用于全局热键和文件窗口集成。完全磁盘访问仅在使用增强索引时需要。" = "Accessibility is used for global hotkeys and file window integration. Full Disk Access is only needed for enhanced indexing.";
+"辅助功能设置…" = "Accessibility Settings…";
+"输入关键词和搜索内容，直接打开对应网站。" = "Enter a keyword and search terms to open the corresponding website.";
+"输入关键词开始搜索吧～" = "Enter a keyword to start searching";
+"输入关键词执行命令；自定义命令可打开应用或运行程序。" = "Enter a keyword to run a command. Custom commands can open apps or run programs.";
+"输入监控" = "Input Monitoring";
+"返回上级：%1$@" = "Parent Folder: %1$@";
+"这条命令需要当前文件夹，当前没有可用的文件窗口信息" = "This command needs a current folder, but no file window information is available";
+"这条命令需要当前文件夹，请先激活一个文件窗口" = "This command needs a current folder. Activate a file window first.";
+"这条命令需要选中的文件，当前没有可用的文件窗口信息" = "This command needs a selected file, but no file window information is available";
+"这项设置已在其他地方修改。请取消编辑后重新打开，以免覆盖新内容。" = "This setting changed elsewhere. Cancel editing and reopen it to avoid overwriting the new value.";
+"退出" = "Quit";
+"选中搜索结果后，使用动作菜单或快捷键操作文件。" = "Select a result, then use the actions menu or a shortcut to work with the file.";
+"选择…" = "Choose…";
+"选择应用…" = "Choose App…";
+"选择应用或可执行文件。" = "Choose an app or executable file.";
+"选择文件查看预览" = "Select a file to preview";
+"通用" = "General";
+"通过系统打开应用时不能指定工作目录；需要工作目录时请配置可执行文件路径" = "A working directory cannot be set when opening an app through the system. Configure an executable path if a working directory is needed.";
+"配置文件第 %1$@ 行：%2$@" = "Configuration line %1$@: %2$@";
+"配置最外层必须是 JSON 对象" = "The configuration root must be a JSON object";
+"配置第 %1$@ 行：%2$@" = "Configuration line %1$@: %2$@";
+"重做" = "Redo";
+"重建索引" = "Rebuild Index";
+"重新启动" = "Restart";
+"重置启动器位置" = "Reset Launcher Position";
+"附加搜索条件" = "Additional Search Terms";
+"隐藏启动器" = "Hide Launcher";
+"隐藏结果" = "Hide Results";
+"需要在系统登录项中允许轻径 启动。" = "Allow LessFinder to launch in the system Login Items settings.";
+"需要完整文件路径" = "A full file path is required";
+"静默运行" = "Run Silently";
+"音频" = "Audio";
+"高" = "High";
+"高优先级" = "High Priority";
+"高级" = "Advanced";
+"搜索建议：关闭" = "Off";
+
+
+
+
+
+
+
+
+
+
+
+"保存密钥" = "Save key";
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+"使用指南" = "Getting Started";
+"使用指南…" = "Getting Started…";
+"欢迎使用轻径" = "Welcome to LessFinder";
+"快速找到，轻松直达。" = "Find it fast. Get there easily.";
+"已就绪" = "Ready";
+"需要授权" = "Permission needed";
+"打开辅助功能设置…" = "Open Accessibility Settings…";
+"允许辅助功能" = "Allow Accessibility";
+"可随时从菜单栏的“使用指南…”重新查看。" = "Reopen this guide anytime from Getting Started… in the menu bar.";
+"开始使用" = "Get Started";
+"%1$@ 呼出，输入名称、拼音或首字母，按回车打开。" = "%1$@ to bring up the launcher. Type a name, pinyin, or initials, then press Return to open.";
+"快速找到，接着使用" = "Find It and Keep Going";
+"打开与保存，少翻目录" = "Less Browsing in Open and Save Dialogs";
+"Finder 里，双击空白处直达" = "Navigate Finder with a Double-Click";
+"其他 Mac 权限按需开启" = "Other Mac Permissions, When Needed";
+"开启后，即可使用全局快捷键和窗口跳转。" = "Enable global shortcuts and navigation between windows.";
+"在系统设置中开启 LessFinder。若未列出，点击 +，从应用程序中添加。" = "Enable LessFinder in System Settings. If it is missing, click + and add it from Applications.";
+"留空可直接选择最近访问的文件、目录和 App。" = "Leave the field empty to choose recent files, folders, and apps.";
+"打开、上传或保存时，在底部搜索条输入文件或目录名。" = "When opening, uploading, or saving, type a file or folder name in the search bar at the bottom.";
+"按 ⌘G，跳到 Finder 当前目录。" = "Press ⌘G to jump to the current Finder folder.";
+"搜索条空着时，列出最近访问的文件和文件夹，⌘1–⌘9 直达。" = "Left empty, the bar lists recent files and folders; press ⌘1–⌘9 to jump.";
+"双击文件列表空白处，或按鼠标中键，呼出目录菜单。" = "Double-click an empty area in the file list, or middle-click, to open the folder menu.";
+"直达上级、最近、已打开或收藏的目录；直接打字即可搜索。" = "Jump to parent, recent, open, or favorite folders. Type directly to search.";
+"自动化 → Finder：使用 Finder 集成时，按系统提示允许访问。" = "Automation → Finder: allow access when macOS asks while using Finder integration.";
+"完全磁盘访问：在设置中开启增强索引后，按提示授权。" = "Full Disk Access: enable Enhanced Indexing in Settings, then follow the permission instructions.";
+"已打开，但未能保存使用记录：%1$@" = "Opened, but could not save usage history: %1$@";
+"正在准备增强搜索，普通搜索仍可使用。" = "Preparing enhanced search. Standard search is still available.";
+"正在建立索引，普通搜索仍可使用。" = "Building the index. Standard search is still available.";
+"增强搜索已就绪" = "Enhanced search is ready";
+
+"第 %1$@ 步，共 %2$@ 步" = "Step %1$@ of %2$@";
+
+"上一步" = "Back";
+
+"下一步" = "Next";
+"配置格式不正确，请检查该行的设置值、引号和括号。" = "Invalid configuration format. Check the setting values, quotation marks, and brackets on this line.";
+"常用聊天软件的文件目录会自动纳入，隐藏和不索引规则仍然生效。" = "File folders of supported chat apps are included automatically. Hidden and excluded rules still apply.";

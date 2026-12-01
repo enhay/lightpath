@@ -4,6 +4,17 @@ import LightpathCore
 
 @MainActor
 final class LauncherFileResultsModel: ObservableObject {
+    @Published private(set) var searchSession: (any FeatureSearchSession)?
+    private var featureSubscription: AnyCancellable?
+    var isFeatureMode: Bool { searchSession != nil }
+    var tableRows: [Int?] {
+        var values = rows.indices.map { Optional($0) }
+        for section in (searchSession?.sections ?? []).reversed() { values.insert(nil, at: section.startIndex) }
+        return values
+    }
+    func sectionTitle(at tableRow: Int) -> String? {
+        (searchSession?.sections ?? []).enumerated().first { $0.element.startIndex + $0.offset == tableRow }?.element.title
+    }
     @Published private(set) var query: String
     @Published private(set) var rows: [FileSearchRow] = []
     @Published private(set) var total: UInt64 = 0
@@ -15,7 +26,10 @@ final class LauncherFileResultsModel: ObservableObject {
     @Published private(set) var includeUncommon = false
     @Published private(set) var sort: FileSearchSort = .relevance
     @Published private(set) var ascending = true
-    @Published var previewEnabled = false { didSet { updatePreview() } }
+    @Published var previewEnabled = false { didSet {
+        if let searchSession, searchSession.previewEnabled != previewEnabled { searchSession.previewEnabled = previewEnabled }
+        updatePreview()
+    } }
     @Published private(set) var selectedIDs = Set<String>()
     @Published private(set) var selectedID: String?
     let preview = PreviewModel(generatesThumbnails: false)
@@ -24,10 +38,11 @@ final class LauncherFileResultsModel: ObservableObject {
     var items: [SearchItem] { rows.map(\.item) }
     var selectedItems: [SearchItem] { rows.map(\.item).filter { selectedIDs.contains($0.id) } }
     var selectedItem: SearchItem? { rows.first { $0.item.id == selectedID }?.item }
-    var hasMore: Bool { UInt64(rows.count) < total }
+    var hasMore: Bool { !isFeatureMode && UInt64(rows.count) < total }
     private let engine: SearchEngine
     private let executor: ItemExecutor
     private let configuration: ConfigurationStore
+    private let searchFeature: (any SearchFeature)?
     private let spotlight = SpotlightProvider()
     private var subscriptions = Set<AnyCancellable>()
     private var session: UInt64?
@@ -46,8 +61,9 @@ final class LauncherFileResultsModel: ObservableObject {
     private var appliedReadSequence: UInt64 = 0
     private var stopped = false
 
-    init(engine: SearchEngine, executor: ItemExecutor, configuration: ConfigurationStore, query: String) {
+    init(engine: SearchEngine, executor: ItemExecutor, configuration: ConfigurationStore, query: String, searchSession: (any FeatureSearchSession)? = nil, searchFeature: (any SearchFeature)? = SearchFeatures.current) {
         self.engine = engine; self.executor = executor; self.configuration = configuration; self.query = query
+        self.searchFeature = searchFeature
         filters = configuration.value.fileSearch.filters
 
         configuration.$value.dropFirst().sink { [weak self] value in
@@ -59,6 +75,12 @@ final class LauncherFileResultsModel: ObservableObject {
         }.store(in: &subscriptions)
         NotificationCenter.default.publisher(for: Notification.Name("LightpathFolderIndexDidChange"))
             .receive(on: DispatchQueue.main).sink { [weak self] _ in self?.reload() }.store(in: &subscriptions)
+        if let searchSession { attachSearch(searchSession); return }
+        startRegularSession()
+    }
+
+    private func startRegularSession() {
+        let engine = engine
         requestTask = Task { [weak self] in
             let opened = await Task.detached { engine.openSession() }.value
             guard let self, !self.stopped else {
@@ -69,6 +91,17 @@ final class LauncherFileResultsModel: ObservableObject {
     }
 
     func setQuery(_ value: String) {
+        if let searchSession { query = value; searchSession.edit(value); return }
+        do {
+            if let activation = try searchFeature?.activate(query: value, configuration: configuration, engine: engine) {
+                spotlight.cancel(); requestTask?.cancel(); resultTask?.cancel(); indexTask?.cancel()
+                queryID += 1
+                attachSearch(activation.session)
+                query = activation.query
+                activation.session.edit(query)
+                return
+            }
+        } catch { errorMessage = error.localizedDescription; return }
         guard query != value else { return }
         query = value; loadedLimit = 200
         // New input starts from its own first row; refreshes of the same input restore the selection.
@@ -93,6 +126,7 @@ final class LauncherFileResultsModel: ObservableObject {
     }
 
     func reload() {
+        if isFeatureMode { syncFeatureSearch(); return }
         spotlight.cancel(); requestTask?.cancel(); resultTask?.cancel(); indexTask?.cancel()
         guard !stopped, let session else { return }
         let previous = queryID
@@ -110,7 +144,7 @@ final class LauncherFileResultsModel: ObservableObject {
             rows = []; total = 0; selectedIDs = []; selectedID = nil; restoringSelection = nil; restoringPrimaryID = nil; provisionalID = nil
             isSearching = false; updatePreview(); return
         }
-        let options = FileSearchOptions(filterKeyword: filterKeyword, modifiedWithinDays: modifiedWithinDays,
+        let options = FileSearchOptions(criteria: nil, filterKeyword: filterKeyword, modifiedWithinDays: modifiedWithinDays,
                                         includeUncommon: includeUncommon, sort: sort, ascending: ascending)
         let text = query, limit = loadedLimit
         isSearching = true
@@ -141,7 +175,7 @@ final class LauncherFileResultsModel: ObservableObject {
                 switch result {
                 case .success(let candidates): self.readResults(candidates: candidates)
                 case .failure(let error):
-                    self.finishSource(); self.errorMessage = "无法查询文件：\(error.localizedDescription)"
+                    self.finishSource(); self.errorMessage = L10n.text("无法查询文件：%1$@", String(describing: error.localizedDescription))
                 }
             }
         }
@@ -209,7 +243,7 @@ final class LauncherFileResultsModel: ObservableObject {
         updatePreview()
     }
     func loadMore() {
-        guard resultsQueryID == queryID, hasMore, loadedLimit <= UInt32.max - 200 else { return }
+        guard !isFeatureMode, resultsQueryID == queryID, hasMore, loadedLimit <= UInt32.max - 200 else { return }
         loadedLimit += 200; readResults()
     }
     func select(_ index: Int) {
@@ -224,37 +258,96 @@ final class LauncherFileResultsModel: ObservableObject {
             restoringSelection = selectedIDs; restoringPrimaryID = selectedID
             selectionChangedDuringReload = true
         }
+        if let searchSession { searchSession.select(ids: selectedIDs, primary: selectedID) }
         updatePreview()
     }
     private func updatePreview() {
-        if previewEnabled { preview.load(selectedItem) }
+        if previewEnabled {
+            preview.load(selectedItem)
+            preview.featureDetails = searchSession?.detailsView(for: selectedItem)
+        }
         else { preview.clear() }
     }
     func stop() {
+        searchSession?.cancel(); featureSubscription?.cancel()
         stopped = true
         spotlight.cancel(); requestTask?.cancel(); resultTask?.cancel(); indexTask?.cancel(); preview.clear(); subscriptions.removeAll()
         if let session { let engine = engine; Task.detached { engine.releaseSession(session: session) } }
         session = nil
     }
+    private func attachSearch(_ session: any FeatureSearchSession) {
+        searchSession = session
+        featureSubscription = session.changes.sink { [weak self] in
+            DispatchQueue.main.async { [weak self] in self?.syncFeatureSearch() }
+        }
+        syncFeatureSearch()
+    }
+    private func syncFeatureSearch() {
+        guard let searchSession else { return }
+        query = searchSession.draft
+        rows = searchSession.rows; total = UInt64(rows.count)
+        selectedIDs = searchSession.selectedIDs; selectedID = searchSession.selectedID
+        isSearching = searchSession.isSearching; previewEnabled = searchSession.previewEnabled
+        resultsQueryID = queryID
+        updatePreview(); objectWillChange.send()
+    }
+    func exitSearchFeature() {
+        searchSession?.cancel(); featureSubscription?.cancel(); featureSubscription = nil; searchSession = nil
+        query = ""; rows = []; total = 0; selectedIDs = []; selectedID = nil; preview.clear()
+        if session == nil { startRegularSession() } else { reload() }
+        focusInput?()
+    }
+    func submitFeatureSearch() {
+        guard let searchSession, !searchSession.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        do {
+            errorMessage = nil; try searchSession.submit()
+        } catch { errorMessage = error.localizedDescription }
+    }
+
+    func performSearchStatusAction() {
+        guard let searchSession else { return }
+        if searchSession.statusActionEditsQuery { focusInput?() }
+        else { errorMessage = nil; searchSession.continueSearching() }
+    }
+    func handleSearchContinue() -> Bool {
+        guard let searchSession else { return false }
+        if searchSession.canContinue { errorMessage = nil; searchSession.continueSearching() }
+        return true
+    }
+    func inputReturn() {
+        if let searchSession, searchSession.shouldSubmit { submitFeatureSearch(); return }
+        if let selectedID, let index = rows.firstIndex(where: { $0.item.id == selectedID }) { open(index) }
+    }
+    func resultDecoration(for item: SearchItem) -> SearchResultDecoration? { searchSession?.decoration(for: item) }
+
     func openSettings() { executor.openSettings() }
-    func availableActions() -> [CommandDefinition] { executor.availableActions(for: selectedItems) }
+    func availableActions(for targets: [SearchItem]? = nil) -> [CommandDefinition] { executor.availableActions(for: targets ?? selectedItems) }
 
     func open(_ index: Int) {
         guard selectedIDs.count == 1, resultsQueryID == queryID, rows.indices.contains(index) else { return }
-        let item = rows[index].item
+        openItem(rows[index].item)
+    }
+    func openItem(_ item: SearchItem) {
         let usedQuery = query
         Task { [weak self] in
             guard let self else { return }
             do {
                 try await self.executor.execute(item: item, context: ExecutionContext())
-                do { let engine = self.engine; try await Task.detached { try engine.recordExecution(key: item.historyKey, usedQuery: usedQuery, parameters: item.parameters) }.value }
-                catch { self.errorMessage = "已打开，但未能保存搜索历史：\(error.localizedDescription)" }
+                do {
+                    let engine = self.engine
+                    try await Task.detached {
+                        try engine.recordExecution(key: item.historyKey, usedQuery: usedQuery, parameters: item.parameters)
+                        try engine.recordOpenedPath(item)
+                    }.value
+                }
+                catch { self.errorMessage = L10n.text("已打开，但未能保存使用记录：%1$@", String(describing: error.localizedDescription)) }
             } catch { self.errorMessage = error.localizedDescription }
         }
     }
-    func executeAction(_ action: CommandDefinition) {
-        guard resultsQueryID == queryID, !selectedItems.isEmpty, availableActions().contains(where: { $0.id == action.id }) else { return }
-        let items = selectedItems
+    func executeAction(_ action: CommandDefinition, targets: [SearchItem]? = nil) {
+        let items = targets ?? selectedItems
+        guard resultsQueryID == queryID, !items.isEmpty,
+              executor.availableActions(for: items).contains(where: { $0.id == action.id }) else { return }
         let usedQuery = query
         Task { [weak self] in
             guard let self else { return }

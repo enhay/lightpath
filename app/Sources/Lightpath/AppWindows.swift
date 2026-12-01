@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 import Combine
+@preconcurrency import ApplicationServices
 
 final class LauncherPanel: NSPanel {
     var onCancel: (() -> Void)?
@@ -108,7 +109,7 @@ final class AppWindows: NSObject, NSWindowDelegate {
             panel.onUserMove = { [weak self] point in
                 guard let self else { return }
                 do { try self.configuration.saveLauncherPosition(LauncherPosition(x: point.x, y: point.y)) }
-                catch { self.launcherModel.reportError("无法保存启动器位置：\(error.localizedDescription)") }
+                catch { self.launcherModel.reportError(L10n.text("无法保存启动器位置：%1$@", String(describing: error.localizedDescription))) }
             }
             panel.contentView = NSHostingView(rootView: LauncherView(model: launcherModel,
                 showFileSearch: { [weak self] in self?.showFileSearch() }))
@@ -186,6 +187,7 @@ final class AppWindows: NSObject, NSWindowDelegate {
         let key = event.charactersIgnoringModifiers?.lowercased()
         if flags == .command, key == "c" || key == "x",
            let editor = launcher?.firstResponder as? NSTextView, editor.selectedRange().length > 0 { return false }
+        if flags == .command, key == "r", launcherModel.handleSearchContinue() { return true }
         if flags == .command, key == "o" { return launcherModel.enterActionMode() }
         if flags == .option, key == "p" { launcherModel.previewEnabled.toggle(); return true }
         if launcherModel.executeActionHotkey(event) { return true }
@@ -211,7 +213,7 @@ final class AppWindows: NSObject, NSWindowDelegate {
 
     private func updatePreview() {
         guard let launcher, launcher.isVisible, launcherModel.previewEnabled,
-              let item = launcherModel.previewItem else {
+              launcherModel.previewItem != nil || launcherModel.searchSession != nil else {
             if previewPanel?.isVisible == true { previewPanel?.orderOut(nil) }
             previewModel.clear()
             return
@@ -230,7 +232,9 @@ final class AppWindows: NSObject, NSWindowDelegate {
             launcher.addChildWindow(panel, ordered: .above)
             previewPanel = panel
         }
+        let item = launcherModel.previewItem
         previewModel.load(item)
+        previewModel.featureDetails = launcherModel.searchSession?.detailsView(for: item)
         let height = max(400, launcherModel.contentHeight)
         let frame = NSRect(x: launcher.frame.maxX, y: launcher.frame.maxY - 6 - height,
                            width: 300, height: height)
@@ -244,6 +248,7 @@ final class AppWindows: NSObject, NSWindowDelegate {
 
     func showFileSearch(using source: LauncherModel? = nil) {
         guard let results = (source ?? launcherModel).makeFileResultsModel() else { return }
+        (source ?? launcherModel).detachSearchForTransfer()
         _ = dismissLauncher()
         let id = UUID()
         let controller = FileSearchWindowController(model: results, theme: theme)
@@ -264,6 +269,7 @@ final class PermissionState: ObservableObject {
 @MainActor
 final class PermissionWindow {
     let state = PermissionState()
+    var appearance: NSAppearance? = AppTheme.light.appearance { didSet { window?.appearance = appearance } }
     private var window: NSWindow?
 
     func show() {
@@ -272,7 +278,7 @@ final class PermissionWindow {
                                   styleMask: [.titled, .closable], backing: .buffered, defer: false)
             window.title = L10n.permissions
             window.isReleasedWhenClosed = false
-            window.appearance = AppTheme.light.appearance
+            window.appearance = appearance
             window.contentView = NSHostingView(rootView: PermissionContent(state: state))
             window.center()
             self.window = window
@@ -283,6 +289,14 @@ final class PermissionWindow {
 
     func closeWhenReady() {
         if state.accessibility && state.eventTapRunning { window?.close() }
+    }
+
+    func hide() { window?.orderOut(nil) }
+
+    static func requestAccessibility() {
+        let prompt = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
+        _ = AXIsProcessTrustedWithOptions([prompt: true] as CFDictionary)
+        openPrivacySettings()
     }
 
     static func openPrivacySettings(_ pane: String = "Accessibility") {
@@ -305,14 +319,14 @@ private struct PermissionContent: View {
                 Spacer()
                 Text(state.accessibility ? L10n.granted : L10n.notGranted)
                     .foregroundColor(ThemeToken.foregroundSecondary.color)
-                Button(L10n.grant) { PermissionWindow.openPrivacySettings() }
+                Button(L10n.grant) { PermissionWindow.requestAccessibility() }
                     .disabled(state.accessibility)
             }
             VStack(alignment: .leading, spacing: 4) {
                 Text("\(L10n.inputMonitoring)：\(state.inputMonitoring ? L10n.granted : L10n.notGranted)")
                 Text(L10n.inputMonitoringExplanation).font(.system(size: 12))
                 if state.accessibility && !state.eventTapRunning {
-                    Text("快捷键暂不可用，请在系统设置中重新开启 轻径的辅助功能权限。").font(.system(size: 12))
+                    Text(L10n.text("快捷键暂不可用，请在系统设置中重新开启 LessFinder 的辅助功能权限。")).font(.system(size: 12))
                 }
             }
             .foregroundColor(ThemeToken.foregroundSecondary.color)

@@ -34,14 +34,14 @@ enum PlatformProbeSupport {
                     }
                     autoreleasepool {
                         guard let script = NSAppleScript(source: source) else {
-                            continuation.resume(throwing: ItemExecutionError(message: "无法创建 AppleScript 命令"))
+                            continuation.resume(throwing: ItemExecutionError(message: L10n.text("无法创建 AppleScript 命令")))
                             return
                         }
                         var error: NSDictionary?
                         let result = script.executeAndReturnError(&error)
                         if let error {
                             continuation.resume(throwing: ItemExecutionError(message:
-                                error[NSAppleScript.errorMessage] as? String ?? "AppleScript 命令执行失败"))
+                                error[NSAppleScript.errorMessage] as? String ?? L10n.text("AppleScript 命令执行失败")))
                         } else { continuation.resume(returning: result.stringValue ?? "") }
                     }
                 }
@@ -55,7 +55,7 @@ enum PlatformProbeSupport {
 
     static func appleScript(_ source: String) async -> String {
         do { return try await runAppleScript(source) }
-        catch { return "[失败] AppleScript: \(error.localizedDescription)" }
+        catch { return L10n.text("[失败] AppleScript: %1$@", String(describing: error.localizedDescription)) }
     }
 
     static func quoted(_ text: String) -> String {

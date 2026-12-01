@@ -1,0 +1,1189 @@
+<!doctype html>
+<html lang="zh-Hans">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>轻径 LessFinder：Mac 文件搜索与应用启动工具</title>
+<meta name="description" content="轻径是 Mac 上的文件搜索与应用启动工具。按两下 ⌘，用拼音、首字母或英文缩写打开应用、文件和文件夹，并接管打开、保存对话框和 Finder；记不清名字时，用 AI 描述线索来找。">
+<meta property="og:title" content="轻径 LessFinder">
+<meta property="og:description" content="快速找到，轻松直达。Mac 上的文件搜索与应用启动工具。">
+<meta property="og:type" content="website">
+<meta name="theme-color" content="#1A62E6">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='0' y2='1'%3E%3Cstop stop-color='%230088F4'/%3E%3Cstop offset='1' stop-color='%231A62E6'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='32' height='32' rx='7' fill='url(%23g)'/%3E%3Ccircle cx='14' cy='14' r='7.4' fill='none' stroke='%23fff' stroke-width='2.6'/%3E%3Cpath d='M19.6 19.6 25 25' stroke='%23fff' stroke-width='3' stroke-linecap='round'/%3E%3Cpath d='M15 9.6 11 14.8h2.6l-.8 3.6 4-5.2h-2.6z' fill='%23F2B183'/%3E%3C/svg%3E">
+<style>
+:root{
+  color-scheme:light dark;
+  --app-icon:url("icon.png");
+
+  --bg:#fff;
+  --bg-soft:#F5F8FC;
+  --bg-tint:#EAF2FE;
+  --bg-warm:#FDF3EA;
+  --fg:#161C24;
+  --fg2:#4B5766;
+  --line:rgba(22,28,36,.1);
+  --brand:#1A62E6;
+  --brand-hover:#1553C8;
+  --wash-blue:rgba(32,144,255,.17);
+  --wash-warm:rgba(242,177,131,.24);
+
+  /* 产品界面取自 app/Sources/Lightpath/Theme.swift */
+  --ui:#F5F8FC;
+  --ui-window:#EAF0F8;
+  --ui-grid:rgba(255,255,255,.62);
+  --ui-fg:rgba(0,0,0,.9);
+  --ui-fg2:rgba(0,0,0,.6);
+  --ui-cue:rgba(0,0,0,.56);
+  --ui-border:rgba(117,117,117,.2);
+  --ui-divider:rgba(0,0,0,.1);
+  --ui-selected:rgba(109,134,164,.15);
+  --ui-hover:rgba(109,134,164,.07);
+  --ui-accent:#2090FF;
+  --ui-match:#0760C8;
+  --ui-row:rgba(52,172,255,.15);
+  --ui-menu:#fff;
+  --ui-menu-fg:#434343;
+  --ui-menu-fg2:#767676;
+  --shadow:0 28px 60px -16px rgba(20,44,84,.3),0 8px 20px -6px rgba(20,44,84,.12);
+
+  --sans:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","Hiragino Sans GB","Microsoft YaHei",system-ui,sans-serif;
+  --mono:ui-monospace,"SF Mono",Menlo,Consolas,monospace;
+}
+@media (prefers-color-scheme:dark){
+  :root{
+    --bg:#0F141B;
+    --bg-soft:#151B23;
+    --bg-tint:#14233A;
+    --bg-warm:#241C17;
+    --fg:#EEF2F7;
+    --fg2:#A9B4C2;
+    --line:rgba(255,255,255,.11);
+    --brand:#2368E6;
+    --brand-hover:#1E5CD2;
+    --wash-blue:rgba(56,156,255,.2);
+    --wash-warm:rgba(242,177,131,.12);
+
+    --ui:#161C24;
+    --ui-window:#202020;
+    --ui-grid:rgba(24,24,24,.6);
+    --ui-fg:#fff;
+    --ui-fg2:rgba(255,255,255,.62);
+    --ui-cue:rgba(255,255,255,.52);
+    --ui-divider:rgba(255,255,255,.1);
+    --ui-accent:#389CFF;
+    --ui-match:#55ACFF;
+    --ui-row:rgba(56,156,255,.2);
+    --ui-menu:#161C24;
+    --ui-menu-fg:#D8D8D8;
+    --ui-menu-fg2:#8B8B8B;
+    --shadow:0 28px 60px -16px rgba(0,0,0,.7),0 8px 20px -6px rgba(0,0,0,.45);
+  }
+}
+
+*,*::before,*::after{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%;scroll-padding-top:24px}
+@media (prefers-reduced-motion:no-preference){html{scroll-behavior:smooth}}
+body{margin:0;background:var(--bg);color:var(--fg);font:400 17px/1.7 var(--sans);-webkit-font-smoothing:antialiased}
+h1,h2,h3,p,ul,ol,figure,dl,dd{margin:0;padding:0}
+ul,ol{list-style:none}
+a{color:inherit;text-underline-offset:3px}
+kbd,code{font-family:var(--mono);font-size:.92em}
+::selection{background:rgba(32,144,255,.26)}
+:focus-visible{outline:2px solid var(--ui-accent);outline-offset:2px;border-radius:4px}
+[hidden]{display:none!important}
+
+.wrap{width:min(1200px,100% - 48px);margin-inline:auto}
+h2{font-size:clamp(28px,3.4vw,38px);line-height:1.28;font-weight:600;letter-spacing:-.01em;text-wrap:balance}
+h3{font-size:18px;line-height:1.4;font-weight:600}
+
+/* 按钮 */
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:46px;padding:0 22px;border-radius:10px;font-size:16px;font-weight:500;text-decoration:none;transition:background-color .16s,border-color .16s}
+.btn-primary{background:var(--brand);color:#fff}
+.btn-primary:hover{background:var(--brand-hover)}
+.btn-ghost{border:1px solid var(--line);color:var(--fg)}
+.btn-ghost:hover{border-color:var(--fg2)}
+.btn-light{background:#fff;color:#1553C8}
+.btn-light:hover{background:#E6EFFF}
+.btn svg{width:18px;height:18px}
+
+/* 顶栏 */
+.nav{display:flex;align-items:center;gap:36px;height:76px}
+.brand{display:inline-flex;align-items:center;gap:10px;font-size:18px;font-weight:600;text-decoration:none}
+.app-icon{display:block;background:var(--app-icon) center/contain no-repeat}
+.brand .app-icon{width:30px;height:30px}
+.nav-links{display:flex;gap:28px;font-size:15px;color:var(--fg2)}
+.nav-links a{text-decoration:none}
+.nav-links a:hover{color:var(--fg)}
+.nav-end{display:flex;align-items:center;gap:20px;margin-left:auto}
+.nav-lang{font-size:14px;color:var(--fg2);text-decoration:none}
+.nav-lang:hover{color:var(--fg)}
+.nav .btn{min-height:38px;padding:0 16px;font-size:14px}
+
+/* 首屏 */
+.hero{background:
+  radial-gradient(52% 62% at 88% 14%,var(--wash-blue),transparent 72%),
+  radial-gradient(44% 56% at 58% 100%,var(--wash-warm),transparent 72%),
+  var(--bg)}
+.hero-grid{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:clamp(32px,4vw,56px);align-items:center;padding:28px 0 72px}
+h1{font-size:clamp(42px,5vw,60px);line-height:1.18;font-weight:600;letter-spacing:-.015em}
+.lead{margin-top:20px;max-width:27em;font-size:clamp(17px,1.6vw,19px);color:var(--fg2)}
+.cta{display:flex;flex-wrap:wrap;gap:12px;margin-top:30px}
+.req{margin-top:14px;font-size:14px;color:var(--fg2)}
+.try{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:34px;font-size:14px;color:var(--fg2)}
+.chip{appearance:none;min-height:30px;padding:0 11px;border:1px solid var(--line);border-radius:8px;background:color-mix(in srgb,var(--bg) 70%,transparent);color:var(--fg);font:400 13px var(--mono);cursor:pointer;transition:border-color .16s}
+.chip:hover{border-color:var(--ui-accent)}
+.demo-note{margin-top:10px;font-size:13px;color:var(--fg2)}
+
+.stage{position:relative;height:536px}
+.stage .fw{position:absolute;inset:0 auto auto 0;width:min(650px,90%);height:448px}
+.stage .lp{position:absolute;top:136px;right:0;width:min(500px,100%)}
+
+/* 启动器 */
+.lp{position:relative;background:var(--ui);color:var(--ui-fg);border-radius:10px;box-shadow:0 0 0 1px var(--ui-border),var(--shadow);font-size:14px;line-height:1.3}
+.lp.pop{animation:pop .24s cubic-bezier(.16,1,.3,1)}
+@keyframes pop{from{transform:scale(.97);opacity:.6}}
+.lp-bar{display:flex;align-items:center;height:58px;padding-right:18px}
+.lp-mode{flex:none;max-width:180px;padding:0 10px;margin-right:0;border-right:1px solid var(--ui-divider);font-size:20px;line-height:30px;color:var(--ui-fg2);white-space:nowrap}
+.lp-mode:not([hidden]) + .lp-input{padding-left:10px}
+.lp-input{flex:1;min-width:0;height:34px;padding:0 10px 0 20px;border:0;outline:0;background:none;color:var(--ui-fg);font:400 20px/34px var(--sans);caret-color:var(--ui-accent)}
+.lp-input::placeholder{color:var(--ui-cue);font-size:18px;opacity:1}
+.lp-logo{flex:none;width:32px;height:32px;margin-left:14px}
+.lp-list:not(:empty)::before{content:"";display:block;height:1px;margin:0 20px 8px;background:var(--ui-divider)}
+.lp-list:not(:empty){padding-bottom:1px;border-radius:0 0 10px 10px;overflow:hidden}
+.lp-row{display:flex;align-items:center;height:52px;cursor:default}
+.lp-row:hover{background:var(--ui-hover)}
+.lp-row.is-sel{background:var(--ui-selected)}
+.lp-row.is-action{height:36px}
+.lp-icon{flex:none;display:grid;place-items:center;width:32px;height:32px;margin:0 12px 0 20px}
+.lp-row.is-action .lp-icon{width:16px;height:16px}
+.lp-icon svg{width:100%;height:100%}
+.lp-icon svg.mono{width:26px;height:26px}
+.lp-row.is-action .lp-icon svg{width:16px;height:16px}
+.tile{display:grid;place-items:center;width:30px;height:30px;border-radius:7px;background:var(--c);color:#fff;font-size:15px;font-weight:600;line-height:1}
+.lp-text{flex:1;min-width:0}
+.lp-title,.lp-sub{display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.lp-title{font-size:14px;line-height:20px}
+.lp-title em{font-style:normal;color:var(--ui-match)}
+.lp-sub{font-size:12px;line-height:20px;color:var(--ui-fg2)}
+.lp-key{flex:none;padding:0 20px;font:400 12px var(--sans);color:var(--ui-cue)}
+.lp-empty{padding:0 0 9px;text-align:center;font-size:15px;line-height:35px;color:var(--ui-fg2)}
+.lp-status{padding:0 20px;font-size:12px;line-height:36px;color:var(--ui-fg2);overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.lp-more{position:absolute;top:-8px;right:-8px;display:grid;place-items:center;width:22px;height:22px;border-radius:50%;background:var(--ui);box-shadow:0 0 0 1px var(--ui-border);color:var(--ui-fg2);transition:transform .2s}
+.lp-more:hover{transform:scale(1.2)}
+.lp-more svg{width:11px;height:11px}
+.lp-static{pointer-events:none}
+.lp-q{flex:1;min-width:0;padding-left:20px;font-size:20px;line-height:34px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.lp-mode + .lp-q{padding-left:10px}
+.lp-tag{flex:none;margin-right:20px;padding:0 7px;border-radius:5px;background:var(--ui-row);color:var(--ui-match);font-size:12px;line-height:20px}
+.lp-tag.is-low{background:var(--ui-hover);color:var(--ui-fg2)}
+
+/* 窗口通用 */
+.traffic{display:flex;gap:7px;flex:none}
+.traffic i{width:11px;height:11px;border-radius:50%;background:#FF5F57}
+.traffic i:nth-child(2){background:#FEBC2E}
+.traffic i:nth-child(3){background:#28C840}
+
+/* 文件搜索窗口 */
+.fw{container-type:inline-size;display:grid;grid-template-rows:auto auto minmax(0,1fr) auto;background:var(--ui-window);color:var(--ui-fg);border-radius:12px;box-shadow:0 0 0 1px var(--ui-border),var(--shadow);font-size:13px;line-height:1.35;overflow:hidden}
+.fw-title{display:flex;align-items:center;gap:14px;height:38px;padding:0 14px;font-size:12px;color:var(--ui-fg2)}
+.fw-search{display:flex;align-items:center;height:42px;margin:0 14px 12px;padding:0 14px;border-radius:8px;background:var(--ui-grid);box-shadow:0 0 0 1px var(--ui-border);font-size:15px}
+.fw-search .caret{width:1.5px;height:18px;margin-left:2px;background:var(--ui-accent)}
+.fw-body{display:grid;grid-template-columns:136px minmax(0,1fr) 216px;min-height:0;border-top:1px solid var(--ui-border)}
+.fw-side{padding:12px 10px;overflow:hidden}
+.fw-cap{margin:0 8px 6px;font-size:12px;font-weight:500}
+.fw-side ul + .fw-cap{margin-top:14px;color:var(--ui-fg2);font-weight:400}
+.fw-side li{padding:0 8px;border-radius:6px;line-height:27px;white-space:nowrap}
+.fw-side li.on{background:var(--ui-selected);box-shadow:inset 2px 0 0 var(--ui-accent)}
+.fw-table{min-width:0;background:var(--ui-grid);overflow:hidden}
+.fw-table table{width:100%;border-collapse:collapse;table-layout:fixed}
+.fw-table th{height:30px;padding:0 10px;border-bottom:1px solid var(--ui-border);text-align:left;font-size:12px;font-weight:400;color:var(--ui-fg2)}
+.fw-table td{height:34px;padding:0 10px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;color:var(--ui-fg2);font-variant-numeric:tabular-nums}
+.fw-table td:first-child{color:var(--ui-fg)}
+.fw-table td svg{width:18px;height:18px;margin-right:8px;vertical-align:-4px}
+.fw-table td em{font-style:normal;color:var(--ui-match)}
+.fw-table tr.on td{background:var(--ui-row)}
+.col-path{width:38%}
+.col-date{width:24%}
+.fw-preview{padding:18px 16px;border-left:1px solid var(--ui-border);overflow:hidden}
+.page{padding:16px 14px;border-radius:4px;background:#fff;color:#2A2F36;box-shadow:0 1px 6px rgba(0,0,0,.14);font-size:10px;line-height:1.7}
+.page b{display:block;margin-bottom:8px;text-align:center;font-size:13px;font-weight:600}
+.fw-preview dl{margin-top:14px;font-size:12px}
+.fw-preview dt{color:var(--ui-fg2)}
+.fw-preview dd{margin-bottom:6px}
+.fw-foot{height:28px;padding:0 14px;border-top:1px solid var(--ui-border);font-size:12px;line-height:27px;color:var(--ui-fg2)}
+@container (max-width:760px){
+  .fw-body{grid-template-columns:128px minmax(0,1fr)}
+  .fw-preview{display:none}
+  .col-date,.fw-table td:nth-child(3){display:none}
+  .col-path{width:42%}
+}
+@container (max-width:500px){
+  .fw-body{grid-template-columns:minmax(0,1fr)}
+  .fw-side{display:none}
+}
+
+/* 事实条 */
+.facts{border-block:1px solid var(--line);background:var(--bg-soft)}
+.facts ul{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:24px;padding:26px 0}
+.facts b{display:block;font-size:16px;font-weight:600}
+.facts span{font-size:14px;color:var(--fg2)}
+
+/* 功能模块 */
+.feat{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,6fr);gap:clamp(32px,6vw,88px);align-items:center;padding-block:clamp(56px,8vw,104px)}
+.feat.flip{grid-template-columns:minmax(0,6fr) minmax(0,5fr)}
+.feat.flip .feat-text{order:2}
+.feat-text p{margin-top:16px;max-width:30em;color:var(--fg2)}
+.feat-text code{padding:1px 6px;border-radius:5px;background:var(--bg-tint);color:var(--fg)}
+.points{margin-top:18px;color:var(--fg2);font-size:16px}
+.points li{position:relative;padding-left:20px;margin-top:6px}
+.points li::before{content:"";position:absolute;left:2px;top:.72em;width:7px;height:7px;border-radius:50%;background:var(--ui-accent)}
+.fine{margin-top:18px!important;font-size:14px;line-height:1.65}
+.pane{min-width:0;padding:clamp(20px,3.6vw,40px);border-radius:16px;background:var(--bg-tint)}
+.pane.warm{background:var(--bg-warm)}
+.pane.soft{background:var(--bg-soft)}
+.stack{display:grid;gap:14px}
+.stack-label{margin-bottom:-6px;font-size:13px;color:var(--fg2)}
+
+.wide{padding-block:clamp(56px,8vw,96px);background:var(--bg-soft)}
+.wide-head{max-width:42em;margin-bottom:36px}
+.wide-head p{margin-top:14px;color:var(--fg2)}
+.wide .fw{height:500px}
+
+/* 对话框示意 */
+.dlg{background:var(--ui);color:var(--ui-fg);border-radius:12px;box-shadow:0 0 0 1px var(--ui-border),var(--shadow);font-size:13px;line-height:1.35;overflow:hidden}
+.dlg-form{display:grid;grid-template-columns:auto minmax(0,1fr);gap:10px 12px;align-items:center;padding:20px 22px 16px}
+.dlg-form > span{text-align:right;color:var(--ui-fg2)}
+.dlg-field{min-width:0;padding:5px 9px;border-radius:6px;background:var(--ui-grid);box-shadow:0 0 0 1px var(--ui-border);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dlg-loc{display:flex;align-items:center;gap:7px}
+.dlg-loc svg{flex:none;width:16px;height:16px}
+.dlg[data-at=finder] .dlg-loc{box-shadow:0 0 0 2px var(--ui-accent)}
+.dlg-list{margin:0 22px;border-radius:6px;background:var(--ui-grid);box-shadow:0 0 0 1px var(--ui-border);min-height:138px}
+.dlg-list li{display:flex;align-items:center;gap:8px;padding:0 10px;line-height:34px;white-space:nowrap}
+.dlg-list svg{flex:none;width:18px;height:18px}
+.dlg-list ul + ul{display:none}
+.dlg[data-at=finder] .dlg-list ul{display:none}
+.dlg[data-at=finder] .dlg-list ul + ul{display:block}
+.dlg-foot{display:flex;align-items:center;gap:10px;padding:14px 22px 18px}
+.dlg-foot i{font-style:normal;padding:4px 16px;border-radius:6px;box-shadow:0 0 0 1px var(--ui-border)}
+.dlg-foot i:first-of-type{margin-left:auto}
+.dlg-foot i:last-child{background:var(--brand);box-shadow:none;color:#fff}
+.keybtn{appearance:none;display:inline-flex;align-items:center;gap:8px;min-height:38px;margin-top:16px;padding:0 14px;border:1px solid var(--line);border-radius:9px;background:var(--bg);color:var(--fg);font:500 14px var(--sans);cursor:pointer;transition:border-color .16s}
+.keybtn:hover{border-color:var(--ui-accent)}
+.keybtn kbd{font-family:var(--sans);font-size:14px}
+.dlg-caption{min-height:1.6em;margin-top:12px;font-size:13px;color:var(--fg2)}
+
+/* Finder 示意 */
+.finder{position:relative;display:grid;grid-template-columns:136px minmax(0,1fr);min-height:412px;background:var(--ui);color:var(--ui-fg);border-radius:12px;box-shadow:0 0 0 1px var(--ui-border),var(--shadow);font-size:13px;line-height:1.35;overflow:hidden}
+.finder-side{padding:14px 10px;background:var(--ui-window)}
+.finder-side .traffic{margin:0 4px 18px}
+.finder-cap{margin:0 8px 4px;font-size:11px;font-weight:500;color:var(--ui-fg2)}
+.finder-side li{padding:0 8px;border-radius:6px;line-height:27px;white-space:nowrap}
+.finder-side li.on{background:var(--ui-selected)}
+.finder-main{min-width:0;padding:12px 16px}
+.finder-path{margin-bottom:10px;font-weight:600;line-height:24px}
+.finder-main li{display:flex;align-items:center;gap:8px;line-height:32px;color:var(--ui-fg2);white-space:nowrap}
+.finder-main svg{flex:none;width:18px;height:18px}
+.menu{position:absolute;left:164px;top:62px;width:min(244px,100% - 172px);padding:5px;border-radius:9px;background:var(--ui-menu);color:var(--ui-menu-fg);box-shadow:0 0 0 1px var(--ui-border),var(--shadow);font-size:13px}
+.menu li{display:flex;justify-content:space-between;padding:0 9px;border-radius:5px;line-height:26px;white-space:nowrap;overflow:hidden}
+.menu li.on{background:var(--brand);color:#fff}
+.menu li.head{font-size:12px;color:var(--ui-menu-fg2)}
+.menu li.sub::after{content:"";align-self:center;width:6px;height:6px;border-top:1.5px solid currentColor;border-right:1.5px solid currentColor;transform:rotate(45deg);opacity:.55}
+.menu li.sep{height:1px;margin:4px 8px;padding:0;border-radius:0;background:var(--ui-divider)}
+
+/* 四个按键 */
+.keys{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px clamp(20px,3vw,40px);margin-top:36px}
+.keys kbd{display:block;font:600 clamp(28px,3.4vw,38px)/1.25 var(--sans);color:var(--ui-accent)}
+.keys b{display:block;margin-top:8px;font-weight:600}
+.keys span{display:block;margin-top:2px;font-size:15px;color:var(--fg2)}
+
+/* 蓝色行动条 */
+.band{background:linear-gradient(180deg,#1A62E6,#1553C8);color:#fff}
+.band .wrap{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:20px 40px;padding-block:clamp(44px,6vw,68px)}
+.band p{margin-top:6px;color:#E6EFFF}
+
+/* 更多能力 */
+.more{padding-block:clamp(56px,8vw,104px)}
+.more-head{margin-bottom:32px}
+.cards{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:18px}
+.card{min-width:0;padding:24px 22px;border-radius:14px;background:var(--bg-soft)}
+.card > svg{width:26px;height:26px;color:var(--ui-accent)}
+.card h3{margin-top:12px}
+.card p{margin-top:6px;font-size:15px;line-height:1.65;color:var(--fg2)}
+.card dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:5px 12px;margin-top:14px;font-size:14px;line-height:1.5}
+.card dt{font-family:var(--mono);font-size:13px;color:var(--fg)}
+.card dd{color:var(--fg2)}
+
+/* 信任 */
+.trio{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:clamp(24px,4vw,56px);margin-top:32px}
+.trio p{margin-top:8px;font-size:16px;color:var(--fg2)}
+details{margin-top:36px;border-top:1px solid var(--line)}
+summary{padding:16px 0;font-weight:500;cursor:pointer}
+.table-scroll{overflow-x:auto}
+.perm{width:100%;min-width:560px;border-collapse:collapse;margin-bottom:12px;font-size:15px;line-height:1.55}
+.perm th{padding:8px 16px 8px 0;border-bottom:1px solid var(--line);text-align:left;font-size:14px;font-weight:500;color:var(--fg2)}
+.perm td{padding:10px 16px 10px 0;border-bottom:1px solid var(--line);vertical-align:top;color:var(--fg2)}
+.perm td:first-child{color:var(--fg);white-space:nowrap}
+.perm-note{margin-bottom:18px;font-size:14px;color:var(--fg2)}
+
+/* 安装 */
+.install{text-align:center;background:
+  radial-gradient(46% 70% at 50% 0,var(--wash-blue),transparent 74%),var(--bg-soft)}
+.install .wrap{padding-block:clamp(64px,8vw,104px)}
+.install .app-icon{width:92px;height:92px;margin:0 auto 18px}
+.install .cta{justify-content:center;margin-top:24px}
+.steps{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:24px;max-width:920px;margin:44px auto 0;text-align:left;counter-reset:s}
+.steps li{counter-increment:s;font-size:15px;color:var(--fg2)}
+.steps li::before{content:counter(s);display:grid;place-items:center;width:28px;height:28px;margin-bottom:10px;border-radius:50%;background:var(--brand);color:#fff;font-size:14px;font-weight:600}
+.steps b{display:block;color:var(--fg);font-size:16px;font-weight:600}
+.install-more{margin-top:32px;font-size:14px;color:var(--fg2)}
+
+footer{border-top:1px solid var(--line);font-size:14px;color:var(--fg2)}
+.foot{display:flex;flex-wrap:wrap;align-items:center;gap:10px 24px;padding-block:26px}
+.foot .brand{margin-right:auto;font-size:15px;color:var(--fg)}
+.foot .brand .app-icon{width:24px;height:24px}
+.foot a:not(.brand){text-decoration:none}
+.foot a:not(.brand):hover{color:var(--fg);text-decoration:underline}
+
+@media (max-width:1100px){
+  .hero-grid{grid-template-columns:minmax(0,1fr);padding-bottom:56px}
+  .stage{width:100%;max-width:760px;margin-inline:auto}
+  .feat,.feat.flip{grid-template-columns:minmax(0,1fr)}
+  .feat.flip .feat-text{order:0}
+  .cards{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .keys,.facts ul{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media (max-width:720px){
+  body{font-size:16px}
+  .nav{gap:16px;height:64px}
+  .nav-links{display:none}
+  .stage{height:auto;min-height:392px}
+  .stage .fw{display:none}
+  .stage .lp{position:relative;top:0;width:100%}
+  .lp-more{right:-4px}
+  .lp-key{display:none}
+  .lp-text{padding-right:16px}
+  .wide .fw{height:440px}
+  .trio,.steps{grid-template-columns:minmax(0,1fr)}
+  .cards{grid-template-columns:minmax(0,1fr)}
+  .finder{grid-template-columns:minmax(0,1fr)}
+  .finder-side{display:none}
+  .menu{left:auto;right:10px;width:min(244px,100% - 20px)}
+  .foot .brand{width:100%}
+}
+@media (prefers-reduced-motion:reduce){
+  *,*::before,*::after{animation:none!important;transition:none!important}
+}
+</style>
+</head>
+<body>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="i-logo" viewBox="0 0 32 32">
+      <circle cx="13" cy="13" r="10" fill="none" stroke="var(--ui-accent)" stroke-width="2.5"/>
+      <path d="M20.5 20.5 29 29" fill="none" stroke="var(--ui-accent)" stroke-width="2.5" stroke-linecap="round"/>
+      <path d="M14.2 7.8 9.8 13.8h3l-1 4.4 4.4-6h-3z" fill="#F2B183"/>
+    </symbol>
+    <symbol id="i-folder" viewBox="0 0 32 32">
+      <path d="M3 9a3 3 0 0 1 3-3h6.2a3 3 0 0 1 2.1.9L16.4 9H26a3 3 0 0 1 3 3v12a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3z" fill="#4FA6F2"/>
+      <path d="M3 13a2 2 0 0 1 2-2h22a2 2 0 0 1 2 2v11a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3z" fill="#7CC0F9"/>
+    </symbol>
+    <symbol id="i-doc" viewBox="0 0 32 32">
+      <path d="M8 3h11l7 7v17a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z" fill="#fff" stroke="#C3CEDB"/>
+      <path d="M19 3v5a2 2 0 0 0 2 2h5" fill="#E6ECF3" stroke="#C3CEDB"/>
+      <path d="M10 16h12M10 20h12M10 24h8" fill="none" stroke="#9FB0C3" stroke-width="1.5" stroke-linecap="round"/>
+    </symbol>
+    <symbol id="i-term" viewBox="0 0 24 24">
+      <rect x="3" y="4.5" width="18" height="15" rx="3" fill="none" stroke="currentColor" stroke-width="1.6"/>
+      <path d="m7.5 9.5 3 2.5-3 2.5M12.5 15h4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+    </symbol>
+    <symbol id="i-globe" viewBox="0 0 24 24">
+      <g fill="none" stroke="currentColor" stroke-width="1.6">
+        <circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3.5 9h17M3.5 15h17"/>
+      </g>
+    </symbol>
+    <symbol id="i-filter" viewBox="0 0 24 24">
+      <path d="M4 5h16l-6.2 7.4V19l-3.6-1.8v-4.8z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>
+    </symbol>
+    <symbol id="i-bolt" viewBox="0 0 24 24">
+      <path d="M13.2 3 5 13.6h6l-1.2 7.4L19 10h-6.2z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>
+    </symbol>
+    <symbol id="i-out" viewBox="0 0 12 12">
+      <path d="M3 9l6-6M4 3h5v5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+    </symbol>
+    <symbol id="i-down" viewBox="0 0 24 24">
+      <path d="M12 4v11m-4.5-4.5L12 15l4.5-4.5M5 19.5h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+    </symbol>
+  </defs>
+</svg>
+
+<header class="hero" id="top">
+  <div class="wrap">
+    <nav class="nav" aria-label="主导航">
+      <a class="brand" href="#top"><span class="app-icon" role="img" aria-label="轻径图标"></span>轻径 LessFinder</a>
+      <div class="nav-links">
+        <a href="#search">功能</a>
+        <a href="#privacy">隐私</a>
+        <a href="#install">安装</a>
+        <a href="https://github.com/enhay/lightpath">GitHub</a>
+      </div>
+      <div class="nav-end">
+        <a class="nav-lang" href="en.html" lang="en" hreflang="en">English</a>
+        <a class="btn btn-primary" href="https://github.com/enhay/lightpath/releases">下载</a>
+      </div>
+    </nav>
+
+    <div class="hero-grid">
+      <div>
+        <h1>快速找到，<br>轻松直达。</h1>
+        <p class="lead">Mac 上的文件搜索与应用启动工具。按两下 ⌘，用拼音、首字母或英文缩写打开应用、文件和文件夹。</p>
+        <div class="cta">
+          <a class="btn btn-primary" href="https://github.com/enhay/lightpath/releases"><svg aria-hidden="true"><use href="#i-down"/></svg>下载 Mac 版</a>
+          <a class="btn btn-ghost" href="https://github.com/enhay/lightpath">查看源码</a>
+        </div>
+        <p class="req">macOS 26 及以上 · Apple 芯片 · 核心开源 · 预览版</p>
+        <div class="try" aria-label="试用示例">
+          <span>试试输入</span>
+          <button class="chip" type="button" data-q="wx">wx</button>
+          <button class="chip" type="button" data-q="jsq">jsq</button>
+          <button class="chip" type="button" data-q="hetong">hetong</button>
+          <button class="chip" type="button" data-q="doc:合同">doc:合同</button>
+          <button class="chip" type="button" data-q="g 天气">g 天气</button>
+        </div>
+        <p class="demo-note">启动器是可以打字的网页演示，内容为示例数据。<span id="hint-cmd" hidden>按两下 ⌘ 也能呼出。</span></p>
+      </div>
+
+      <div class="stage" id="stage">
+        <div class="lp" id="demo">
+          <div class="lp-bar">
+            <span class="lp-mode" id="demo-mode" hidden></span>
+            <input class="lp-input" id="demo-input" type="text" role="combobox" aria-expanded="true" aria-controls="demo-list" aria-label="在网页上试用启动器" placeholder="搜索应用和文件" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="go">
+            <svg class="lp-logo" aria-hidden="true"><use href="#i-logo"/></svg>
+          </div>
+          <div class="lp-list" id="demo-list" role="listbox" aria-label="搜索结果"></div>
+          <p class="lp-status" id="demo-status" role="status" hidden></p>
+          <a class="lp-more" href="#files" aria-label="查看文件搜索窗口" title="展示更多文件搜索结果"><svg aria-hidden="true"><use href="#i-out"/></svg></a>
+        </div>
+      </div>
+    </div>
+  </div>
+</header>
+
+<main>
+  <section class="facts" aria-label="产品要点">
+    <div class="wrap">
+      <ul>
+        <li><b>为中文而做</b><span>全拼、拼音首字母都能搜</span></li>
+        <li><b>搜索在本机</b><span>应用与文件搜索在本机处理</span></li>
+        <li><b>权限克制</b><span>不需要输入监控和屏幕录制</span></li>
+        <li><b>核心开源</b><span>搜索与启动核心以 MIT 许可开源，可以自行构建</span></li>
+      </ul>
+    </div>
+  </section>
+
+  <div class="wrap">
+    <section class="feat" id="search">
+      <div class="feat-text">
+        <h2>文件在哪，不用记。</h2>
+        <p>记得名字里的一个词就够了。输入文件名或全拼，应用、文件和文件夹一起列出来，<code>~/Library</code>、<code>node_modules</code> 这类位置的结果自动靠后。</p>
+        <ul class="points">
+          <li>同样的词再搜一次，上次选中的排第一</li>
+          <li>什么都不输入时，列出最近用过的应用、文件和目录</li>
+          <li>结果可以直接拖出去，<kbd>⌥P</kbd> 切换预览</li>
+        </ul>
+        <p class="fine">文件由 Spotlight 查找，默认支持文件名和全拼。想用拼音首字母或模糊输入找文件，在设置里打开增强索引；它在本地建索引，需要完全磁盘访问。</p>
+      </div>
+      <figure class="pane">
+        <div data-launcher="hetong"></div>
+      </figure>
+    </section>
+
+    <section class="feat flip" id="apps">
+      <div class="feat-text">
+        <h2>应用名不用打全。</h2>
+        <p>微信打 <code>wx</code>，计算器打 <code>jisuanqi</code>，Visual Studio Code 打 <code>vsc</code>。全拼、拼音首字母、英文缩写和子序列模糊匹配都算，中文名和英文名都能搜到。</p>
+        <p>用过的应用会出现在最近列表里，不管是不是从轻径打开的。</p>
+      </div>
+      <div class="pane warm stack">
+        <p class="stack-label">拼音首字母</p>
+        <div data-launcher="wx" data-limit="1"></div>
+        <p class="stack-label">全拼</p>
+        <div data-launcher="jisuanqi" data-limit="1"></div>
+        <p class="stack-label">英文缩写</p>
+        <div data-launcher="vsc" data-limit="1"></div>
+      </div>
+    </section>
+  </div>
+
+  <section class="wide" id="files">
+    <div class="wrap">
+      <div class="wide-head">
+        <h2>结果多的时候，换个大窗口。</h2>
+        <p>启动器显示时再按一次热键，就切到文件搜索窗口。按类型和修改时间筛选，没有关键词也能按时间或类型浏览。右侧用系统 Quick Look 预览内容，可以同时开多个窗口；多选后能一起复制文件、复制路径或拖出去。</p>
+      </div>
+      <figure class="fw" id="fw" aria-label="文件搜索窗口示意，内容为示例数据">
+        <div class="fw-title"><span class="traffic" aria-hidden="true"><i></i><i></i><i></i></span>文件搜索</div>
+        <div class="fw-search">合同<span class="caret"></span></div>
+        <div class="fw-body">
+          <div class="fw-side">
+            <div class="fw-cap">筛选</div>
+            <ul>
+              <li class="on">全部</li><li>文件夹</li><li>文件</li><li>文档</li><li>图片</li><li>视频</li>
+            </ul>
+            <div class="fw-cap">最近修改</div>
+            <ul>
+              <li class="on">不限时间</li><li>最近 1 天</li><li>最近 7 天</li><li>最近 30 天</li>
+            </ul>
+          </div>
+          <div class="fw-table">
+            <table>
+              <thead><tr><th>名称</th><th class="col-path">路径</th><th class="col-date">修改时间</th></tr></thead>
+              <tbody>
+                <tr class="on"><td><svg aria-hidden="true"><use href="#i-doc"/></svg>采购<em>合同</em>-终版.docx</td><td>~/Downloads</td><td>2026/11/02</td></tr>
+                <tr><td><svg aria-hidden="true"><use href="#i-folder"/></svg>2026 <em>合同</em></td><td>~/Documents</td><td>2026/10/30</td></tr>
+                <tr><td><svg aria-hidden="true"><use href="#i-doc"/></svg><em>合同</em>模板.docx</td><td>~/Documents/2026 合同</td><td>2026/10/28</td></tr>
+                <tr><td><svg aria-hidden="true"><use href="#i-doc"/></svg>服务<em>合同</em>-草稿.pages</td><td>~/Documents/2026 合同</td><td>2026/10/21</td></tr>
+                <tr><td><svg aria-hidden="true"><use href="#i-doc"/></svg><em>合同</em>扫描件.pdf</td><td>~/Desktop</td><td>2026/10/09</td></tr>
+                <tr><td><svg aria-hidden="true"><use href="#i-doc"/></svg><em>合同</em>归档说明.md</td><td>~/Documents/项目资料</td><td>2026/09/30</td></tr>
+                <tr><td><svg aria-hidden="true"><use href="#i-doc"/></svg>租赁<em>合同</em>-2025.pdf</td><td>~/Documents/归档</td><td>2026/03/18</td></tr>
+                <tr><td><svg aria-hidden="true"><use href="#i-doc"/></svg>劳动<em>合同</em>范本.docx</td><td>~/Documents/归档</td><td>2026/01/12</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <div class="fw-preview">
+            <div class="page">
+              <b>采购合同</b>
+              甲方：示例公司<br>乙方：示例供应商<br><br>
+              第一条 标的<br>乙方向甲方提供本合同附件所列货物。<br><br>
+              第二条 交付<br>乙方应在约定日期前完成交付。
+            </div>
+            <dl>
+              <dt>种类</dt><dd>Word 文档</dd>
+              <dt>大小</dt><dd>48 KB</dd>
+            </dl>
+          </div>
+        </div>
+        <div class="fw-foot">8 个项目</div>
+      </figure>
+    </div>
+  </section>
+
+  <div class="wrap">
+    <section class="feat" id="ai">
+      <div class="feat-text">
+        <h2>记不清名字，就描述它。</h2>
+        <p>输入 <code>AI:</code>，用一句话说出你记得的线索：大概什么时候、放在哪、是什么类型。AI 把描述换成搜索条件，在本机找出候选，再按相符程度排好。</p>
+        <ul class="points">
+          <li>每个结果标出高、中、低匹配，可以查看判断依据</li>
+          <li>没找到时，接着找或改一改描述再搜</li>
+        </ul>
+        <p class="fine">AI 搜索为 Beta 功能，需要连接你自己的 AI 服务，模型费用由服务商收取。搜索描述、日期与时区、搜索条件，以及候选的文件名和目录会发给所选服务，文件正文和缩略图不会发送。</p>
+      </div>
+      <figure class="pane warm">
+        <div class="lp lp-static" role="img" aria-label="AI 搜索结果示意，内容为示例数据">
+          <div class="lp-bar"><span class="lp-mode">AI 搜索</span><span class="lp-q">上个月改过的报价单，应该是 PDF</span></div>
+          <div class="lp-list">
+            <div class="lp-row is-sel"><span class="lp-icon"><svg aria-hidden="true"><use href="#i-doc"/></svg></span><span class="lp-text"><span class="lp-title">报价单-第三版.pdf</span><span class="lp-sub">~/Documents/2026 合同 · 2026/10/28 修改</span></span><span class="lp-tag">高匹配</span></div>
+            <div class="lp-row"><span class="lp-icon"><svg aria-hidden="true"><use href="#i-doc"/></svg></span><span class="lp-text"><span class="lp-title">报价单-第二版.pdf</span><span class="lp-sub">~/Documents/2026 合同 · 2026/10/12 修改</span></span><span class="lp-tag">中匹配</span></div>
+            <div class="lp-row"><span class="lp-icon"><svg aria-hidden="true"><use href="#i-doc"/></svg></span><span class="lp-text"><span class="lp-title">供应商报价汇总.numbers</span><span class="lp-sub">~/Documents/财务 · 2026/10/20 修改</span></span><span class="lp-tag is-low">低匹配</span></div>
+          </div>
+        </div>
+      </figure>
+    </section>
+    <section class="feat flip" id="switch">
+      <div class="feat-text">
+        <h2>保存文件时，直接跳到手头的文件夹。</h2>
+        <p>Finder 里开着目标文件夹，切到打开或保存对话框按 <kbd>⌘G</kbd> 就跳过去。默认情况下，从 Finder 切回对话框时会自动跳转，连这一下都省了。</p>
+        <p>对话框底部跟着一条搜索条：输入文件或目录名，搜索并跳过去；空着时列出最近访问的文件和文件夹，<kbd>⌘1</kbd>–<kbd>⌘9</kbd> 直达。在文件列表里直接打字也行。</p>
+      </div>
+      <figure class="pane soft">
+        <div class="dlg" id="dlg" data-at="docs" aria-label="存储对话框示意，内容为示例数据">
+          <div class="dlg-form">
+            <span>存储为</span><div class="dlg-field">报价单-第三版.pdf</div>
+            <span>位置</span><div class="dlg-field dlg-loc"><svg aria-hidden="true"><use href="#i-folder"/></svg><span id="dlg-loc">文稿</span></div>
+          </div>
+          <div class="dlg-list">
+            <ul>
+              <li><svg aria-hidden="true"><use href="#i-folder"/></svg>项目资料</li>
+              <li><svg aria-hidden="true"><use href="#i-folder"/></svg>财务</li>
+              <li><svg aria-hidden="true"><use href="#i-doc"/></svg>周报.md</li>
+              <li><svg aria-hidden="true"><use href="#i-doc"/></svg>预算表.numbers</li>
+            </ul>
+            <ul>
+              <li><svg aria-hidden="true"><use href="#i-doc"/></svg>合同模板.docx</li>
+              <li><svg aria-hidden="true"><use href="#i-doc"/></svg>服务合同-草稿.pages</li>
+              <li><svg aria-hidden="true"><use href="#i-doc"/></svg>报价单-第二版.pdf</li>
+            </ul>
+          </div>
+          <div class="dlg-foot"><i>取消</i><i>存储</i></div>
+        </div>
+        <button class="keybtn" id="dlg-go" type="button"><kbd>⌘G</kbd><span>试一下跳转</span></button>
+        <p class="dlg-caption" id="dlg-caption" role="status">Finder 当前打开的是“2026 合同”。</p>
+      </figure>
+    </section>
+
+    <section class="feat" id="finder">
+      <div class="feat-text">
+        <h2>Finder 里也能直接打字。</h2>
+        <p>在文件列表里打字就开始搜索。鼠标中键或双击空白处，弹出目录导航菜单：返回上级、最近目录、其他已打开的目录、收藏目录，点一下就到。</p>
+        <p>当前目录也能在这里打开终端、复制路径或加入收藏。</p>
+      </div>
+      <figure class="pane">
+        <div class="finder" aria-label="Finder 目录导航菜单示意，内容为示例数据">
+          <div class="finder-side" aria-hidden="true">
+            <div class="traffic"><i></i><i></i><i></i></div>
+            <div class="finder-cap">个人收藏</div>
+            <ul><li>下载</li><li class="on">文稿</li><li>桌面</li></ul>
+          </div>
+          <div class="finder-main">
+            <div class="finder-path">2026 合同</div>
+            <ul>
+              <li><svg aria-hidden="true"><use href="#i-doc"/></svg>合同模板.docx</li>
+              <li><svg aria-hidden="true"><use href="#i-doc"/></svg>服务合同-草稿.pages</li>
+              <li><svg aria-hidden="true"><use href="#i-doc"/></svg>报价单-第二版.pdf</li>
+            </ul>
+          </div>
+          <ul class="menu">
+            <li class="on">返回上级：文稿</li>
+            <li class="sep" role="separator"></li>
+            <li class="head">最近访问</li>
+            <li>下载</li>
+            <li>项目资料</li>
+            <li>财务</li>
+            <li class="sub">更多最近目录</li>
+            <li class="sep" role="separator"></li>
+            <li class="sub">其他已打开的目录</li>
+            <li class="sub">收藏目录</li>
+            <li class="sep" role="separator"></li>
+            <li>在此处打开终端</li>
+            <li>复制当前目录路径</li>
+            <li>收藏当前目录</li>
+          </ul>
+        </div>
+      </figure>
+    </section>
+  </div>
+
+  <section class="wide" aria-labelledby="keys-title">
+    <div class="wrap">
+      <h2 id="keys-title">记住这四个，就够用了。</h2>
+      <ul class="keys">
+        <li><kbd>⌘ ⌘</kbd><b>呼出启动器</b><span>快速按两下，在任何应用里都行</span></li>
+        <li><kbd>wx</kbd><b>打拼音首字母</b><span>微信、计算器，都不用打全名</span></li>
+        <li><kbd>→</kbd><b>打开动作面板</b><span>复制、准备移动、打开所在文件夹</span></li>
+        <li><kbd>⌘G</kbd><b>跳到当前文件夹</b><span>在打开或保存对话框里使用</span></li>
+      </ul>
+    </div>
+  </section>
+
+  <section class="band" aria-label="下载">
+    <div class="wrap">
+      <div>
+        <h2>下一次找文件，按两下 ⌘。</h2>
+        <p>支持 macOS 26 及以上的 Apple 芯片 Mac。</p>
+      </div>
+      <a class="btn btn-light" href="https://github.com/enhay/lightpath/releases"><svg aria-hidden="true"><use href="#i-down"/></svg>下载 Mac 版</a>
+    </div>
+  </section>
+
+  <div class="wrap">
+    <section class="more" id="more">
+      <h2 class="more-head">常用操作，都在输入框里。</h2>
+      <div class="cards">
+        <article class="card">
+          <svg aria-hidden="true"><use href="#i-filter"/></svg>
+          <h3>过滤器</h3>
+          <p>加个前缀，只看这一类。</p>
+          <dl>
+            <dt>doc:</dt><dd>文档</dd>
+            <dt>pic:</dt><dd>图片</dd>
+            <dt>video:</dt><dd>视频</dd>
+            <dt>proj/ 词</dt><dd>限定路径</dd>
+            <dt>空格开头</dt><dd>只搜文件</dd>
+          </dl>
+        </article>
+        <article class="card">
+          <svg aria-hidden="true"><use href="#i-term"/></svg>
+          <h3>命令</h3>
+          <p>手不离键盘，处理目录和系统。</p>
+          <dl>
+            <dt>term</dt><dd>打开终端</dd>
+            <dt>mkdir</dt><dd>新建文件夹</dd>
+            <dt>touch</dt><dd>新建文件</dd>
+            <dt>..</dt><dd>上级目录</dd>
+            <dt>opt</dt><dd>打开设置</dd>
+          </dl>
+        </article>
+        <article class="card">
+          <svg aria-hidden="true"><use href="#i-bolt"/></svg>
+          <h3>动作</h3>
+          <p>选中结果后，直接处理它。</p>
+          <dl>
+            <dt>⌘↩</dt><dd>打开所在文件夹</dd>
+            <dt>⌘C</dt><dd>复制</dd>
+            <dt>⌘X</dt><dd>准备移动</dd>
+            <dt>⌘⇧C</dt><dd>复制路径</dd>
+            <dt>⌥P</dt><dd>切换预览</dd>
+          </dl>
+        </article>
+        <article class="card">
+          <svg aria-hidden="true"><use href="#i-globe"/></svg>
+          <h3>网页搜索</h3>
+          <p>关键字加搜索词，在浏览器打开。</p>
+          <dl>
+            <dt>g</dt><dd>Google</dd>
+            <dt>b</dt><dd>百度</dd>
+            <dt>bing</dt><dd>Bing</dd>
+            <dt>wiki</dt><dd>Wikipedia</dd>
+            <dt>so</dt><dd>Stack Overflow</dd>
+          </dl>
+        </article>
+      </div>
+    </section>
+  </div>
+
+  <section class="wide" id="privacy">
+    <div class="wrap">
+      <h2>放心用，也能按习惯改。</h2>
+      <div class="trio">
+        <div>
+          <h3>搜索留在本机</h3>
+          <p>应用与文件搜索在本机处理，历史也只存在你的 Mac 上。网页搜索建议默认关闭；开启后，进入网页搜索模式时，输入内容会发给你选择的建议服务。AI 搜索只在你输入 <code>AI:</code> 并回车后，把描述和候选的文件名、目录发给你配置的服务。</p>
+        </div>
+        <div>
+          <h3>跟着系统走</h3>
+          <p>浅色、深色或跟随系统。界面支持简体中文、繁体中文和英文，跟随 macOS 的语言偏好。</p>
+        </div>
+        <div>
+          <h3>想改就改</h3>
+          <p>原生设置面板管理快捷键、过滤器、搜索优先级、网页搜索和命令。也可以直接编辑 <code>config.json</code>，保存即生效，不用重启。</p>
+        </div>
+      </div>
+      <details>
+        <summary>轻径需要哪些权限</summary>
+        <div class="table-scroll">
+          <table class="perm">
+            <thead><tr><th>权限</th><th>用途</th><th>何时需要</th></tr></thead>
+            <tbody>
+              <tr><td>辅助功能（必需）</td><td>识别对话框和 Finder 的界面、全局热键、模拟“前往文件夹”</td><td>首次启动时，在使用指南里开启</td></tr>
+              <tr><td>自动化 → Finder</td><td>读取和切换 Finder 窗口的文件夹、选中文件</td><td>首次读取 Finder 时系统询问</td></tr>
+              <tr><td>自动化 → System Events</td><td>执行 <code>shutdown</code>、<code>reboot</code></td><td>第一次执行这两个命令时</td></tr>
+              <tr><td>完全磁盘访问</td><td>仅用于增强索引</td><td>打开增强索引时引导</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="perm-note">不需要输入监控和屏幕录制。</p>
+      </details>
+    </div>
+  </section>
+
+  <section class="install" id="install">
+    <div class="wrap">
+      <span class="app-icon" role="img" aria-label="轻径图标"></span>
+      <h2>三步装好。</h2>
+      <div class="cta">
+        <a class="btn btn-primary" href="https://github.com/enhay/lightpath/releases"><svg aria-hidden="true"><use href="#i-down"/></svg>下载 Mac 版</a>
+      </div>
+      <p class="req">macOS 26 及以上 · Apple 芯片</p>
+      <ol class="steps">
+        <li><b>拖入应用程序</b>打开 DMG，把 LessFinder 拖到 Applications，再启动它。</li>
+        <li><b>授予权限</b>按提示打开辅助功能；用 Finder 集成时，再允许控制 Finder。</li>
+        <li><b>按两下 ⌘</b>输入应用名或文件名，回车打开。</li>
+      </ol>
+      <p class="install-more">下载版使用 Developer ID 签名并经 Apple 公证。也提供 ZIP，或者<a href="https://github.com/enhay/lightpath#%E6%BA%90%E7%A0%81%E6%9E%84%E5%BB%BA%E4%B8%8E%E5%AE%89%E8%A3%85">从源码构建</a>；源码构建不含 AI 搜索。</p>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap foot">
+    <a class="brand" href="#top"><span class="app-icon" role="img" aria-label="轻径图标"></span>轻径 LessFinder</a>
+    <a href="https://github.com/enhay/lightpath/releases">下载</a>
+    <a href="https://github.com/enhay/lightpath">GitHub</a>
+    <a href="https://github.com/enhay/lightpath/issues">反馈问题</a>
+    <a href="https://github.com/enhay/lightpath/blob/main/LICENSE">开源许可证</a>
+    <a href="en.html" lang="en" hreflang="en">English</a>
+  </div>
+</footer>
+
+<script>
+(() => {
+  const $ = (selector, root = document) => root.querySelector(selector);
+  const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
+  const escapeHTML = text => text.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+  // 为每个汉字配上拼音，其余字符留空
+  const alignPinyin = (title, pinyin) => {
+    const syllables = pinyin.split(' ');
+    return [...title].map(c => /\p{Script=Han}/u.test(c) ? syllables.shift() : null);
+  };
+  const app = (title, pinyin, alternate, color, dir = '/Applications') => ({
+    kind: 'app', title, alternate, color, chars: [...title], pinyin: alignPinyin(title, pinyin),
+    subtitle: `${dir}/${alternate}.app`
+  });
+  const path = (kind, title, pinyin, dir) => ({
+    kind, title, chars: [...title], pinyin: alignPinyin(title, pinyin),
+    subtitle: kind === 'folder' ? `${dir}/${title}` : dir
+  });
+
+  const SYSTEM = '/System/Applications';
+  const ENTRIES = [
+    app('微信', 'wei xin', 'WeChat', '#2BAE66'),
+    app('企业微信', 'qi ye wei xin', 'WeCom', '#2F7BEB'),
+    app('飞书', 'fei shu', 'Lark', '#3370FF'),
+    app('网易云音乐', 'wang yi yun yin yue', 'NeteaseMusic', '#D9333F'),
+    app('计算器', 'ji suan qi', 'Calculator', '#6B7380', SYSTEM),
+    app('备忘录', 'bei wang lu', 'Notes', '#E0A526', SYSTEM),
+    app('日历', 'ri li', 'Calendar', '#E2574C', SYSTEM),
+    app('访达', 'fang da', 'Finder', '#1E88E5', '/System/Library/CoreServices'),
+    app('终端', 'zhong duan', 'Terminal', '#2A2F36', `${SYSTEM}/Utilities`),
+    app('系统设置', 'xi tong she zhi', 'System Settings', '#7A8392', SYSTEM),
+    app('活动监视器', 'huo dong jian shi qi', 'Activity Monitor', '#3F9E5A', `${SYSTEM}/Utilities`),
+    app('提醒事项', 'ti xing shi xiang', 'Reminders', '#E8833A', SYSTEM),
+    app('预览', 'yu lan', 'Preview', '#4C8BF5', SYSTEM),
+    app('照片', 'zhao pian', 'Photos', '#C25FBE', SYSTEM),
+    app('Visual Studio Code', '', 'Visual Studio Code', '#2B7CD3'),
+    app('Adobe Photoshop', '', 'Adobe Photoshop 2026', '#1F3B6E'),
+    path('folder', '2026 合同', 'he tong', '~/Documents'),
+    path('folder', '项目资料', 'xiang mu zi liao', '~/Documents'),
+    path('folder', '发票', 'fa piao', '~/Documents/财务'),
+    path('file', '报价单-第三版.pdf', 'bao jia dan di san ban', '~/Documents/2026 合同'),
+    path('file', '合同模板.docx', 'he tong mo ban', '~/Documents/2026 合同'),
+    path('file', '采购合同-终版.docx', 'cai gou he tong zhong ban', '~/Downloads'),
+    path('file', '季度复盘.key', 'ji du fu pan', '~/Documents/项目资料'),
+    path('file', '预算表.numbers', 'yu suan biao', '~/Documents/财务'),
+    path('file', '发布会海报.png', 'fa bu hui hai bao', '~/Desktop'),
+    path('file', '产品演示.mov', 'chan pin yan shi', '~/Movies'),
+    path('file', '会议录音.m4a', 'hui yi lu yin', '~/Downloads'),
+    path('file', '周报.md', 'zhou bao', '~/Documents')
+  ];
+  const RECENT = ['微信', '报价单-第三版.pdf', '2026 合同', '访达', '项目资料'];
+  const KEYWORDS = [
+    ['g', 'web', 'Google'], ['b', 'web', '百度'], ['bing', 'web', 'Bing'], ['wiki', 'web', 'Wikipedia'], ['so', 'web', 'Stack Overflow'],
+    ['opt', 'command', '设置…'], ['term', 'command', '打开终端'], ['mkdir', 'command', '新建文件夹'], ['touch', 'command', '新建文件'],
+    ['..', 'command', '上级目录'], ['rebuild', 'command', '重建索引'], ['shutdown', 'command', '关机'], ['reboot', 'command', '重新启动']
+  ].map(([keyword, kind, title]) => ({ kind, keyword, title }));
+  const ACTIONS = [
+    ['打开所在文件夹', '⌘↩'], ['复制', '⌘C'], ['准备移动（Finder ⌥⌘V）', '⌘X'], ['复制路径', '⌘⇧C'], ['复制文件名', ''], ['用 VS Code 编辑', '⌥⌘C']
+  ].map(([title, hotkey]) => ({ kind: 'action', title, hotkey, chars: [...title], pinyin: [] }));
+  const TYPES = { doc: /\.(pdf|docx|key|numbers|md)$/, pic: /\.png$/, video: /\.mov$/, audio: /\.m4a$/ };
+  const MAX_ROWS = 5;
+
+  // 应用名：全拼、首字母、英文缩写和子序列都能命中
+  function fuzzyMatch(chars, pinyin, query) {
+    const memo = new Map();
+    const step = (i, j) => {
+      if (j === query.length) return [];
+      if (i === chars.length) return null;
+      const key = i * 256 + j;
+      if (memo.has(key)) return memo.get(key);
+      let hit = null;
+      const take = n => {
+        const rest = step(i + 1, j + n);
+        if (rest) hit = [i, ...rest];
+      };
+      if (chars[i].toLowerCase() === query[j]) take(1);
+      const syllable = pinyin[i];
+      for (let n = Math.min(syllable?.length ?? 0, query.length - j); n >= 1 && !hit; n--) {
+        if (syllable.startsWith(query.slice(j, j + n))) take(n);
+      }
+      hit ??= step(i + 1, j);
+      memo.set(key, hit);
+      return hit;
+    };
+    return step(0, 0);
+  }
+
+  // 文件名：与 Spotlight 默认能力一致，只认连续的文字或全拼
+  function continuousMatch(chars, pinyin, query) {
+    for (let start = 0; start < chars.length; start++) {
+      const positions = [];
+      let i = start, j = 0;
+      while (i < chars.length && j < query.length) {
+        const syllable = pinyin[i];
+        if (chars[i].toLowerCase() === query[j]) j += 1;
+        else if (syllable && query.startsWith(syllable, j)) j += syllable.length;
+        else if (syllable?.startsWith(query.slice(j))) j = query.length;
+        else break;
+        positions.push(i++);
+      }
+      if (j === query.length) return positions;
+    }
+    return null;
+  }
+
+  function matchEntry(entry, query) {
+    if (!query) return { entry, positions: [], rank: 0 };
+    let positions = entry.kind === 'app'
+      ? fuzzyMatch(entry.chars, entry.pinyin, query)
+      : continuousMatch(entry.chars, entry.pinyin, query);
+    if (!positions && entry.alternate && fuzzyMatch([...entry.alternate], [], query)) positions = [];
+    if (!positions) return null;
+    const first = positions[0] ?? 20;
+    const last = positions[positions.length - 1] ?? first;
+    return { entry, positions, rank: first + (last - first + 1 - positions.length) * 2 };
+  }
+
+  const toRow = ({ entry, positions }) => ({ ...entry, positions });
+
+  function keywordRows(query) {
+    const space = query.indexOf(' ');
+    return KEYWORDS.flatMap(item => {
+      if (item.keyword.startsWith(query)) return [{ ...item, subtitle: item.keyword }];
+      if (space > 0 && query.slice(0, space) === item.keyword) return [{ ...item, subtitle: query.slice(space + 1), parameter: true }];
+      return [];
+    });
+  }
+
+  function search(raw) {
+    const query = raw.trim().toLowerCase();
+    if (!query) return RECENT.map(title => toRow({ entry: ENTRIES.find(e => e.title === title), positions: [] }));
+
+    const filter = query.match(/^(doc|pic|video|audio|folder|file):\s*(.*)$/);
+    const scope = query.match(/^(\S+)\/\s+(.*)$/);
+    const term = filter ? filter[2] : scope ? scope[2] : query;
+    const filesOnly = raw.startsWith(' ');
+
+    const accepts = entry => {
+      if (entry.kind === 'app') return !filter && !scope && !filesOnly;
+      if (scope) return entry.subtitle.toLowerCase().includes(scope[1]);
+      if (!filter) return true;
+      if (filter[1] === 'folder') return entry.kind === 'folder';
+      if (filter[1] === 'file') return entry.kind === 'file';
+      return entry.kind === 'file' && TYPES[filter[1]].test(entry.title);
+    };
+    const order = { app: 0, folder: 1, file: 2 };
+    const hits = ENTRIES.filter(accepts).flatMap(entry => matchEntry(entry, term) ?? [])
+      .sort((a, b) => order[a.entry.kind] - order[b.entry.kind] || a.rank - b.rank)
+      .map(toRow);
+    return [...(filter || scope || filesOnly ? [] : keywordRows(query)), ...hits].slice(0, MAX_ROWS);
+  }
+
+  function iconHTML(row) {
+    if (row.kind === 'app') return `<span class="tile" style="--c:${row.color}">${escapeHTML(row.chars[0])}</span>`;
+    if (row.kind === 'folder') return '<svg aria-hidden="true"><use href="#i-folder"/></svg>';
+    if (row.kind === 'file') return '<svg aria-hidden="true"><use href="#i-doc"/></svg>';
+    return `<svg class="mono" aria-hidden="true"><use href="#i-${row.kind === 'web' ? 'globe' : 'term'}"/></svg>`;
+  }
+
+  function titleHTML(row) {
+    if (!row.positions?.length) return escapeHTML(row.title);
+    const positions = new Set(row.positions);
+    return [...row.title].map((c, i) => positions.has(i) ? `<em>${escapeHTML(c)}</em>` : escapeHTML(c)).join('');
+  }
+
+  function rowHTML(row, index, selected, live = true) {
+    const action = row.kind === 'action';
+    const hint = action ? row.hotkey : `⌘${index + 1}`;
+    const attributes = live ? `id="row-${index}" role="option" aria-selected="${index === selected}" data-index="${index}"` : '';
+    return `<div class="lp-row${action ? ' is-action' : ''}${index === selected ? ' is-sel' : ''}" ${attributes}>
+      <span class="lp-icon">${iconHTML(row)}</span>
+      <span class="lp-text"><span class="lp-title">${titleHTML(row)}</span>${!action && row.subtitle ? `<span class="lp-sub">${escapeHTML(row.subtitle)}</span>` : ''}</span>
+      <span class="lp-key">${escapeHTML(hint)}</span>
+    </div>`;
+  }
+
+  // 功能区的静态启动器，结果来自同一套匹配逻辑
+  for (const host of $$('[data-launcher]')) {
+    const query = host.dataset.launcher;
+    const rows = search(query).slice(0, Number(host.dataset.limit) || 3);
+    host.className = 'lp lp-static';
+    host.setAttribute('aria-label', `输入 ${query} 的搜索结果示意`);
+    host.setAttribute('role', 'img');
+    host.innerHTML = `<div class="lp-bar"><span class="lp-q">${escapeHTML(query)}</span><svg class="lp-logo" aria-hidden="true"><use href="#i-logo"/></svg></div>
+      <div class="lp-list">${rows.map((row, i) => rowHTML(row, i, 0, false)).join('')}</div>`;
+  }
+
+  // 首屏窗口与文件搜索区共用一份内容
+  const heroWindow = $('#fw').cloneNode(true);
+  heroWindow.removeAttribute('id');
+  heroWindow.removeAttribute('aria-label');
+  heroWindow.setAttribute('aria-hidden', 'true');
+  $('#stage').prepend(heroWindow);
+
+  // 首屏可交互启动器
+  const demo = $('#demo'), input = $('#demo-input'), list = $('#demo-list'), status = $('#demo-status'), modeLabel = $('#demo-mode');
+  const PLACEHOLDER = { search: '搜索应用和文件', web: '搜索网页', action: '搜索动作' };
+  const state = { rows: [], selected: 0, web: null, target: null, saved: null };
+  let playing = false, composing = false;
+
+  function paint() {
+    const { rows, selected } = state;
+    list.innerHTML = rows.map((row, i) => rowHTML(row, i, selected)).join('');
+    const empty = !rows.length && input.value.trim() && !state.web;
+    if (empty) list.innerHTML = '<p class="lp-empty">无搜索结果</p>';
+    if (rows.length) input.setAttribute('aria-activedescendant', `row-${selected}`);
+    else input.removeAttribute('aria-activedescendant');
+    const title = state.target ? '动作' : state.web?.title;
+    modeLabel.hidden = !title;
+    modeLabel.textContent = title ?? '';
+    input.placeholder = PLACEHOLDER[state.target ? 'action' : state.web ? 'web' : 'search'];
+  }
+
+  function refresh() {
+    const query = input.value;
+    status.hidden = true;
+    if (state.target) {
+      const term = query.trim().toLowerCase();
+      state.rows = ACTIONS.filter(a => !term || fuzzyMatch(a.chars, a.pinyin, term));
+    } else if (state.web) {
+      state.rows = query.trim() ? [{ kind: 'web', title: query.trim(), subtitle: state.web.title, parameter: true }] : [];
+    } else {
+      state.rows = search(query);
+    }
+    state.selected = 0;
+    paint();
+  }
+
+  function setQuery(value) {
+    input.value = value;
+    refresh();
+  }
+
+  function enterActions() {
+    const row = state.rows[state.selected];
+    if (state.target || !row || !['app', 'folder', 'file'].includes(row.kind)) return false;
+    state.saved = { query: input.value, selected: state.selected };
+    state.target = row;
+    setQuery('');
+    return true;
+  }
+
+  function goBack() {
+    if (state.target) {
+      const { query, selected } = state.saved;
+      state.target = state.saved = null;
+      setQuery(query);
+      state.selected = selected;
+      paint();
+    } else if (state.web) {
+      state.web = null;
+      setQuery('');
+    } else {
+      setQuery('');
+    }
+  }
+
+  function execute() {
+    const row = state.rows[state.selected];
+    if (!row) return;
+    if (row.kind === 'web' && !row.parameter && !state.web) {
+      state.web = { title: row.title };
+      setQuery('');
+      return;
+    }
+    status.hidden = false;
+    status.textContent = '这里是网页演示，不会真的打开。装上轻径后，回车就到了。';
+  }
+
+  function moveSelection(delta) {
+    if (!state.rows.length) return;
+    state.selected = Math.min(Math.max(state.selected + delta, 0), state.rows.length - 1);
+    paint();
+  }
+
+  input.addEventListener('compositionstart', () => { composing = true; });
+  input.addEventListener('compositionend', () => { composing = false; refresh(); });
+  input.addEventListener('input', () => { if (!composing) refresh(); });
+  input.addEventListener('focus', () => { stopAutoplay(); input.select(); });
+  input.addEventListener('keydown', event => {
+    if (event.isComposing) return;
+    const atEnd = input.selectionStart === input.value.length;
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') moveSelection(event.key === 'ArrowDown' ? 1 : -1);
+    else if (event.key === 'Enter') execute();
+    else if (event.key === 'Escape') goBack();
+    else if ((event.key === 'ArrowRight' && atEnd) || (event.metaKey && event.key === 'o')) { if (!enterActions()) return; }
+    else if ((event.key === 'ArrowLeft' || event.key === 'Backspace') && !input.value && (state.target || state.web)) goBack();
+    else return;
+    event.preventDefault();
+  });
+  list.addEventListener('click', event => {
+    const row = event.target.closest('[data-index]');
+    if (!row) return;
+    state.selected = Number(row.dataset.index);
+    paint();
+    execute();
+    input.focus();
+  });
+
+  // 没有操作时自己演示一轮
+  async function autoplay() {
+    const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+    playing = true;
+    await wait(900);
+    for (const query of ['wx', 'jsq', 'hetong', 'doc:合同', 'g 天气', 'wx']) {
+      const chars = [...query];
+      for (let i = 1; i <= chars.length; i++) {
+        if (!playing) return;
+        setQuery(chars.slice(0, i).join(''));
+        await wait(120);
+      }
+      await wait(1500);
+      if (!playing) return;
+    }
+    playing = false;
+  }
+  function stopAutoplay() {
+    if (!playing) return;
+    playing = false;
+    setQuery('');
+  }
+
+  function resetDemo() {
+    stopAutoplay();
+    state.target = state.saved = state.web = null;
+  }
+
+  for (const chip of $$('.chip')) {
+    chip.addEventListener('click', () => {
+      resetDemo();
+      setQuery(chip.dataset.q);
+      input.focus();
+    });
+  }
+  demo.addEventListener('pointerdown', stopAutoplay);
+
+  // 页面上也能按两下 ⌘ 呼出；在首屏直接打字会落到输入框
+  let lastCommand = -Infinity;
+  addEventListener('keydown', event => {
+    if (event.key === 'Meta') {
+      if (event.repeat) return;
+      if (event.timeStamp - lastCommand > 400) { lastCommand = event.timeStamp; return; }
+      lastCommand = -Infinity;
+      resetDemo();
+      setQuery('');
+      $('#top').scrollIntoView();
+      input.focus();
+      demo.classList.remove('pop');
+      void demo.offsetWidth;
+      demo.classList.add('pop');
+      return;
+    }
+    lastCommand = -Infinity;
+    const typing = event.key.length === 1 && event.key !== ' ' && !event.metaKey && !event.ctrlKey && !event.altKey;
+    if (typing && document.activeElement === document.body && scrollY < $('#top').offsetHeight / 2) {
+      resetDemo();
+      setQuery('');
+      input.focus();
+    }
+  });
+
+  if (/Mac/.test(navigator.userAgent) && navigator.maxTouchPoints < 2) $('#hint-cmd').hidden = false;
+
+  refresh();
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) setQuery('wx');
+  else autoplay();
+
+  // 存储对话框示意
+  const dialog = $('#dlg'), place = $('#dlg-loc'), caption = $('#dlg-caption'), jump = $('#dlg-go');
+  jump.addEventListener('click', () => {
+    const jumped = dialog.dataset.at !== 'finder';
+    dialog.dataset.at = jumped ? 'finder' : 'docs';
+    place.textContent = jumped ? '2026 合同' : '文稿';
+    caption.textContent = jumped ? '已跳到 Finder 当前打开的“2026 合同”。' : 'Finder 当前打开的是“2026 合同”。';
+    $('span', jump).textContent = jumped ? '再看一次' : '试一下跳转';
+  });
+})();
+</script>
+</body>
+</html>

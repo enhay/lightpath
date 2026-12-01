@@ -1,0 +1,2 @@
+"CFBundleDisplayName" = "LessFinder";
+"NSAppleEventsUsageDescription" = "LessFinder needs to read Finder folders and navigate to files. Shut down and restart commands need to control System Events.";

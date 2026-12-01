@@ -1,6 +1,6 @@
-# 轻径 Lightpath 发布手册
+# 轻径 LessFinder 发布手册
 
-面向 macOS 27+、Apple 芯片的 GitHub 下载版，产物为 DMG、ZIP 和 SHA-256 校验文件。源码构建的本地签名方式见 [本地签名手册](local-signing.md)。
+面向 macOS 26+、Apple 芯片的 GitHub 下载版，产物为 DMG、ZIP 和 SHA-256 校验文件。源码构建的本地签名方式见 [本地签名手册](local-signing.md)。
 
 ## 一次性准备
 
@@ -13,18 +13,20 @@
 在仓库根目录执行：
 
 ```sh
-SIGNING_IDENTITY='Developer ID Application: Your Name (TEAMID)' ./scripts/release-app.sh
+./scripts/release-app.sh
 ```
+
+默认与本机构建一样，选择唯一有效的 Developer ID Application；多张时需设置 `SIGNING_IDENTITY="完整证书名称"`。发布不接受本地签名证书。
 
 可通过 `NOTARY_PROFILE` 指定其他钥匙串凭据配置。脚本构建应用，启用 Hardened Runtime、Apple Events 权限和安全时间戳，公证应用并附加票据，生成包含 Applications 快捷入口的 DMG，再对 DMG 签名、公证和附加票据。最终执行签名、票据与 Gatekeeper 检查。
 
-产物位于 `build/releases/0.1.0/`：
+产物位于 `build/releases/0.1.1/`：
 
-- `Lightpath-0.1.0-arm64.dmg`
-- `Lightpath-0.1.0-arm64.zip`（内含已附加公证票据的应用）
+- `LessFinder-0.1.1-arm64.dmg`
+- `LessFinder-0.1.1-arm64.zip`（内含已附加公证票据的应用）
 - `SHA256SUMS.txt`
 
-`Lightpath-notarization.zip` 仅为提交中间文件，不作为发布附件。签名或公证失败会停止流程，不应发布中间产物。
+`LessFinder-notarization.zip` 仅为提交中间文件，不作为发布附件。签名或公证失败会停止流程，不应发布中间产物。
 
 ## 验收与发布
 

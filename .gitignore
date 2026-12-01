@@ -26,3 +26,6 @@ docs/design-rules.md
 docs/search-backend.md
 docs/plans/
 docs/prototypes/
+
+# The official build includes a separately maintained private Swift component.
+/app/AI/

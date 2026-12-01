@@ -6,11 +6,23 @@ import LightpathCore
 final class LauncherModel: ObservableObject {
     @Published private(set) var query = ""
     @Published private(set) var items: [SearchItem] = []
-    @Published var selectedIndex = 0
+    @Published var selectedIndex = 0 {
+        didSet {
+            if actionTarget == nil, let searchSession, let selectedItem {
+                searchSession.select(ids: [selectedItem.id], primary: selectedItem.id)
+            }
+        }
+    }
+    @Published private(set) var searchSession: (any FeatureSearchSession)?
+    private var featureSubscription: AnyCancellable?
+    var isFeatureMode: Bool { searchSession != nil }
+
     @Published private(set) var visibleIndices: [Int] = []
     @Published private(set) var webMode: SearchItem?
     @Published private(set) var actionTarget: SearchItem?
-    @Published var previewEnabled = false
+    @Published var previewEnabled = false {
+        didSet { if let searchSession, searchSession.previewEnabled != previewEnabled { searchSession.previewEnabled = previewEnabled } }
+    }
     @Published var inputFocused = false
     @Published var fileWindowFolder: String?
     @Published private(set) var isSearching = false
@@ -32,12 +44,13 @@ final class LauncherModel: ObservableObject {
     var contextProvider: () async -> ExecutionContext = { ExecutionContext() }
     private let configuration: ConfigurationStore
     private let executor: ItemExecutor
+    private let searchFeature: (any SearchFeature)?
     private var engine: SearchEngine?
     var sharedSearchEngine: SearchEngine? { engine }
     private var session: UInt64?
     private var queryID: UInt64 = 0
     private var resultsQueryID: UInt64?
-    private var hasCurrentResults: Bool { actionTarget != nil || webMode != nil || resultsQueryID == queryID }
+    private var hasCurrentResults: Bool { isFeatureMode || actionTarget != nil || webMode != nil || resultsQueryID == queryID }
     private var subscriptions = Set<AnyCancellable>()
     private var suggestionTask: Task<Void, Never>?
     private var engineTask: Task<Void, Never>?
@@ -49,20 +62,22 @@ final class LauncherModel: ObservableObject {
     private var restoredSelection: SearchItem?
     private var actionReturnState: (query: String, webMode: SearchItem?, selection: SearchItem?)?
 
-    init(configuration: ConfigurationStore, index: ApplicationIndex?, executor: ItemExecutor, sharedEngine: SearchEngine? = nil, searchContext: SearchContext = .launcher) {
+    init(configuration: ConfigurationStore, index: ApplicationIndex?, executor: ItemExecutor, sharedEngine: SearchEngine? = nil, searchContext: SearchContext = .launcher,
+         searchFeature: (any SearchFeature)? = SearchFeatures.current) {
         self.configuration = configuration
         self.executor = executor
+        self.searchFeature = searchFeature
         self.searchContext = searchContext
         if searchContext == .launcher {
             do { recentApplications = try RecentApplications(directory: configuration.url.deletingLastPathComponent()) }
-            catch { recentApplicationsError = "无法读取最近应用：\(error.localizedDescription)" }
+            catch { recentApplicationsError = L10n.text("无法读取最近应用：%1$@", String(describing: error.localizedDescription)) }
         }
         do {
             let engine = try sharedEngine ?? SearchEngine(historyDir: configuration.url.deletingLastPathComponent().path)
             self.engine = engine
             session = engine.openSession()
         } catch {
-            errorMessage = "无法读取搜索历史：\(error.localizedDescription)"
+            errorMessage = L10n.text("无法读取搜索历史：%1$@", String(describing: error.localizedDescription))
         }
         configuration.$value.sink { [weak self] value in
             if sharedEngine == nil { self?.applyConfiguration(value) }
@@ -70,10 +85,17 @@ final class LauncherModel: ObservableObject {
         }.store(in: &subscriptions)
         NotificationCenter.default.publisher(for: Notification.Name("LightpathFolderIndexDidChange"))
             .receive(on: DispatchQueue.main).sink { [weak self] _ in self?.search() }.store(in: &subscriptions)
+        NotificationCenter.default.publisher(for: ChatFileLocationDiscovery.didChange)
+            .receive(on: DispatchQueue.main).sink { [weak self] _ in
+                guard let self else { return }
+                if sharedEngine == nil { self.applyConfiguration(self.configuration.value) }
+                else { self.search() }
+            }.store(in: &subscriptions)
         index?.start { [weak self] applications in
             guard let self else { return }
+            ChatFileLocationDiscovery.shared.refresh()
             self.engine?.replaceApps(items: applications.map {
-                AppEntry(path: $0.path, displayName: $0.name, alternateName: $0.alternateName)
+                AppEntry(path: $0.path, displayName: $0.name, alternateName: $0.alternateName, searchTerms: $0.searchTerms)
             })
             self.search()
         }
@@ -81,17 +103,22 @@ final class LauncherModel: ObservableObject {
 
     var selectedItem: SearchItem? { items.indices.contains(selectedIndex) ? items[selectedIndex] : nil }
     var rowHeight: CGFloat { [.dialog, .fileManager].contains(searchContext) ? 32 : actionTarget == nil ? 52 : 36 }
-    var listHeight: CGFloat { min(CGFloat(items.count) * rowHeight, searchContext == .dialog ? 258 : searchContext == .fileManager ? 290 : 470) }
+    var listHeight: CGFloat { min(CGFloat(items.count) * rowHeight + CGFloat(actionTarget == nil ? searchSession?.sections.count ?? 0 : 0) * 24, searchContext == .dialog ? 258 : searchContext == .fileManager ? 290 : 470) }
     var previewItem: SearchItem? { actionTarget ?? selectedItem }
-    var modeTitle: String? { actionTarget == nil ? webMode?.title : L10n.action }
-    var showsNoResults: Bool { items.isEmpty && !query.isEmpty && !isSearching && errorMessage == nil }
+    var modeTitle: String? { actionTarget != nil ? L10n.action : isFeatureMode ? searchSession?.title : webMode?.title }
+    var showsNoResults: Bool { !isFeatureMode && items.isEmpty && !query.isEmpty && !isSearching && errorMessage == nil }
+    var emptyResultsSuggestion: SearchFeatureSuggestion? {
+        guard showsNoResults, hasCurrentResults, !isComposing, actionTarget == nil, webMode == nil else { return nil }
+        return searchFeature?.emptyResultsSuggestion(query: query, configuration: configuration)
+    }
     var contentHeight: CGFloat {
         58 + (items.isEmpty ? (showsNoResults ? 44 : 0) : 9 + listHeight)
-            + (errorMessage == nil ? 0 : 48) + (statusMessage == nil ? 0 : 36)
+            + (isFeatureMode && actionTarget == nil ? 26 : (errorMessage == nil ? 0 : 48) + (statusMessage == nil ? 0 : 36))
     }
-    var placeholder: String { actionTarget != nil ? L10n.actionCue : webMode == nil ? L10n.launcherCue : L10n.webSearchCue }
+    var placeholder: String { isFeatureMode && actionTarget == nil ? searchSession!.placeholder : actionTarget != nil ? L10n.actionCue : webMode == nil ? L10n.launcherCue : L10n.webSearchCue }
 
     func stop() {
+        searchSession?.cancel(); featureSubscription?.cancel()
         suggestionTask?.cancel()
         engineTask?.cancel()
         indexTask?.cancel()
@@ -105,6 +132,15 @@ final class LauncherModel: ObservableObject {
         restoredSelection = nil
         query = text
         isComposing = composing
+        if actionTarget == nil, let searchSession {
+            searchSession.edit(text)
+            return
+        }
+        if searchContext == .launcher, actionTarget == nil, webMode == nil, !composing, let engine {
+            do {
+                if try activateSearchFeature(text, engine: engine) { return }
+            } catch { reportError(error.localizedDescription); return }
+        }
         if composing { cancelPendingSearch() }
         else { search() }
     }
@@ -116,7 +152,8 @@ final class LauncherModel: ObservableObject {
 
     func setPresented(_ presented: Bool) {
         isPresented = presented
-        if !presented { cancelPendingSearch() }
+        if presented { ChatFileLocationDiscovery.shared.refresh() }
+        if !presented { cancelPendingSearch(); exitSearchFeature() }
         else if errorMessage == nil { search() }
     }
 
@@ -130,7 +167,7 @@ final class LauncherModel: ObservableObject {
     }
 
     func hotkeyHint(at index: Int) -> String {
-        if let hotkey = items[index].hotkey, !hotkey.isEmpty { return hotkey }
+        if let hotkey = items[index].hotkey, !hotkey.isEmpty { return ShortcutBinding.displayName(hotkey) }
         guard let visible = visibleIndices.prefix(9).firstIndex(of: index) else { return "" }
         return "⌘\(visible + 1)"
     }
@@ -143,7 +180,7 @@ final class LauncherModel: ObservableObject {
     func movePage(_ delta: Int) { moveSelection(delta * max(1, min(9, visibleIndices.count))) }
 
     func completeKeyword() {
-        guard actionTarget == nil, webMode == nil, let item = selectedItem,
+        guard !isFeatureMode, actionTarget == nil, webMode == nil, let item = selectedItem,
               let keyword = item.keyword, !keyword.isEmpty else { return }
         setQuery(item.kind == .filter ? item.target : keyword + " ")
         focusInput?()
@@ -163,6 +200,8 @@ final class LauncherModel: ObservableObject {
                 else { restoredSelection = selection }
             }
             focusInput?()
+        } else if isFeatureMode {
+            exitSearchFeature(); setQuery(""); focusInput?()
         } else if webMode != nil {
             webMode = nil
             setQuery("")
@@ -172,11 +211,15 @@ final class LauncherModel: ObservableObject {
     }
 
     func backspaceFromEmpty() -> Bool {
-        guard query.isEmpty, (webMode != nil || actionTarget != nil), !isComposing else { return false }
+        guard query.isEmpty, (isFeatureMode || webMode != nil || actionTarget != nil), !isComposing else { return false }
         return escape()
     }
 
     func executeSelected() {
+        if emptyResultsSuggestion != nil { activateEmptyResultsSuggestion(); return }
+        if actionTarget == nil, let searchSession, searchSession.shouldSubmit {
+            submitFeatureSearch(); return
+        }
         guard hasCurrentResults, let item = selectedItem else { return }
         execute(item)
     }
@@ -201,7 +244,7 @@ final class LauncherModel: ObservableObject {
             $0.enabled && scopes.contains($0.hotkeyScope.lowercased())
                 && $0.hotkey.map { LauncherHotkey.matches($0, event: event) } == true
         }) else { return false }
-        let item = SearchItem(kind: .command, id: command.id, title: command.title,
+        let item = SearchItem(kind: .command, id: command.id, title: command.displayTitle,
                               subtitle: command.programPath ?? "", target: command.builtin ?? command.programPath ?? "",
                               keyword: command.keyword, parameters: nil, highlightPositions: [], hotkey: command.hotkey,
                               historyKey: HistoryKey(kind: .command, id: command.id))
@@ -262,13 +305,14 @@ final class LauncherModel: ObservableObject {
     func recordApplicationActivation(_ application: NSRunningApplication) {
         do {
             if try recentApplications?.record(application) == true { recentApplicationsError = nil }
-        } catch { recentApplicationsError = "无法保存最近应用：\(error.localizedDescription)" }
+        } catch { recentApplicationsError = L10n.text("无法保存最近应用：%1$@", String(describing: error.localizedDescription)) }
         if query.isEmpty, webMode == nil, actionTarget == nil { search() }
     }
 
     func refreshResults() { search() }
     func executeMenuItem(_ item: SearchItem) { execute(item) }
     func reset() {
+        exitSearchFeature()
         actionTarget = nil
         actionReturnState = nil
         webMode = nil
@@ -287,7 +331,64 @@ final class LauncherModel: ObservableObject {
     func makeFileResultsModel() -> LauncherFileResultsModel? {
         guard let engine else { return nil }
         return LauncherFileResultsModel(engine: engine, executor: executor, configuration: configuration,
-                                        query: actionReturnState?.query ?? query)
+                                        query: actionReturnState?.query ?? query, searchSession: searchSession, searchFeature: searchFeature)
+    }
+
+    private func attachSearch(_ session: any FeatureSearchSession) {
+        searchSession = session
+        featureSubscription = session.changes.sink { [weak self] in
+            DispatchQueue.main.async { [weak self] in self?.syncFeatureSearch() }
+        }
+    }
+    @discardableResult
+    private func activateSearchFeature(_ text: String, engine: SearchEngine) throws -> Bool {
+        guard let activation = try searchFeature?.activate(query: text, configuration: configuration, engine: engine) else { return false }
+        cancelPendingSearch(); queryID += 1
+        attachSearch(activation.session)
+        query = activation.query; activation.session.edit(query)
+        errorMessage = nil; statusMessage = nil; previewEnabled = false
+        syncFeatureSearch()
+        return true
+    }
+    func activateEmptyResultsSuggestion() {
+        guard let suggestion = emptyResultsSuggestion, let engine else { return }
+        do { if try activateSearchFeature(suggestion.activationQuery, engine: engine) { focusInput?() } }
+        catch { reportError(error.localizedDescription) }
+    }
+    private func syncFeatureSearch() {
+        guard let searchSession, actionTarget == nil else { return }
+        items = searchSession.rows.map(\.item)
+        selectedIndex = items.firstIndex { $0.id == searchSession.selectedID } ?? 0
+        previewEnabled = searchSession.previewEnabled
+        isSearching = searchSession.isSearching
+        objectWillChange.send()
+    }
+    private func submitFeatureSearch() {
+        guard let searchSession, !isComposing, !searchSession.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        do {
+            errorMessage = nil
+            try searchSession.submit()
+        } catch { reportError(error.localizedDescription) }
+    }
+    func performSearchStatusAction() {
+        guard let searchSession else { return }
+        if searchSession.statusActionEditsQuery { focusInput?() }
+        else { errorMessage = nil; searchSession.continueSearching() }
+    }
+    func handleSearchContinue() -> Bool {
+        guard let searchSession, actionTarget == nil else { return false }
+        if searchSession.canContinue { errorMessage = nil; searchSession.continueSearching() }
+        return true
+    }
+    func detachSearchForTransfer() {
+        featureSubscription?.cancel(); featureSubscription = nil
+        searchSession = nil
+    }
+    private func exitSearchFeature() {
+        searchSession?.cancel(); detachSearchForTransfer()
+    }
+    func resultDecoration(for item: SearchItem) -> SearchResultDecoration? {
+        searchSession?.decoration(for: item)
     }
 
     func cancelSuggestions() {
@@ -309,7 +410,7 @@ final class LauncherModel: ObservableObject {
 
     private func applyConfiguration(_ value: AppConfiguration) {
         let web = value.webSearch.filter(\.enabled).map {
-            KeywordEntry(id: $0.id, title: $0.title, keyword: $0.keyword, kind: .webSearch,
+            KeywordEntry(id: $0.id, title: $0.displayTitle, keyword: $0.keyword, kind: .webSearch,
                          target: $0.url, hotkey: nil)
         }
         let commands = value.commands.filter(\.enabled).map {
@@ -321,17 +422,17 @@ final class LauncherModel: ObservableObject {
                 let days: UInt32?
                 if let raw = filter.dateModifiedRange {
                     guard let converted = UInt32(exactly: raw) else {
-                        throw ConfigurationIssue(line: 1, message: "修改日期范围必须是非负天数")
+                        throw ConfigurationIssue(line: 1, message: L10n.text("修改日期范围必须是非负天数"))
                     }
                     days = converted
                 } else { days = nil }
-                return SearchFilter(keyword: filter.keyword, title: filter.title, searchForFiles: filter.searchForFiles,
+                return SearchFilter(keyword: filter.keyword, title: filter.displayTitle, searchForFiles: filter.searchForFiles,
                     searchForFolders: filter.searchForFolders,
                     extensions: filter.extensions.split(separator: ";").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty },
                     searchInFolders: try filter.searchInFolders.split(separator: ";").map { try Self.absolutePath(String($0)) },
                     extraQuery: filter.extraQuery, modifiedWithinDays: days)
             }
-            let priorities = try value.fileSearch.priorityRules.map { rule in
+            let priorities = try value.fileSearch.includingChatFiles.priorityRules.map { rule in
                 let level: PriorityLevel
                 switch rule.level {
                 case "high": level = .high
@@ -339,7 +440,7 @@ final class LauncherModel: ObservableObject {
                 case "low": level = .low
                 case "ignore": level = .ignore
                 case "notIndex": level = .noIndex
-                default: throw ConfigurationIssue(line: 1, message: "未知优先级：\(rule.level)")
+                default: throw ConfigurationIssue(line: 1, message: L10n.text("未知优先级：%1$@", String(describing: rule.level)))
                 }
                 return PriorityRule(folder: rule.kind == "folder" ? try Self.absolutePath(rule.pattern) : nil,
                     filenameRegex: rule.kind == "regex" ? rule.pattern : nil, level: level)
@@ -348,13 +449,13 @@ final class LauncherModel: ObservableObject {
                 priorityRules: priorities, homePath: FileManager.default.homeDirectoryForCurrentUser.path))
             configurationError = nil
         } catch {
-            configurationError = "无法应用搜索配置：\(error.localizedDescription)"
+            configurationError = L10n.text("无法应用搜索配置：%1$@", String(describing: error.localizedDescription))
             errorMessage = configurationError
             return
         }
         if let mode = webMode {
             if let updated = value.webSearch.first(where: { $0.id == mode.id && $0.enabled && $0.url.contains("{query}") }) {
-                webMode = SearchItem(kind: .webSearch, id: updated.id, title: updated.title, subtitle: updated.url,
+                webMode = SearchItem(kind: .webSearch, id: updated.id, title: updated.displayTitle, subtitle: updated.url,
                                      target: updated.url, keyword: updated.keyword, parameters: nil,
                                      highlightPositions: [], hotkey: nil, historyKey: mode.historyKey)
             } else { webMode = nil }
@@ -363,6 +464,7 @@ final class LauncherModel: ObservableObject {
     }
 
     private func search() {
+        if isFeatureMode, actionTarget == nil { syncFeatureSearch(); return }
         cancelPendingSearch()
         guard !isComposing, let engine, let session else { return }
         errorMessage = configurationError ?? recentApplicationsError
@@ -374,7 +476,7 @@ final class LauncherModel: ObservableObject {
         if searchContext == .launcher, query.isEmpty {
             resultsQueryID = queryID
             replaceItems(RecentApplications.items(applications: recentApplications?.entries ?? [],
-                directories: pathHistory(sourceApp: nil, limit: 2000), excluding: currentApplicationPath()))
+                paths: pathHistory(sourceApp: nil, limit: 2000), excluding: currentApplicationPath()))
             return
         }
         let generation = queryID, text = query, context = searchContext
@@ -426,7 +528,7 @@ final class LauncherModel: ObservableObject {
                         self.replaceItems(updated.items, preservingSelection: true)
                     }
                 case .failure(let error):
-                    self.finishFileSource(); self.errorMessage = "无法查询文件：\(error.localizedDescription)"
+                    self.finishFileSource(); self.errorMessage = L10n.text("无法查询文件：%1$@", String(describing: error.localizedDescription))
                 }
             }
         }
@@ -439,7 +541,15 @@ final class LauncherModel: ObservableObject {
 
     private func replaceItems(_ results: [SearchItem], preservingSelection: Bool = false) {
         let selection = restoredSelection ?? (preservingSelection ? selectedItem : nil)
-        items = results
+        items = results.map { result in
+            var item = result
+            switch item.kind {
+            case .moreResults: item.title = L10n.text("展示更多“%1$@”的文件搜索结果", item.target)
+            case .url: item.subtitle = L10n.text("在浏览器中打开")
+            default: break
+            }
+            return item
+        }
         selectedIndex = selection.flatMap { previous in
             results.firstIndex { $0.id == previous.id && $0.kind == previous.kind }
         } ?? 0
@@ -452,7 +562,7 @@ final class LauncherModel: ObservableObject {
     private func searchActions(for target: SearchItem) {
         actions = executor.availableActions(for: target).map { action in
             var displayed = action
-            if action.builtin == "cut", action.title == "剪切" { displayed.title = L10n.prepareMove }
+            displayed.title = action.displayTitle
             return displayed
         }
         let matches: [(CommandDefinition, TextMatch?)] = actions.compactMap { action in
@@ -469,7 +579,7 @@ final class LauncherModel: ObservableObject {
 
     private static func absolutePath(_ path: String) throws -> String {
         let expanded = (path.trimmingCharacters(in: .whitespaces) as NSString).expandingTildeInPath
-        guard expanded.hasPrefix("/") else { throw ConfigurationIssue(line: 1, message: "搜索目录需要绝对路径或 ~/：\(path)") }
+        guard expanded.hasPrefix("/") else { throw ConfigurationIssue(line: 1, message: L10n.text("搜索目录需要绝对路径或 ~/：%1$@", String(describing: path))) }
         return URL(fileURLWithPath: expanded).standardizedFileURL.path
     }
 
@@ -562,8 +672,11 @@ final class LauncherModel: ObservableObject {
                 } else { try await self.executor.execute(item: item, context: executionContext) }
                 do {
                     try self.engine?.recordExecution(key: item.historyKey, usedQuery: usedQuery, parameters: item.parameters)
+                    if self.pathExecutor == nil {
+                        try self.engine?.recordOpenedPath(item)
+                    }
                 } catch {
-                    self.errorMessage = "已打开，但未能保存搜索历史：\(error.localizedDescription)"
+                    self.errorMessage = L10n.text("已打开，但未能保存使用记录：%1$@", String(describing: error.localizedDescription))
                     self.isExecuting = false
                     self.onPresentError?()
                     return
@@ -598,7 +711,7 @@ final class LauncherModel: ObservableObject {
                 do { try self.engine?.recordExecution(key: target.historyKey, usedQuery: usedQuery, parameters: target.parameters) }
                 catch {
                     self.isExecuting = false
-                    self.reportError("动作已完成，但未能保存搜索历史：\(error.localizedDescription)")
+                    self.reportError(L10n.text("动作已完成，但未能保存搜索历史：%1$@", String(describing: error.localizedDescription)))
                     return
                 }
                 self.actionTarget = nil

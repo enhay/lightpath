@@ -1,0 +1,6278 @@
+{
+  "purposes": {
+    "browser": {
+      "zh-Hans": [
+        "浏览器",
+        "网页浏览"
+      ],
+      "zh-Hant": [
+        "瀏覽器",
+        "網頁瀏覽"
+      ],
+      "en": [
+        "browser",
+        "web browser"
+      ]
+    },
+    "screenshot": {
+      "zh-Hans": [
+        "截图",
+        "截屏"
+      ],
+      "zh-Hant": [
+        "截圖",
+        "螢幕截圖"
+      ],
+      "en": [
+        "screenshot",
+        "screen capture"
+      ]
+    },
+    "screenRecording": {
+      "zh-Hans": [
+        "录屏",
+        "屏幕录制"
+      ],
+      "zh-Hant": [
+        "錄屏",
+        "螢幕錄影"
+      ],
+      "en": [
+        "screen recording"
+      ]
+    },
+    "notes": {
+      "zh-Hans": [
+        "笔记",
+        "记笔记"
+      ],
+      "zh-Hant": [
+        "筆記",
+        "記事"
+      ],
+      "en": [
+        "notes",
+        "note taking"
+      ]
+    },
+    "knowledgeBase": {
+      "zh-Hans": [
+        "知识库",
+        "知识管理"
+      ],
+      "zh-Hant": [
+        "知識庫",
+        "知識管理"
+      ],
+      "en": [
+        "knowledge base",
+        "knowledge management"
+      ]
+    },
+    "documents": {
+      "zh-Hans": [
+        "文档编辑",
+        "写文档",
+        "文字处理"
+      ],
+      "zh-Hant": [
+        "文檔編輯",
+        "寫文件",
+        "文字處理"
+      ],
+      "en": [
+        "word processor",
+        "document editor"
+      ]
+    },
+    "spreadsheets": {
+      "zh-Hans": [
+        "表格",
+        "电子表格"
+      ],
+      "zh-Hant": [
+        "試算表",
+        "電子表格"
+      ],
+      "en": [
+        "spreadsheet"
+      ]
+    },
+    "presentations": {
+      "zh-Hans": [
+        "演示文稿",
+        "演示",
+        "幻灯片",
+        "做ppt",
+        "做 ppt"
+      ],
+      "zh-Hant": [
+        "簡報",
+        "投影片",
+        "做ppt",
+        "做 ppt"
+      ],
+      "en": [
+        "presentation",
+        "slides"
+      ]
+    },
+    "videoPlayer": {
+      "zh-Hans": [
+        "视频播放器",
+        "视频播放",
+        "看视频",
+        "播放器"
+      ],
+      "zh-Hant": [
+        "影片播放",
+        "視頻播放",
+        "看影片",
+        "播放器"
+      ],
+      "en": [
+        "video player",
+        "media player"
+      ]
+    },
+    "musicPlayer": {
+      "zh-Hans": [
+        "音乐播放器",
+        "听音乐",
+        "音乐播放",
+        "播放器"
+      ],
+      "zh-Hant": [
+        "音樂播放器",
+        "聽音樂",
+        "音樂播放",
+        "播放器"
+      ],
+      "en": [
+        "music player"
+      ]
+    },
+    "codeEditor": {
+      "zh-Hans": [
+        "代码编辑器",
+        "编程"
+      ],
+      "zh-Hant": [
+        "代碼編輯器",
+        "程式碼編輯器",
+        "程式設計"
+      ],
+      "en": [
+        "code editor"
+      ]
+    },
+    "ide": {
+      "zh-Hans": [
+        "开发工具",
+        "集成开发环境"
+      ],
+      "zh-Hant": [
+        "開發工具",
+        "整合開發環境"
+      ],
+      "en": [
+        "ide",
+        "development tools"
+      ]
+    },
+    "terminal": {
+      "zh-Hans": [
+        "终端",
+        "命令行"
+      ],
+      "zh-Hant": [
+        "終端",
+        "終端機",
+        "命令列"
+      ],
+      "en": [
+        "terminal",
+        "command line",
+        "shell"
+      ]
+    },
+    "archive": {
+      "zh-Hans": [
+        "压缩",
+        "解压",
+        "压缩工具"
+      ],
+      "zh-Hant": [
+        "壓縮",
+        "解壓",
+        "解壓縮"
+      ],
+      "en": [
+        "archive",
+        "unzip",
+        "compression"
+      ]
+    },
+    "appStore.6007": {
+      "zh-Hans": [
+        "效率",
+        "办公效率"
+      ],
+      "zh-Hant": [
+        "生產力",
+        "工作效率"
+      ],
+      "en": [
+        "productivity"
+      ]
+    },
+    "appStore.6002": {
+      "zh-Hans": [
+        "工具",
+        "实用工具"
+      ],
+      "zh-Hant": [
+        "工具",
+        "工具程式"
+      ],
+      "en": [
+        "utilities"
+      ]
+    },
+    "appStore.6000": {
+      "zh-Hans": [
+        "商务",
+        "商业办公"
+      ],
+      "zh-Hant": [
+        "商務",
+        "商業辦公"
+      ],
+      "en": [
+        "business"
+      ]
+    },
+    "appStore.6008": {
+      "zh-Hans": [
+        "摄影",
+        "录像",
+        "照片",
+        "视频"
+      ],
+      "zh-Hant": [
+        "攝影",
+        "錄影",
+        "相片",
+        "影片"
+      ],
+      "en": [
+        "photo",
+        "video"
+      ]
+    },
+    "appStore.6027": {
+      "zh-Hans": [
+        "图形",
+        "设计"
+      ],
+      "zh-Hant": [
+        "圖形",
+        "設計"
+      ],
+      "en": [
+        "graphics",
+        "design"
+      ]
+    },
+    "appStore.6005": {
+      "zh-Hans": [
+        "社交",
+        "社交网络"
+      ],
+      "zh-Hant": [
+        "社群",
+        "社交網路"
+      ],
+      "en": [
+        "social networking"
+      ]
+    },
+    "appStore.6011": {
+      "zh-Hans": [
+        "音乐"
+      ],
+      "zh-Hant": [
+        "音樂"
+      ],
+      "en": [
+        "music"
+      ]
+    },
+    "appStore.6016": {
+      "zh-Hans": [
+        "娱乐"
+      ],
+      "zh-Hant": [
+        "娛樂"
+      ],
+      "en": [
+        "entertainment"
+      ]
+    },
+    "appStore.6017": {
+      "zh-Hans": [
+        "教育",
+        "学习"
+      ],
+      "zh-Hant": [
+        "教育",
+        "學習"
+      ],
+      "en": [
+        "education",
+        "learning"
+      ]
+    }
+  },
+  "applications": {
+    "com.google.Chrome": {
+      "purposes": [
+        "browser"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "浏览网页的应用。",
+          "aliases": [
+            "谷歌浏览器"
+          ],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "瀏覽網頁的應用程式。",
+          "aliases": [
+            "谷歌瀏覽器"
+          ],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Browse the web.",
+          "aliases": [],
+          "capabilities": []
+        }
+      }
+    },
+    "com.apple.Safari": {
+      "purposes": [
+        "browser"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "浏览网页的应用。",
+          "aliases": [
+            "苹果浏览器"
+          ],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "瀏覽網頁的應用程式。",
+          "aliases": [
+            "蘋果瀏覽器"
+          ],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Browse the web.",
+          "aliases": [],
+          "capabilities": []
+        }
+      }
+    },
+    "com.apple.screenshot.launcher": {
+      "purposes": [
+        "screenshot",
+        "screenRecording"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "截取屏幕图像或录制屏幕。",
+          "aliases": [
+            "系统截屏"
+          ],
+          "capabilities": [
+            "区域截图",
+            "窗口截图"
+          ]
+        },
+        "zh-Hant": {
+          "description": "擷取螢幕影像或錄製螢幕。",
+          "aliases": [
+            "系統截圖"
+          ],
+          "capabilities": [
+            "區域截圖",
+            "視窗截圖"
+          ]
+        },
+        "en": {
+          "description": "Capture screenshots or record the screen.",
+          "aliases": [],
+          "capabilities": [
+            "region screenshot",
+            "window screenshot"
+          ]
+        }
+      }
+    },
+    "com.apple.Notes": {
+      "purposes": [
+        "notes"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "记录和整理笔记。",
+          "aliases": [
+            "备忘录"
+          ],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "記錄和整理筆記。",
+          "aliases": [
+            "備忘錄"
+          ],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Write and organize notes.",
+          "aliases": [],
+          "capabilities": []
+        }
+      }
+    },
+    "org.b3log.siyuan": {
+      "purposes": [
+        "notes",
+        "knowledgeBase"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "记录笔记并管理个人知识。",
+          "aliases": [
+            "思源",
+            "思源笔记"
+          ],
+          "capabilities": [
+            "双向链接"
+          ]
+        },
+        "zh-Hant": {
+          "description": "記錄筆記並管理個人知識。",
+          "aliases": [
+            "思源",
+            "思源筆記"
+          ],
+          "capabilities": [
+            "雙向連結"
+          ]
+        },
+        "en": {
+          "description": "Take notes and organize personal knowledge.",
+          "aliases": [],
+          "capabilities": [
+            "bidirectional links"
+          ]
+        }
+      }
+    },
+    "md.obsidian": {
+      "purposes": [
+        "notes",
+        "knowledgeBase"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "使用 Markdown 笔记组织个人知识。",
+          "aliases": [
+            "黑曜石"
+          ],
+          "capabilities": [
+            "Markdown 笔记",
+            "双向链接"
+          ]
+        },
+        "zh-Hant": {
+          "description": "使用 Markdown 筆記組織個人知識。",
+          "aliases": [
+            "黑曜石"
+          ],
+          "capabilities": [
+            "Markdown 筆記",
+            "雙向連結"
+          ]
+        },
+        "en": {
+          "description": "Organize personal knowledge with Markdown notes.",
+          "aliases": [],
+          "capabilities": [
+            "Markdown notes",
+            "bidirectional links"
+          ]
+        }
+      }
+    },
+    "com.microsoft.onenote.mac": {
+      "purposes": [
+        "notes"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "记录和组织笔记。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "記錄和組織筆記。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Write and organize notes.",
+          "aliases": [],
+          "capabilities": []
+        }
+      }
+    },
+    "com.flomoapp.mac": {
+      "purposes": [
+        "notes"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "记录和整理简短笔记。",
+          "aliases": [
+            "浮墨"
+          ],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "記錄和整理簡短筆記。",
+          "aliases": [
+            "浮墨"
+          ],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Capture and organize short notes.",
+          "aliases": [],
+          "capabilities": []
+        }
+      }
+    },
+    "com.microsoft.Word": {
+      "purposes": [
+        "documents",
+        "appStore.6007"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "创建和编辑文字文档。",
+          "aliases": [
+            "Microsoft Word"
+          ],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "建立和編輯文字文件。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Create and edit text documents.",
+          "aliases": [
+            "Microsoft Word"
+          ],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "462054704",
+          "url": "https://apps.apple.com/us/app/microsoft-word/id462054704?mt=12&uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "com.apple.Pages": {
+      "purposes": [
+        "documents"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "创建和排版文字文档。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "建立和排版文字文件。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Create and lay out text documents.",
+          "aliases": [],
+          "capabilities": []
+        }
+      }
+    },
+    "com.microsoft.Excel": {
+      "purposes": [
+        "spreadsheets",
+        "appStore.6007"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "创建和编辑电子表格。",
+          "aliases": [
+            "Microsoft Excel"
+          ],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "建立和編輯試算表。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Create and edit spreadsheets.",
+          "aliases": [
+            "Microsoft Excel"
+          ],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "462058435",
+          "url": "https://apps.apple.com/us/app/microsoft-excel/id462058435?mt=12&uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "com.apple.Numbers": {
+      "purposes": [
+        "spreadsheets"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "创建和编辑电子表格。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "建立和編輯試算表。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Create and edit spreadsheets.",
+          "aliases": [],
+          "capabilities": []
+        }
+      }
+    },
+    "com.microsoft.Powerpoint": {
+      "purposes": [
+        "presentations",
+        "appStore.6007"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "制作演示文稿和幻灯片。",
+          "aliases": [
+            "PPT",
+            "Microsoft PowerPoint"
+          ],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "製作簡報和投影片。",
+          "aliases": [
+            "PPT"
+          ],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Create presentations and slides.",
+          "aliases": [
+            "PPT",
+            "Microsoft PowerPoint"
+          ],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "462062816",
+          "url": "https://apps.apple.com/us/app/microsoft-powerpoint/id462062816?mt=12&uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "com.apple.Keynote": {
+      "purposes": [
+        "presentations"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "制作演示文稿和幻灯片。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "製作簡報和投影片。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Create presentations and slides.",
+          "aliases": [],
+          "capabilities": []
+        }
+      }
+    },
+    "com.apple.QuickTimePlayerX": {
+      "purposes": [
+        "videoPlayer",
+        "screenRecording"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "播放视频并录制屏幕。",
+          "aliases": [
+            "QuickTime"
+          ],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "播放影片並錄製螢幕。",
+          "aliases": [
+            "QuickTime"
+          ],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Play videos and record the screen.",
+          "aliases": [
+            "QuickTime"
+          ],
+          "capabilities": []
+        }
+      }
+    },
+    "com.apple.Music": {
+      "purposes": [
+        "musicPlayer"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "播放和管理音乐。",
+          "aliases": [
+            "音乐",
+            "Apple Music"
+          ],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "播放和管理音樂。",
+          "aliases": [
+            "音樂",
+            "Apple Music"
+          ],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Play and organize music.",
+          "aliases": [
+            "Apple Music"
+          ],
+          "capabilities": []
+        }
+      }
+    },
+    "com.microsoft.VSCode": {
+      "purposes": [
+        "codeEditor"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "编辑源代码。",
+          "aliases": [
+            "VS Code",
+            "VSCode"
+          ],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "編輯原始碼。",
+          "aliases": [
+            "VS Code",
+            "VSCode"
+          ],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Edit source code.",
+          "aliases": [
+            "VS Code",
+            "VSCode"
+          ],
+          "capabilities": []
+        }
+      }
+    },
+    "com.sublimetext.4": {
+      "purposes": [
+        "codeEditor"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "编辑文本和源代码。",
+          "aliases": [
+            "Sublime"
+          ],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "編輯文字和原始碼。",
+          "aliases": [
+            "Sublime"
+          ],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Edit text and source code.",
+          "aliases": [
+            "Sublime"
+          ],
+          "capabilities": []
+        }
+      }
+    },
+    "com.apple.dt.Xcode": {
+      "purposes": [
+        "codeEditor",
+        "ide"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "开发 Apple 平台应用。",
+          "aliases": [],
+          "capabilities": [
+            "iOS 开发",
+            "macOS 开发",
+            "Swift 开发"
+          ]
+        },
+        "zh-Hant": {
+          "description": "開發 Apple 平台應用程式。",
+          "aliases": [],
+          "capabilities": [
+            "iOS 開發",
+            "macOS 開發",
+            "Swift 開發"
+          ]
+        },
+        "en": {
+          "description": "Develop applications for Apple platforms.",
+          "aliases": [],
+          "capabilities": [
+            "iOS development",
+            "macOS development",
+            "Swift development"
+          ]
+        }
+      }
+    },
+    "io.dcloud.HBuilderX": {
+      "purposes": [
+        "codeEditor",
+        "ide"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "编辑代码并开发应用。",
+          "aliases": [
+            "HBuilder"
+          ],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "編輯程式碼並開發應用程式。",
+          "aliases": [
+            "HBuilder"
+          ],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Edit code and develop applications.",
+          "aliases": [
+            "HBuilder"
+          ],
+          "capabilities": []
+        }
+      }
+    },
+    "com.apple.Terminal": {
+      "purposes": [
+        "terminal"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "运行命令行程序的终端。",
+          "aliases": [
+            "系统终端"
+          ],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "執行命令列程式的終端機。",
+          "aliases": [
+            "系統終端機"
+          ],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Run command-line programs in a terminal.",
+          "aliases": [],
+          "capabilities": []
+        }
+      }
+    },
+    "com.mitchellh.ghostty": {
+      "purposes": [
+        "terminal"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "运行命令行程序的终端。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "執行命令列程式的終端機。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Run command-line programs in a terminal.",
+          "aliases": [],
+          "capabilities": []
+        }
+      }
+    },
+    "com.cmuxterm.app": {
+      "purposes": [
+        "terminal"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "运行命令行程序的终端。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "執行命令列程式的終端機。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Run command-line programs in a terminal.",
+          "aliases": [],
+          "capabilities": []
+        }
+      }
+    },
+    "com.aone.keka": {
+      "purposes": [
+        "archive"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "压缩文件和解压归档。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "壓縮檔案和解壓縮封存檔。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Compress files and extract archives.",
+          "aliases": [],
+          "capabilities": []
+        }
+      }
+    },
+    "com.bot.neotix.doubao": {
+      "purposes": [
+        "appStore.6007"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "通过 AI 对话回答问题、辅助写作和整理信息。",
+          "aliases": [
+            "豆包"
+          ],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "透過 AI 對話回答問題、協助寫作及整理資訊。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Answer questions, assist writing, and organize information through AI conversations.",
+          "aliases": [],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "6683305962",
+          "url": "https://apps.apple.com/cn/app/%E8%B1%86%E5%8C%85/id6683305962?mt=12&uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "com.kingsoft.wpsoffice.mac": {
+      "purposes": [
+        "appStore.6007"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "编辑文档、电子表格、演示文稿和 PDF。",
+          "aliases": [
+            "WPS Office - AI智能办公助手"
+          ],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "編輯文件、試算表、簡報與 PDF。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Edit documents, spreadsheets, presentations, and PDFs.",
+          "aliases": [],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "1443749478",
+          "url": "https://apps.apple.com/cn/app/wps-office-ai%E6%99%BA%E8%83%BD%E5%8A%9E%E5%85%AC%E5%8A%A9%E6%89%8B/id1443749478?mt=12&uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "com.baidu.netdisk": {
+      "purposes": [
+        "appStore.6007"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "在云端存储、管理和分享文件。",
+          "aliases": [
+            "百度网盘"
+          ],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "在雲端儲存、管理及分享檔案。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Store, organize, and share files in the cloud.",
+          "aliases": [],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "547166701",
+          "url": "https://apps.apple.com/cn/app/%E7%99%BE%E5%BA%A6%E7%BD%91%E7%9B%98/id547166701?uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "com.shrek.hidesktop": {
+      "purposes": [
+        "appStore.6007"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "为应用和链接选择打开的浏览器，并管理桌面图标显示。",
+          "aliases": [
+            "谷歌浏览器：一键安装切换"
+          ],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "為應用程式及連結選擇開啟的瀏覽器，並管理桌面圖像顯示。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Choose browsers for apps and links and control desktop icon visibility.",
+          "aliases": [],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "6444289725",
+          "url": "https://apps.apple.com/cn/app/%E8%B0%B7%E6%AD%8C%E6%B5%8F%E8%A7%88%E5%99%A8-%E4%B8%80%E9%94%AE%E5%AE%89%E8%A3%85%E5%88%87%E6%8D%A2/id6444289725?mt=12&uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "com.alibaba.tongyi": {
+      "purposes": [
+        "appStore.6007"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "通过 AI 对话回答问题、辅助写作和整理信息。",
+          "aliases": [
+            "千问-阿里旗下AI助手"
+          ],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "透過 AI 對話回答問題、協助寫作及整理資訊。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Answer questions, assist writing, and organize information through AI conversations.",
+          "aliases": [],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "6752689384",
+          "url": "https://apps.apple.com/cn/app/%E5%8D%83%E9%97%AE-%E9%98%BF%E9%87%8C%E6%97%97%E4%B8%8Bai%E5%8A%A9%E6%89%8B/id6752689384?mt=12&uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "com.moonshot.kimichat.kmp.mac": {
+      "purposes": [
+        "appStore.6007"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "通过 AI 对话回答问题、辅助写作和整理信息。",
+          "aliases": [
+            "Kimi -月之暗面旗下AI客户端"
+          ],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "透過 AI 對話回答問題、協助寫作及整理資訊。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Answer questions, assist writing, and organize information through AI conversations.",
+          "aliases": [],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "6749267628",
+          "url": "https://apps.apple.com/cn/app/kimi-%E6%9C%88%E4%B9%8B%E6%9A%97%E9%9D%A2%E6%97%97%E4%B8%8Bai%E5%AE%A2%E6%88%B7%E7%AB%AF/id6749267628?mt=12&uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "com.netease.macmail": {
+      "purposes": [
+        "appStore.6007"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "收发电子邮件并管理邮箱。",
+          "aliases": [
+            "网易邮箱大师"
+          ],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "收發電子郵件及管理信箱。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Send and receive email and manage mail accounts.",
+          "aliases": [],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "1233593954",
+          "url": "https://apps.apple.com/cn/app/%E7%BD%91%E6%98%93%E9%82%AE%E7%AE%B1%E5%A4%A7%E5%B8%88/id1233593954?mt=12&uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "com.qihoo.litebrowserx": {
+      "purposes": [
+        "appStore.6002"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "浏览网页和搜索网络信息。",
+          "aliases": [
+            "360极速浏览器"
+          ],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "瀏覽網頁及搜尋網路資訊。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Browse websites and search the web.",
+          "aliases": [],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "1640653865",
+          "url": "https://apps.apple.com/cn/app/360%E6%9E%81%E9%80%9F%E6%B5%8F%E8%A7%88%E5%99%A8/id1640653865?mt=12&uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "com.sogou.SogouInputSwitchHelper": {
+      "purposes": [
+        "appStore.6002"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "用快捷键切换搜狗输入法并设置输入状态。",
+          "aliases": [
+            "搜狗输入法切换助手"
+          ],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "使用快速鍵切換搜狗輸入法及設定輸入狀態。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Switch Sogou input methods with shortcuts and configure input states.",
+          "aliases": [],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "6443621266",
+          "url": "https://apps.apple.com/cn/app/%E6%90%9C%E7%8B%97%E8%BE%93%E5%85%A5%E6%B3%95%E5%88%87%E6%8D%A2%E5%8A%A9%E6%89%8B/id6443621266?mt=12&uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "com.youqu.ios.ToDesk": {
+      "purposes": [
+        "appStore.6002"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "远程访问和控制设备，提供远程协助。",
+          "aliases": [
+            "ToDesk远程控制"
+          ],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "遠端存取及控制裝置，提供遠端協助。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Access and control devices remotely and provide remote assistance.",
+          "aliases": [],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "1519407428",
+          "url": "https://apps.apple.com/cn/app/todesk%E8%BF%9C%E7%A8%8B%E6%8E%A7%E5%88%B6/id1519407428?uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "com.fushao.bestzip-lite": {
+      "purposes": [
+        "appStore.6002"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "压缩文件和解压归档。",
+          "aliases": [
+            "解优 - 专业的 RAR 7Z ZIP 解压缩工具"
+          ],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "壓縮檔案及解壓縮封存檔。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Compress files and extract archives.",
+          "aliases": [],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "1450246547",
+          "url": "https://apps.apple.com/cn/app/%E8%A7%A3%E4%BC%98-%E4%B8%93%E4%B8%9A%E7%9A%84-rar-7z-zip-%E8%A7%A3%E5%8E%8B%E7%BC%A9%E5%B7%A5%E5%85%B7/id1450246547?mt=12&uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "cx.c3.theunarchiver": {
+      "purposes": [
+        "appStore.6002"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "解压 ZIP、RAR、7z 等格式的归档文件。",
+          "aliases": [
+            "The Unarchiver"
+          ],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "解壓縮 ZIP、RAR、7z 等格式的封存檔。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Extract archives including ZIP, RAR, and 7z files.",
+          "aliases": [
+            "The Unarchiver"
+          ],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "425424353",
+          "url": "https://apps.apple.com/us/app/the-unarchiver/id425424353?mt=12&uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "com.andrew.chatai": {
+      "purposes": [
+        "appStore.6002"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "通过 AI 对话回答问题、辅助写作和整理信息。",
+          "aliases": [
+            "Chat One - DeepSeek AI 聊天写作助手"
+          ],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "透過 AI 對話回答問題、協助寫作及整理資訊。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Answer questions, assist writing, and organize information through AI conversations.",
+          "aliases": [],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "6450939701",
+          "url": "https://apps.apple.com/cn/app/chat-one-deepseek-ai-%E8%81%8A%E5%A4%A9%E5%86%99%E4%BD%9C%E5%8A%A9%E6%89%8B/id6450939701?mt=12&uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "com.HarmonyOSInterconnection.app": {
+      "purposes": [
+        "appStore.6002"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "与受支持的华为设备传输文件和协同连接。",
+          "aliases": [
+            "鸿蒙星河互联"
+          ],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "與支援的華為裝置傳輸檔案及協同連線。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Transfer files and connect with supported Huawei devices.",
+          "aliases": [],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "6753906811",
+          "url": "https://apps.apple.com/cn/app/%E9%B8%BF%E8%92%99%E6%98%9F%E6%B2%B3%E4%BA%92%E8%81%94/id6753906811?uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "com.xuexito.cxxxt": {
+      "purposes": [
+        "appStore.6002"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "管理课程表、作业和学习笔记。",
+          "aliases": [
+            "超星学习通-xxt学生通"
+          ],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "管理課表、作業及學習筆記。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Organize class schedules, assignments, and study notes.",
+          "aliases": [],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "6783797573",
+          "url": "https://apps.apple.com/cn/app/%E8%B6%85%E6%98%9F%E5%AD%A6%E4%B9%A0%E9%80%9A-xxt%E5%AD%A6%E7%94%9F%E9%80%9A/id6783797573?uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "com.xiaomi.hyperConnect": {
+      "purposes": [
+        "appStore.6002"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "与受支持的小米设备传输文件和共享桌面。",
+          "aliases": [
+            "小米互联服务"
+          ],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "與支援的小米裝置傳輸檔案及共享桌面。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Transfer files and share desktops with supported Xiaomi devices.",
+          "aliases": [],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "6673908449",
+          "url": "https://apps.apple.com/cn/app/%E5%B0%8F%E7%B1%B3%E4%BA%92%E8%81%94%E6%9C%8D%E5%8A%A1/id6673908449?uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "com.oray.sunlogin.isunclient": {
+      "purposes": [
+        "appStore.6002"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "配合向日葵控制端进行远程屏幕观看和设备协助。",
+          "aliases": [
+            "向日葵客户端"
+          ],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "搭配向日葵控制端進行遠端螢幕檢視及裝置協助。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Work with Sunlogin's controller for remote screen viewing and device assistance.",
+          "aliases": [],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "1573599667",
+          "url": "https://apps.apple.com/cn/app/%E5%90%91%E6%97%A5%E8%91%B5%E5%AE%A2%E6%88%B7%E7%AB%AF/id1573599667?uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "com.tencent.meeting": {
+      "purposes": [
+        "appStore.6000"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "召开在线音视频会议和共享屏幕。",
+          "aliases": [
+            "腾讯会议-多人实时视频会议软件"
+          ],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "舉行線上視訊與語音會議及共享螢幕。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Hold online video and audio meetings and share screens.",
+          "aliases": [],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "1484048379",
+          "url": "https://apps.apple.com/cn/app/%E8%85%BE%E8%AE%AF%E4%BC%9A%E8%AE%AE-%E5%A4%9A%E4%BA%BA%E5%AE%9E%E6%97%B6%E8%A7%86%E9%A2%91%E4%BC%9A%E8%AE%AE%E8%BD%AF%E4%BB%B6/id1484048379?uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "com.bytedance.macos.feishu": {
+      "purposes": [
+        "appStore.6000"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "进行团队沟通、协作和办公信息管理。",
+          "aliases": [
+            "飞书：字节跳动旗下 AI 工作平台"
+          ],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "進行團隊溝通、協作及辦公資訊管理。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Communicate with teams, collaborate, and organize work information.",
+          "aliases": [],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "1551632588",
+          "url": "https://apps.apple.com/cn/app/%E9%A3%9E%E4%B9%A6-%E5%AD%97%E8%8A%82%E8%B7%B3%E5%8A%A8%E6%97%97%E4%B8%8B-ai-%E5%B7%A5%E4%BD%9C%E5%B9%B3%E5%8F%B0/id1551632588?mt=12&uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "com.tencent.WeWorkMac": {
+      "purposes": [
+        "appStore.6000"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "进行团队沟通、协作和办公信息管理。",
+          "aliases": [
+            "企业微信"
+          ],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "進行團隊溝通、協作及辦公資訊管理。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Communicate with teams, collaborate, and organize work information.",
+          "aliases": [
+            "WeCom-Business IM & Work Tools"
+          ],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "1189898970",
+          "url": "https://apps.apple.com/us/app/wecom-business-im-work-tools/id1189898970?mt=12&uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "5ZSL2CJU2T.com.dingtalk.mac": {
+      "purposes": [
+        "appStore.6000"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "进行团队沟通、协作和办公信息管理。",
+          "aliases": [
+            "钉钉 - AI时代的工作方式"
+          ],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "進行團隊溝通、協作及辦公資訊管理。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Communicate with teams, collaborate, and organize work information.",
+          "aliases": [
+            "DingDing: Redefine Work in AI"
+          ],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "1435447041",
+          "url": "https://apps.apple.com/us/app/dingding-redefine-work-in-ai/id1435447041?mt=12&uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "com.oray.sunlogin.controlclient": {
+      "purposes": [
+        "appStore.6000"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "远程访问和控制设备，提供远程协助。",
+          "aliases": [
+            "向日葵远程控制"
+          ],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "遠端存取及控制裝置，提供遠端協助。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Access and control devices remotely and provide remote assistance.",
+          "aliases": [],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "551941458",
+          "url": "https://apps.apple.com/cn/app/%E5%90%91%E6%97%A5%E8%91%B5%E8%BF%9C%E7%A8%8B%E6%8E%A7%E5%88%B6/id551941458?uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "com.asklink.AskLink": {
+      "purposes": [
+        "appStore.6000"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "远程访问和控制设备，提供远程协助。",
+          "aliases": [
+            "连连控-远程控制"
+          ],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "遠端存取及控制裝置，提供遠端協助。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Access and control devices remotely and provide remote assistance.",
+          "aliases": [],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "6444908701",
+          "url": "https://apps.apple.com/cn/app/%E8%BF%9E%E8%BF%9E%E6%8E%A7-%E8%BF%9C%E7%A8%8B%E6%8E%A7%E5%88%B6/id6444908701?uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "com.microsoft.rdc.macos": {
+      "purposes": [
+        "appStore.6000"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "远程连接 Windows 电脑、应用和桌面。",
+          "aliases": [
+            "Windows App"
+          ],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "遠端連線至 Windows 電腦、應用程式及桌面。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Connect to remote Windows PCs, apps, and desktops.",
+          "aliases": [
+            "Windows App"
+          ],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "1295203466",
+          "url": "https://apps.apple.com/us/app/windows-app/id1295203466?mt=12&uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "ai.assistant.deepseek": {
+      "purposes": [
+        "appStore.6000"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "通过 AI 对话回答问题、辅助写作和整理信息。",
+          "aliases": [
+            "DuoChat - Ask AI Anything"
+          ],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "透過 AI 對話回答問題、協助寫作及整理資訊。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Answer questions, assist writing, and organize information through AI conversations.",
+          "aliases": [],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "6753207666",
+          "url": "https://apps.apple.com/cn/app/duochat-ask-ai-anything/id6753207666?mt=12&uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "com.pdfeditor.pdfeditormac": {
+      "purposes": [
+        "appStore.6000"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "阅读、编辑、批注和转换 PDF 文档。",
+          "aliases": [
+            "PDFgear: PDF编辑器，转换器"
+          ],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "閱讀、編輯、註解及轉換 PDF 文件。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Read, edit, annotate, and convert PDF documents.",
+          "aliases": [
+            "PDFgear: PDF Editor & Reader"
+          ],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "6469021132",
+          "url": "https://apps.apple.com/us/app/pdfgear-pdf-editor-reader/id6469021132?mt=12&uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "VJGTV94XY8.com.taobao.sellerplatform": {
+      "purposes": [
+        "appStore.6000"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "管理淘宝和天猫店铺及商家经营事务。",
+          "aliases": [
+            "千牛-淘宝天猫商家桌面版"
+          ],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "管理淘寶與天貓商店及商家營運事務。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Manage Taobao and Tmall stores and merchant operations.",
+          "aliases": [],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "6449173707",
+          "url": "https://apps.apple.com/cn/app/%E5%8D%83%E7%89%9B-%E6%B7%98%E5%AE%9D%E5%A4%A9%E7%8C%AB%E5%95%86%E5%AE%B6%E6%A1%8C%E9%9D%A2%E7%89%88/id6449173707?mt=12&uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "com.lemon.lvpro": {
+      "purposes": [
+        "appStore.6008"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "剪辑视频并添加字幕、音效和视觉效果。",
+          "aliases": [
+            "剪映专业版"
+          ],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "剪輯影片並加入字幕、音效及視覺效果。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Edit videos and add titles, audio, and visual effects.",
+          "aliases": [],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "1529999940",
+          "url": "https://apps.apple.com/cn/app/%E5%89%AA%E6%98%A0%E4%B8%93%E4%B8%9A%E7%89%88/id1529999940?uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "com.meitu.mtxxpro": {
+      "purposes": [
+        "appStore.6008"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "编辑照片，调整画面和处理图像。",
+          "aliases": [
+            "美图秀秀 - AI修图与设计工具集"
+          ],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "編輯相片、調整畫面及處理影像。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Edit photos, adjust their appearance, and process images.",
+          "aliases": [],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "1588231633",
+          "url": "https://apps.apple.com/cn/app/%E7%BE%8E%E5%9B%BE%E7%A7%80%E7%A7%80-ai%E4%BF%AE%E5%9B%BE%E4%B8%8E%E8%AE%BE%E8%AE%A1%E5%B7%A5%E5%85%B7%E9%9B%86/id1588231633?mt=12&uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "com.canva.canvaeditor": {
+      "purposes": [
+        "appStore.6008"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "设计图片、演示文稿和视频内容。",
+          "aliases": [
+            "Canva可画-AI辅助社媒图片海报一键制作设计工具"
+          ],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "設計圖片、簡報及影片內容。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Design graphics, presentations, and video content.",
+          "aliases": [
+            "Canva AI Photo & Video Editor"
+          ],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "897446215",
+          "url": "https://apps.apple.com/us/app/canva-ai-photo-video-editor/id897446215?uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "com.xt.retouch": {
+      "purposes": [
+        "appStore.6008"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "编辑照片，调整画面和处理图像。",
+          "aliases": [
+            "醒图 - 全能修图神器"
+          ],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "編輯相片、調整畫面及處理影像。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Edit photos, adjust their appearance, and process images.",
+          "aliases": [],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "1500526240",
+          "url": "https://apps.apple.com/cn/app/%E9%86%92%E5%9B%BE-%E5%85%A8%E8%83%BD%E4%BF%AE%E5%9B%BE%E7%A5%9E%E5%99%A8/id1500526240?uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "com.mac.utility.media.player": {
+      "purposes": [
+        "appStore.6008"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "播放多种格式的视频和音频文件。",
+          "aliases": [
+            "Omni Player 高清影音播放器"
+          ],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "播放多種格式的影片及音訊檔案。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Play video and audio files in multiple formats.",
+          "aliases": [],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "1470926410",
+          "url": "https://apps.apple.com/cn/app/omni-player-%E9%AB%98%E6%B8%85%E5%BD%B1%E9%9F%B3%E6%92%AD%E6%94%BE%E5%99%A8/id1470926410?mt=12&uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "com.blackmagic-design.DaVinciResolveLite": {
+      "purposes": [
+        "appStore.6008"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "剪辑视频、调色并处理音频和视觉特效。",
+          "aliases": [
+            "DaVinci Resolve"
+          ],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "剪輯影片、調色及處理音訊與視覺特效。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Edit video, grade color, and work on audio and visual effects.",
+          "aliases": [
+            "DaVinci Resolve"
+          ],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "571213070",
+          "url": "https://apps.apple.com/us/app/davinci-resolve/id571213070?mt=12&uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "com.blackmagic-design.DiskSpeedTest": {
+      "purposes": [
+        "appStore.6008"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "测量磁盘读写速度以评估视频工作所需的性能。",
+          "aliases": [
+            "Blackmagic Disk Speed Test"
+          ],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "測量磁碟讀寫速度以評估影片工作所需的效能。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Measure disk read and write speeds for video workflows.",
+          "aliases": [],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "425264550",
+          "url": "https://apps.apple.com/cn/app/blackmagic-disk-speed-test/id425264550?mt=12&uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "com.kwai.kling": {
+      "purposes": [
+        "appStore.6008"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "使用 AI 生成和编辑图片与视频。",
+          "aliases": [
+            "可灵AI - AI图片&视频创作工具"
+          ],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "使用 AI 產生及編輯圖片與影片。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Generate and edit images and videos with AI.",
+          "aliases": [],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "6670396916",
+          "url": "https://apps.apple.com/cn/app/%E5%8F%AF%E7%81%B5ai-ai%E5%9B%BE%E7%89%87-%E8%A7%86%E9%A2%91%E5%88%9B%E4%BD%9C%E5%B7%A5%E5%85%B7/id6670396916?uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "com.baofeng.player": {
+      "purposes": [
+        "appStore.6008"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "播放多种格式的视频和音频文件。",
+          "aliases": [
+            "暴风影音"
+          ],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "播放多種格式的影片及音訊檔案。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Play video and audio files in multiple formats.",
+          "aliases": [],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "1035547244",
+          "url": "https://apps.apple.com/cn/app/%E6%9A%B4%E9%A3%8E%E5%BD%B1%E9%9F%B3/id1035547244?mt=12&uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "com.tencent.qqplayermac": {
+      "purposes": [
+        "appStore.6008"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "播放多种格式的视频和音频文件。",
+          "aliases": [
+            "QQ影音"
+          ],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "播放多種格式的影片及音訊檔案。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Play video and audio files in multiple formats.",
+          "aliases": [],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "1467163328",
+          "url": "https://apps.apple.com/cn/app/qq%E5%BD%B1%E9%9F%B3/id1467163328?mt=12&uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "com.effectmatrix.pixelstylefree": {
+      "purposes": [
+        "appStore.6027"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "编辑照片，调整画面和处理图像。",
+          "aliases": [
+            "PixelStyle图片编辑器 - AI滤镜·一键修图"
+          ],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "編輯相片、調整畫面及處理影像。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Edit photos, adjust their appearance, and process images.",
+          "aliases": [],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "1244649277",
+          "url": "https://apps.apple.com/cn/app/pixelstyle%E5%9B%BE%E7%89%87%E7%BC%96%E8%BE%91%E5%99%A8-ai%E6%BB%A4%E9%95%9C-%E4%B8%80%E9%94%AE%E4%BF%AE%E5%9B%BE/id1244649277?mt=12&uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "com.w.paper": {
+      "purposes": [
+        "appStore.6027"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "查找和设置桌面壁纸。",
+          "aliases": [
+            "pap.er 优雅壁纸"
+          ],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "尋找及設定桌面背景圖片。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Find and set desktop wallpapers.",
+          "aliases": [],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "1639052102",
+          "url": "https://apps.apple.com/cn/app/pap-er-%E4%BC%98%E9%9B%85%E5%A3%81%E7%BA%B8/id1639052102?mt=12&uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "com.chitaner.Picview": {
+      "purposes": [
+        "appStore.6027"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "打开和浏览图片，缩放查看画面。",
+          "aliases": [
+            "Picview - 图片浏览器"
+          ],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "開啟及瀏覽圖片，縮放檢視畫面。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Open and browse images and zoom into details.",
+          "aliases": [],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "6452016140",
+          "url": "https://apps.apple.com/cn/app/picview-%E5%9B%BE%E7%89%87%E6%B5%8F%E8%A7%88%E5%99%A8/id6452016140?mt=12&uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "com.tianji.quickcad": {
+      "purposes": [
+        "appStore.6027"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "打开和查看 CAD 图纸。",
+          "aliases": [
+            "CAD快速看图"
+          ],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "開啟及檢視 CAD 圖面。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Open and view CAD drawings.",
+          "aliases": [],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "1458461001",
+          "url": "https://apps.apple.com/cn/app/cad%E5%BF%AB%E9%80%9F%E7%9C%8B%E5%9B%BE/id1458461001?mt=12&uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "com.apple.pixelmator": {
+      "purposes": [
+        "appStore.6027"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "编辑照片，调整画面和处理图像。",
+          "aliases": [
+            "Pixelmator Pro：编辑图像"
+          ],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "編輯相片、調整畫面及處理影像。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Edit photos, adjust their appearance, and process images.",
+          "aliases": [
+            "Pixelmator Pro: Edit Images"
+          ],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "6746662575",
+          "url": "https://apps.apple.com/us/app/pixelmator-pro-edit-images/id6746662575?uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "com.linearity.vn": {
+      "purposes": [
+        "appStore.6027"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "绘制矢量图形、插画和设计作品。",
+          "aliases": [
+            "平面设计 - Linearity Curve"
+          ],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "繪製向量圖形、插畫及設計作品。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Create vector graphics, illustrations, and designs.",
+          "aliases": [],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "1219074514",
+          "url": "https://apps.apple.com/cn/app/%E5%B9%B3%E9%9D%A2%E8%AE%BE%E8%AE%A1-linearity-curve/id1219074514?uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "com.tianji.CADDrawer": {
+      "purposes": [
+        "appStore.6027"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "查看和绘制 CAD 图纸。",
+          "aliases": [
+            "CAD迷你画图"
+          ],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "檢視及繪製 CAD 圖面。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "View and create CAD drawings.",
+          "aliases": [],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "951718596",
+          "url": "https://apps.apple.com/cn/app/cad%E8%BF%B7%E4%BD%A0%E7%94%BB%E5%9B%BE/id951718596?mt=12&uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "cool.eagle.extension": {
+      "purposes": [
+        "appStore.6027"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "将网页图片收藏到 Eagle 并进行分类整理。",
+          "aliases": [
+            "Eagle for Safari"
+          ],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "將網頁圖片收藏至 Eagle 並分類整理。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Save web images to Eagle and organize them.",
+          "aliases": [],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "1526651672",
+          "url": "https://apps.apple.com/cn/app/eagle-for-safari/id1526651672?mt=12&uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "com.corel.CorelDRAW": {
+      "purposes": [
+        "appStore.6027"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "绘制矢量图形、插画和设计作品。",
+          "aliases": [
+            "CorelDRAW"
+          ],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "繪製向量圖形、插畫及設計作品。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Create vector graphics, illustrations, and designs.",
+          "aliases": [],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "1447605203",
+          "url": "https://apps.apple.com/cn/app/coreldraw/id1447605203?mt=12&uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "com.eteks.sweethome3d.SweetHome3D": {
+      "purposes": [
+        "appStore.6027"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "设计房屋平面布局并查看三维室内效果。",
+          "aliases": [
+            "Sweet Home 3D 轻松设计梦想家居与空间"
+          ],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "設計房屋平面配置並檢視三維室內效果。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Design home layouts and visualize interiors in 3D.",
+          "aliases": [
+            "Sweet Home 3D Plan Your House"
+          ],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "669289700",
+          "url": "https://apps.apple.com/us/app/sweet-home-3d-plan-your-house/id669289700?mt=12&uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "com.tencent.xinWeChat": {
+      "purposes": [
+        "appStore.6005"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "发送消息并进行语音和视频通话。",
+          "aliases": [
+            "微信"
+          ],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "傳送訊息及進行語音與視訊通話。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Send messages and make voice and video calls.",
+          "aliases": [
+            "WeChat"
+          ],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "836500024",
+          "url": "https://apps.apple.com/us/app/wechat/id836500024?mt=12&uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "com.tencent.qq": {
+      "purposes": [
+        "appStore.6005"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "聊天、共享屏幕并跨设备传输文件。",
+          "aliases": [
+            "QQ"
+          ],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "聊天、共享螢幕及跨裝置傳輸檔案。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Chat, share screens, and transfer files between devices.",
+          "aliases": [],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "451108668",
+          "url": "https://apps.apple.com/cn/app/qq/id451108668?mt=12&uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "ru.keepcoder.Telegram": {
+      "purposes": [
+        "appStore.6005"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "发送即时消息并在设备间同步对话。",
+          "aliases": [
+            "Telegram"
+          ],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "傳送即時訊息並在裝置間同步對話。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Send instant messages and sync conversations across devices.",
+          "aliases": [
+            "Telegram"
+          ],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "747648890",
+          "url": "https://apps.apple.com/us/app/telegram/id747648890?mt=12&uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "com.xingin.discover": {
+      "purposes": [
+        "appStore.6005"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "分享生活内容并浏览兴趣社区。",
+          "aliases": [
+            "小红书 - 你的生活兴趣社区"
+          ],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "分享生活內容及瀏覽興趣社群。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Share lifestyle content and explore interest communities.",
+          "aliases": [],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "741292507",
+          "url": "https://apps.apple.com/cn/app/%E5%B0%8F%E7%BA%A2%E4%B9%A6-%E4%BD%A0%E7%9A%84%E7%94%9F%E6%B4%BB%E5%85%B4%E8%B6%A3%E7%A4%BE%E5%8C%BA/id741292507?uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "com.rockysandstudio.app-for-whatsapp": {
+      "purposes": [
+        "appStore.6005"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "通过第三方客户端使用 WhatsApp 聊天和通知。",
+          "aliases": [
+            "FreeChat for WhatsApp"
+          ],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "透過第三方用戶端使用 WhatsApp 聊天及通知。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Use WhatsApp chats and notifications through a third-party client.",
+          "aliases": [],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "1084346074",
+          "url": "https://apps.apple.com/cn/app/freechat-for-whatsapp/id1084346074?mt=12&uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "com.soulapp.cn": {
+      "purposes": [
+        "appStore.6005"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "在兴趣社区中交流、分享内容和结识朋友。",
+          "aliases": [
+            "Soul-年轻人的社交元宇宙"
+          ],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "在興趣社群交流、分享內容及結識朋友。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Chat, share content, and meet people in interest communities.",
+          "aliases": [],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "1032287195",
+          "url": "https://apps.apple.com/cn/app/soul-%E5%B9%B4%E8%BD%BB%E4%BA%BA%E7%9A%84%E7%A4%BE%E4%BA%A4%E5%85%83%E5%AE%87%E5%AE%99/id1032287195?uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "com.easyplay.taptap.now": {
+      "purposes": [
+        "appStore.6005"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "发现游戏并与玩家交流游戏心得。",
+          "aliases": [
+            "TapTap - 发现好游戏"
+          ],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "探索遊戲並與玩家交流遊戲心得。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Discover games and discuss them with other players.",
+          "aliases": [],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "1444595166",
+          "url": "https://apps.apple.com/cn/app/taptap-%E5%8F%91%E7%8E%B0%E5%A5%BD%E6%B8%B8%E6%88%8F/id1444595166?uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "com.yy.yyvoicetool": {
+      "purposes": [
+        "appStore.6005"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "进入语音频道进行聊天、组队和社区互动。",
+          "aliases": [
+            "YY语音"
+          ],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "進入語音頻道聊天、組隊及參與社群互動。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Join voice channels for chats, teams, and community activities.",
+          "aliases": [],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "6738899698",
+          "url": "https://apps.apple.com/cn/app/yy%E8%AF%AD%E9%9F%B3/id6738899698?uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "com.sina.weibo": {
+      "purposes": [
+        "appStore.6005"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "浏览和发布微博，关注新闻与热门话题。",
+          "aliases": [
+            "微博"
+          ],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "瀏覽及發佈微博，追蹤新聞與熱門話題。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Read and publish Weibo posts and follow news and trending topics.",
+          "aliases": [],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "350962117",
+          "url": "https://apps.apple.com/cn/app/%E5%BE%AE%E5%8D%9A/id350962117?uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "com.wutian.weibo": {
+      "purposes": [
+        "appStore.6005"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "通过第三方微博客户端查看动态并管理账号。",
+          "aliases": [
+            "Maipo for 微博"
+          ],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "透過第三方微博用戶端查看動態及管理帳號。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Read feeds and manage accounts through a third-party Weibo client.",
+          "aliases": [],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "789066512",
+          "url": "https://apps.apple.com/cn/app/maipo-for-%E5%BE%AE%E5%8D%9A/id789066512?mt=12&uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "com.netease.163music": {
+      "purposes": [
+        "appStore.6011"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "在线播放音乐并浏览歌曲和歌单。",
+          "aliases": [
+            "网易云音乐"
+          ],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "線上播放音樂及瀏覽歌曲與播放清單。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Stream music and browse songs and playlists.",
+          "aliases": [],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "944848654",
+          "url": "https://apps.apple.com/cn/app/%E7%BD%91%E6%98%93%E4%BA%91%E9%9F%B3%E4%B9%90/id944848654?mt=12&uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "com.soda.music": {
+      "purposes": [
+        "appStore.6011"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "在线播放音乐并浏览歌曲和歌单。",
+          "aliases": [
+            "汽水音乐 - 随时听好歌"
+          ],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "線上播放音樂及瀏覽歌曲與播放清單。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Stream music and browse songs and playlists.",
+          "aliases": [],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "1605585211",
+          "url": "https://apps.apple.com/cn/app/%E6%B1%BD%E6%B0%B4%E9%9F%B3%E4%B9%90-%E9%9A%8F%E6%97%B6%E5%90%AC%E5%A5%BD%E6%AD%8C/id1605585211?uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "com.tencent.QQMusicMac": {
+      "purposes": [
+        "appStore.6011"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "在线播放音乐并浏览歌曲和歌单。",
+          "aliases": [
+            "QQ音乐 - #听我想听#"
+          ],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "線上播放音樂及瀏覽歌曲與播放清單。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Stream music and browse songs and playlists.",
+          "aliases": [],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "595615424",
+          "url": "https://apps.apple.com/cn/app/qq%E9%9F%B3%E4%B9%90-%E5%90%AC%E6%88%91%E6%83%B3%E5%90%AC/id595615424?mt=12&uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "com.kugou.mac.Music": {
+      "purposes": [
+        "appStore.6011"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "在线播放音乐并浏览歌曲和歌单。",
+          "aliases": [
+            "酷狗音乐-#就是歌多#"
+          ],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "線上播放音樂及瀏覽歌曲與播放清單。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Stream music and browse songs and playlists.",
+          "aliases": [],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "658741592",
+          "url": "https://apps.apple.com/cn/app/%E9%85%B7%E7%8B%97%E9%9F%B3%E4%B9%90-%E5%B0%B1%E6%98%AF%E6%AD%8C%E5%A4%9A/id658741592?mt=12&uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "com.algoriddim.djay-iphone-free": {
+      "purposes": [
+        "appStore.6011"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "进行 DJ 打碟和音乐混音。",
+          "aliases": [
+            "djay - DJ 打碟 & 混音器"
+          ],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "進行 DJ 打碟及音樂混音。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Mix music and perform DJ sets.",
+          "aliases": [
+            "djay - DJ App & AI Mixer"
+          ],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "450527929",
+          "url": "https://apps.apple.com/us/app/djay-dj-app-ai-mixer/id450527929?uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "com.wenyu.kwplayermac": {
+      "purposes": [
+        "appStore.6011"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "在线播放音乐并浏览歌曲和歌单。",
+          "aliases": [
+            "酷我音乐-海量正版无损音乐畅听"
+          ],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "線上播放音樂及瀏覽歌曲與播放清單。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Stream music and browse songs and playlists.",
+          "aliases": [],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "1119452668",
+          "url": "https://apps.apple.com/cn/app/%E9%85%B7%E6%88%91%E9%9F%B3%E4%B9%90-%E6%B5%B7%E9%87%8F%E6%AD%A3%E7%89%88%E6%97%A0%E6%8D%9F%E9%9F%B3%E4%B9%90%E7%95%85%E5%90%AC/id1119452668?mt=12&uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "com.apple.mobilelogic": {
+      "purposes": [
+        "appStore.6011"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "创作、录制和制作音乐。",
+          "aliases": [
+            "Logic Pro: 创作音乐"
+          ],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "創作、錄製及製作音樂。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Compose, record, and produce music.",
+          "aliases": [
+            "Logic Pro: Make Music"
+          ],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "1615087040",
+          "url": "https://apps.apple.com/us/app/logic-pro-make-music/id1615087040?uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "com.alexandrudenk.tunesmedic3": {
+      "purposes": [
+        "appStore.6011"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "整理音乐资料库，清除重复曲目并修复和导出记录。",
+          "aliases": [
+            "TunesMechanic for iTunes"
+          ],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "整理音樂資料庫、清除重複曲目及修復與匯出記錄。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Clean music libraries, remove duplicates, and repair and export track records.",
+          "aliases": [
+            "TunesMechanic for iTunes"
+          ],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "1259223205",
+          "url": "https://apps.apple.com/us/app/tunesmechanic-for-itunes/id1259223205?mt=12&uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "app.podcast.cosmos": {
+      "purposes": [
+        "appStore.6011"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "收听播客并参与节目讨论。",
+          "aliases": [
+            "小宇宙·一起听播客"
+          ],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "收聽 Podcast 並參與節目討論。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Listen to podcasts and join episode discussions.",
+          "aliases": [],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "1488894313",
+          "url": "https://apps.apple.com/cn/app/%E5%B0%8F%E5%AE%87%E5%AE%99-%E4%B8%80%E8%B5%B7%E5%90%AC%E6%92%AD%E5%AE%A2/id1488894313?uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "com.netease.cloudmusic": {
+      "purposes": [
+        "appStore.6011"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "在线播放音乐并浏览歌曲和歌单。",
+          "aliases": [
+            "网易云音乐-数亿音乐畅听"
+          ],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "線上播放音樂及瀏覽歌曲與播放清單。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Stream music and browse songs and playlists.",
+          "aliases": [],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "590338362",
+          "url": "https://apps.apple.com/cn/app/%E7%BD%91%E6%98%93%E4%BA%91%E9%9F%B3%E4%B9%90-%E6%95%B0%E4%BA%BF%E9%9F%B3%E4%B9%90%E7%95%85%E5%90%AC/id590338362?uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "com.bytedance.douyin.desktop": {
+      "purposes": [
+        "appStore.6016"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "观看短视频、直播并参与互动。",
+          "aliases": [
+            "抖音-开启大屏新体验"
+          ],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "觀看短片、直播及參與互動。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Watch short videos and live streams and interact with others.",
+          "aliases": [],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "1640407382",
+          "url": "https://apps.apple.com/cn/app/%E6%8A%96%E9%9F%B3-%E5%BC%80%E5%90%AF%E5%A4%A7%E5%B1%8F%E6%96%B0%E4%BD%93%E9%AA%8C/id1640407382?mt=12&uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "com.mgtv.pcclientx": {
+      "purposes": [
+        "appStore.6016"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "在线观看电影、电视剧和节目。",
+          "aliases": [
+            "芒果TV-天生青春"
+          ],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "線上觀看電影、影集及節目。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Stream movies, TV series, and shows.",
+          "aliases": [],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "1462725166",
+          "url": "https://apps.apple.com/cn/app/%E8%8A%92%E6%9E%9Ctv-%E5%A4%A9%E7%94%9F%E9%9D%92%E6%98%A5/id1462725166?mt=12&uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "com.tencent.tenvideo": {
+      "purposes": [
+        "appStore.6016"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "在线观看电影、电视剧和节目。",
+          "aliases": [
+            "腾讯视频-现在就出发4独播"
+          ],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "線上觀看電影、影集及節目。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Stream movies, TV series, and shows.",
+          "aliases": [
+            "腾讯视频-现在就出发4独播"
+          ],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "1231336508",
+          "url": "https://apps.apple.com/us/app/%E8%85%BE%E8%AE%AF%E8%A7%86%E9%A2%91-%E7%8E%B0%E5%9C%A8%E5%B0%B1%E5%87%BA%E5%8F%914%E7%8B%AC%E6%92%AD/id1231336508?mt=12&uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "com.youku.mac": {
+      "purposes": [
+        "appStore.6016"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "在线观看电影、电视剧和节目。",
+          "aliases": [
+            "优酷视频-九门 全网独播"
+          ],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "線上觀看電影、影集及節目。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Stream movies, TV series, and shows.",
+          "aliases": [],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "1014945607",
+          "url": "https://apps.apple.com/cn/app/%E4%BC%98%E9%85%B7%E8%A7%86%E9%A2%91-%E4%B9%9D%E9%97%A8-%E5%85%A8%E7%BD%91%E7%8B%AC%E6%92%AD/id1014945607?mt=12&uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "com.iqiyi.player": {
+      "purposes": [
+        "appStore.6016"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "在线观看电影、电视剧和节目。",
+          "aliases": [
+            "爱奇艺小城良方 肖战领衔全网独播"
+          ],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "線上觀看電影、影集及節目。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Stream movies, TV series, and shows.",
+          "aliases": [],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "1012296988",
+          "url": "https://apps.apple.com/cn/app/%E7%88%B1%E5%A5%87%E8%89%BA%E5%B0%8F%E5%9F%8E%E8%89%AF%E6%96%B9-%E8%82%96%E6%88%98%E9%A2%86%E8%A1%94%E5%85%A8%E7%BD%91%E7%8B%AC%E6%92%AD/id1012296988?mt=12&uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "tv.danmaku.bilibilihd": {
+      "purposes": [
+        "appStore.6016"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "观看视频、动画和直播，参与弹幕互动。",
+          "aliases": [
+            "哔哩哔哩HD-弹幕番剧直播高清视频"
+          ],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "觀看影片、動畫及直播，參與彈幕互動。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Watch videos, anime, and live streams with on-screen comments.",
+          "aliases": [],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "1093486973",
+          "url": "https://apps.apple.com/cn/app/%E5%93%94%E5%93%A9%E5%93%94%E5%93%A9hd-%E5%BC%B9%E5%B9%95%E7%95%AA%E5%89%A7%E7%9B%B4%E6%92%AD%E9%AB%98%E6%B8%85%E8%A7%86%E9%A2%91/id1093486973?uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "com.anton.homebrew.GoofOff": {
+      "purposes": [
+        "appStore.6016"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "提供手表小游戏、压力状态查看和电子书阅读。",
+          "aliases": [
+            "划水摸鱼 - 手表游戏 / 压力提醒 / 电子书"
+          ],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "提供手錶小遊戲、壓力狀態檢視及電子書閱讀。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Offer watch games, stress status viewing, and ebook reading.",
+          "aliases": [],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "1602848605",
+          "url": "https://apps.apple.com/cn/app/%E5%88%92%E6%B0%B4%E6%91%B8%E9%B1%BC-%E6%89%8B%E8%A1%A8%E6%B8%B8%E6%88%8F-%E5%8E%8B%E5%8A%9B%E6%8F%90%E9%86%92-%E7%94%B5%E5%AD%90%E4%B9%A6/id1602848605?uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "com.app.billi.billi.org": {
+      "purposes": [
+        "appStore.6016"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "用 AI 辅助创作面向 BiliBili 的视频内容。",
+          "aliases": [
+            "哔哩哔哩中心：AI视频工作室!"
+          ],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "使用 AI 協助創作面向 BiliBili 的影片內容。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Assist creation of BiliBili video content with AI.",
+          "aliases": [],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "6818483838",
+          "url": "https://apps.apple.com/cn/app/%E5%93%94%E5%93%A9%E5%93%94%E5%93%A9%E4%B8%AD%E5%BF%83-ai%E8%A7%86%E9%A2%91%E5%B7%A5%E4%BD%9C%E5%AE%A4/id6818483838?mt=12&uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "tv.danmaku.bilianime": {
+      "purposes": [
+        "appStore.6016"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "观看视频、动画和直播，参与弹幕互动。",
+          "aliases": [
+            "哔哩哔哩-弹幕番剧直播高清视频"
+          ],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "觀看影片、動畫及直播，參與彈幕互動。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Watch videos, anime, and live streams with on-screen comments.",
+          "aliases": [],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "736536022",
+          "url": "https://apps.apple.com/cn/app/%E5%93%94%E5%93%A9%E5%93%94%E5%93%A9-%E5%BC%B9%E5%B9%95%E7%95%AA%E5%89%A7%E7%9B%B4%E6%92%AD%E9%AB%98%E6%B8%85%E8%A7%86%E9%A2%91/id736536022?uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "com.yy.kiwihd": {
+      "purposes": [
+        "appStore.6016"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "观看游戏和娱乐直播并进行互动。",
+          "aliases": [
+            "虎牙直播HD-游戏互动直播平台"
+          ],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "觀看遊戲及娛樂直播並參與互動。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Watch gaming and entertainment live streams and interact with viewers.",
+          "aliases": [],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "886103288",
+          "url": "https://apps.apple.com/cn/app/%E8%99%8E%E7%89%99%E7%9B%B4%E6%92%ADhd-%E6%B8%B8%E6%88%8F%E4%BA%92%E5%8A%A8%E7%9B%B4%E6%92%AD%E5%B9%B3%E5%8F%B0/id886103288?uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "com.eusoft.ting-mac-en": {
+      "purposes": [
+        "appStore.6017"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "练习英语听力和口语。",
+          "aliases": [
+            "每日英语听力 - 英语听力的最佳途径"
+          ],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "練習英語聽力及口說。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Practice English listening and speaking.",
+          "aliases": [],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "734383760",
+          "url": "https://apps.apple.com/cn/app/%E6%AF%8F%E6%97%A5%E8%8B%B1%E8%AF%AD%E5%90%AC%E5%8A%9B-%E8%8B%B1%E8%AF%AD%E5%90%AC%E5%8A%9B%E7%9A%84%E6%9C%80%E4%BD%B3%E9%80%94%E5%BE%84/id734383760?mt=12&uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "aiwriter.com.mac": {
+      "purposes": [
+        "appStore.6017"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "用 AI 辅助撰写和修改文章。",
+          "aliases": [
+            "人工智能作家助手 - AI Chatbot"
+          ],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "使用 AI 協助撰寫及修改文章。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Draft and revise writing with AI assistance.",
+          "aliases": [],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "6747382866",
+          "url": "https://apps.apple.com/cn/app/%E4%BA%BA%E5%B7%A5%E6%99%BA%E8%83%BD%E4%BD%9C%E5%AE%B6%E5%8A%A9%E6%89%8B-ai-chatbot/id6747382866?mt=12&uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "cc.ios.xin.input": {
+      "purposes": [
+        "appStore.6017"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "练习中文拼音和英文键盘打字。",
+          "aliases": [
+            "打字通 - 打字练习软件"
+          ],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "練習中文拼音及英文鍵盤打字。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Practice Chinese Pinyin and English keyboard typing.",
+          "aliases": [],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "6449164812",
+          "url": "https://apps.apple.com/cn/app/%E6%89%93%E5%AD%97%E9%80%9A-%E6%89%93%E5%AD%97%E7%BB%83%E4%B9%A0%E8%BD%AF%E4%BB%B6/id6449164812?mt=12&uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "com.task.to.do.list.app": {
+      "purposes": [
+        "appStore.6017"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "管理待办事项、笔记和日常任务。",
+          "aliases": [
+            "Todo List & App for Notion"
+          ],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "管理待辦事項、筆記及日常任務。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Organize to-do lists, notes, and daily tasks.",
+          "aliases": [
+            "Todo List & App for Notion"
+          ],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "6796287377",
+          "url": "https://apps.apple.com/us/app/todo-list-app-for-notion/id6796287377?mt=12&uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "com.daziya.dz": {
+      "purposes": [
+        "appStore.6017"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "通过键盘打字练习英语单词拼写。",
+          "aliases": [
+            "打字鸭-英语单词打字练习｜小学到雅思托福全覆盖"
+          ],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "透過鍵盤打字練習英語單字拼寫。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Practice English spelling through typing exercises.",
+          "aliases": [],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "6757921748",
+          "url": "https://apps.apple.com/cn/app/%E6%89%93%E5%AD%97%E9%B8%AD-%E8%8B%B1%E8%AF%AD%E5%8D%95%E8%AF%8D%E6%89%93%E5%AD%97%E7%BB%83%E4%B9%A0-%E5%B0%8F%E5%AD%A6%E5%88%B0%E9%9B%85%E6%80%9D%E6%89%98%E7%A6%8F%E5%85%A8%E8%A6%86%E7%9B%96/id6757921748?mt=12&uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "cn.com.langeasy.LangEasyLexis": {
+      "purposes": [
+        "appStore.6017"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "学习和记忆英语单词。",
+          "aliases": [
+            "不背单词-四六级考研等英语单词学习"
+          ],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "學習及記憶英語單字。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Learn and memorize English vocabulary.",
+          "aliases": [],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "698570469",
+          "url": "https://apps.apple.com/cn/app/%E4%B8%8D%E8%83%8C%E5%8D%95%E8%AF%8D-%E5%9B%9B%E5%85%AD%E7%BA%A7%E8%80%83%E7%A0%94%E7%AD%89%E8%8B%B1%E8%AF%AD%E5%8D%95%E8%AF%8D%E5%AD%A6%E4%B9%A0/id698570469?uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "com.liaoworking.QuickWords": {
+      "purposes": [
+        "appStore.6017"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "学习和记忆英语单词。",
+          "aliases": [
+            "摸鱼单词 - 碎片时间学英语"
+          ],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "學習及記憶英語單字。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Learn and memorize English vocabulary.",
+          "aliases": [],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "1488909953",
+          "url": "https://apps.apple.com/cn/app/%E6%91%B8%E9%B1%BC%E5%8D%95%E8%AF%8D-%E7%A2%8E%E7%89%87%E6%97%B6%E9%97%B4%E5%AD%A6%E8%8B%B1%E8%AF%AD/id1488909953?uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "cc.easyscholar.easyScholar": {
+      "purposes": [
+        "appStore.6017"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "在学术搜索网站显示期刊等级并辅助论文检索。",
+          "aliases": [
+            "easyScholar"
+          ],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "在學術搜尋網站顯示期刊等級並協助論文檢索。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Display journal rankings on scholarly search sites and assist paper discovery.",
+          "aliases": [],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "1642252516",
+          "url": "https://apps.apple.com/cn/app/easyscholar/id1642252516?uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "com.chaoui.cet": {
+      "purposes": [
+        "appStore.6017"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "学习英语四六级课程并进行题库练习。",
+          "aliases": [
+            "百词斩四六级-四六级英语学习平台"
+          ],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "學習英語四六級課程及進行題庫練習。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Study and practice for the CET-4 and CET-6 English exams.",
+          "aliases": [],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "1619466489",
+          "url": "https://apps.apple.com/cn/app/%E7%99%BE%E8%AF%8D%E6%96%A9%E5%9B%9B%E5%85%AD%E7%BA%A7-%E5%9B%9B%E5%85%AD%E7%BA%A7%E8%8B%B1%E8%AF%AD%E5%AD%A6%E4%B9%A0%E5%B9%B3%E5%8F%B0/id1619466489?uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "com.yasiBro.v2": {
+      "purposes": [
+        "appStore.6017"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "练习雅思听说读写并查看考试题库。",
+          "aliases": [
+            "雅思哥-雅思考试优选APP"
+          ],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "練習雅思聽說讀寫及查看考試題庫。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Practice IELTS listening, speaking, reading, and writing with exam questions.",
+          "aliases": [],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "961844033",
+          "url": "https://apps.apple.com/cn/app/%E9%9B%85%E6%80%9D%E5%93%A5-%E9%9B%85%E6%80%9D%E8%80%83%E8%AF%95%E4%BC%98%E9%80%89app/id961844033?uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "com.microsoft.Outlook": {
+      "purposes": [
+        "appStore.6007"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "收发电子邮件并管理邮箱。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "收發電子郵件及管理信箱。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Send and receive email and manage mail accounts.",
+          "aliases": [
+            "Microsoft Outlook"
+          ],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "985367838",
+          "url": "https://apps.apple.com/us/app/microsoft-outlook/id985367838?mt=12&uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "com.innovatech.tabs": {
+      "purposes": [
+        "appStore.6007"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "集中查看和切换 Chrome 与 Safari 的网页标签。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "集中檢視及切換 Chrome 與 Safari 的網頁分頁。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "View and switch between Chrome and Safari tabs in one place.",
+          "aliases": [
+            "Open App for Chrome & Safari"
+          ],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "6748339444",
+          "url": "https://apps.apple.com/us/app/open-app-for-chrome-safari/id6748339444?mt=12&uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "com.hp.SmartMac": {
+      "purposes": [
+        "appStore.6007"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "设置 HP 打印机，打印和扫描文档与照片。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "設定 HP 印表機，列印及掃描文件與相片。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Set up HP printers and print and scan documents and photos.",
+          "aliases": [
+            "HP: Print and Support"
+          ],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "1474276998",
+          "url": "https://apps.apple.com/us/app/hp-print-and-support/id1474276998?mt=12&uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "com.dubox.drive": {
+      "purposes": [
+        "appStore.6007"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "在云端存储、管理和分享文件。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "在雲端儲存、管理及分享檔案。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Store, organize, and share files in the cloud.",
+          "aliases": [
+            "TeraBox: 1TB Cloud & AI Space"
+          ],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "1509453185",
+          "url": "https://apps.apple.com/us/app/terabox-1tb-cloud-ai-space/id1509453185?uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "com.microsoft.OneDrive-mac": {
+      "purposes": [
+        "appStore.6007"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "在云端存储、管理和分享文件。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "在雲端儲存、管理及分享檔案。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Store, organize, and share files in the cloud.",
+          "aliases": [
+            "OneDrive"
+          ],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "823766827",
+          "url": "https://apps.apple.com/us/app/onedrive/id823766827?mt=12&uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "com.amicoapps.widgetwall": {
+      "purposes": [
+        "appStore.6007"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "在桌面添加和自定义小组件、贴纸和壁纸。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "在桌面加入及自訂小工具、貼紙與背景圖片。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Add and customize desktop widgets, stickers, and wallpapers.",
+          "aliases": [
+            "WidgetWall"
+          ],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "1618466427",
+          "url": "https://apps.apple.com/us/app/widgetwall/id1618466427?mt=12&uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "com.grammarly.safari.extension": {
+      "purposes": [
+        "appStore.6007"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "辅助英文写作，检查和改进文字表达。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "協助英文寫作、檢查及改善文字表達。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Assist English writing and improve wording and clarity.",
+          "aliases": [
+            "Grammarly: AI Writing App"
+          ],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "1462114288",
+          "url": "https://apps.apple.com/us/app/grammarly-ai-writing-app/id1462114288?mt=12&uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "com.nordvpn.NordVPN": {
+      "purposes": [
+        "appStore.6002"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "通过 VPN 连接保护网络通信。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "透過 VPN 連線保護網路通訊。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Protect network traffic through VPN connections.",
+          "aliases": [
+            "NordVPN: VPN Fast & Secure"
+          ],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "905953485",
+          "url": "https://apps.apple.com/us/app/nordvpn-vpn-fast-secure/id905953485?uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "com.duckduckgo.mobile.ios": {
+      "purposes": [
+        "appStore.6002"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "浏览和搜索网页，并减少在线追踪。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "瀏覽及搜尋網頁，並減少線上追蹤。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Browse and search the web with tracking protection.",
+          "aliases": [
+            "DuckDuckGo, optional Duck.ai"
+          ],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "663592361",
+          "url": "https://apps.apple.com/us/app/duckduckgo-optional-duck-ai/id663592361?uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "io.tailscale.ipn.macos": {
+      "purposes": [
+        "appStore.6002"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "使用安全私有网络连接设备和服务。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "使用安全私人網路連接裝置及服務。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Connect devices and services through a secure private network.",
+          "aliases": [
+            "Tailscale"
+          ],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "1475387142",
+          "url": "https://apps.apple.com/us/app/tailscale/id1475387142?mt=12&uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "com.optimal.vpn.m": {
+      "purposes": [
+        "appStore.6002"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "通过 VPN 连接保护网络通信。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "透過 VPN 連線保護網路通訊。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Protect network traffic through VPN connections.",
+          "aliases": [
+            "VPN: Super Unlimited, Fast VPN"
+          ],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "6444276264",
+          "url": "https://apps.apple.com/us/app/vpn-super-unlimited-fast-vpn/id6444276264?mt=12&uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "com.MMApps.WidgetsApp": {
+      "purposes": [
+        "appStore.6002"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "自定义小组件和主屏幕外观。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "自訂小工具及主畫面外觀。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Customize widgets and home screen appearance.",
+          "aliases": [
+            "Color Widgets"
+          ],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "1531594277",
+          "url": "https://apps.apple.com/us/app/color-widgets/id1531594277?uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "net.raymondhill.uBlock-Origin-Lite": {
+      "purposes": [
+        "appStore.6002"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "使用过滤规则拦截网页广告和追踪内容。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "使用過濾規則阻擋網頁廣告及追蹤內容。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Block web ads and tracking content with filter rules.",
+          "aliases": [
+            "uBlock Origin Lite"
+          ],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "6745342698",
+          "url": "https://apps.apple.com/us/app/ublock-origin-lite/id6745342698?uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "com.brother.iprint-and-scan": {
+      "purposes": [
+        "appStore.6002"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "使用受支持的 Brother 设备打印和扫描。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "使用支援的 Brother 裝置列印及掃描。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Print and scan with supported Brother devices.",
+          "aliases": [
+            "Brother iPrint&Scan"
+          ],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "1193539993",
+          "url": "https://apps.apple.com/us/app/brother-iprint-scan/id1193539993?mt=12&uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "com.if.Amphetamine": {
+      "purposes": [
+        "appStore.6002"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "按开关或触发条件保持 Mac 唤醒。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "依開關或觸發條件讓 Mac 保持喚醒。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Keep your Mac awake manually or with triggers.",
+          "aliases": [
+            "Amphetamine"
+          ],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "937984704",
+          "url": "https://apps.apple.com/us/app/amphetamine/id937984704?mt=12&uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "com.Ababe.UnzipAnyFile": {
+      "purposes": [
+        "appStore.6002"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "压缩文件和解压归档。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "壓縮檔案及解壓縮封存檔。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Compress files and extract archives.",
+          "aliases": [
+            "Unzip - RAR ZIP 7Z Unarchiver"
+          ],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "1537056818",
+          "url": "https://apps.apple.com/us/app/unzip-rar-zip-7z-unarchiver/id1537056818?mt=12&uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "com.tinyspeck.slackmacgap": {
+      "purposes": [
+        "appStore.6000"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "进行团队沟通、协作和办公信息管理。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "進行團隊溝通、協作及辦公資訊管理。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Communicate with teams, collaborate, and organize work information.",
+          "aliases": [
+            "Slack for Desktop"
+          ],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "803453959",
+          "url": "https://apps.apple.com/us/app/slack-for-desktop/id803453959?mt=12&uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "com.okta.mobile": {
+      "purposes": [
+        "appStore.6000"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "通过双重验证确认登录身份。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "透過雙重驗證確認登入身分。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Confirm sign-in identity with two-step verification.",
+          "aliases": [
+            "Okta Verify"
+          ],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "490179405",
+          "url": "https://apps.apple.com/us/app/okta-verify/id490179405?uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "gavcris.app.access-docs": {
+      "purposes": [
+        "appStore.6000"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "在第三方桌面窗口中使用 Google 文档、表格、幻灯片和云端硬盘。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "在第三方桌面視窗使用 Google 文件、試算表、簡報及雲端硬碟。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Access Google Docs, Sheets, Slides, and Drive in a third-party desktop app.",
+          "aliases": [
+            "Easy Docs for Google Docs"
+          ],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "6717603084",
+          "url": "https://apps.apple.com/us/app/easy-docs-for-google-docs/id6717603084?mt=12&uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "com.shieldapps.quickemail": {
+      "purposes": [
+        "appStore.6000"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "通过第三方客户端管理 Gmail 邮件。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "透過第三方用戶端管理 Gmail 郵件。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Manage Gmail messages through a third-party client.",
+          "aliases": [
+            "Quick Access for Gmail +"
+          ],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "6757919783",
+          "url": "https://apps.apple.com/us/app/quick-access-for-gmail/id6757919783?mt=12&uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "com.larksuite.macos.lark": {
+      "purposes": [
+        "appStore.6000"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "进行团队沟通、协作和办公信息管理。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "進行團隊溝通、協作及辦公資訊管理。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Communicate with teams, collaborate, and organize work information.",
+          "aliases": [
+            "Lark: Team Collaboration"
+          ],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "6449830127",
+          "url": "https://apps.apple.com/us/app/lark-team-collaboration/id6449830127?mt=12&uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "com.parallels.desktop.appstore": {
+      "purposes": [
+        "appStore.6000"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "在 Mac 上运行 Windows 等虚拟机和应用。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "在 Mac 上執行 Windows 等虛擬機器及應用程式。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Run Windows and other virtual machines and apps on a Mac.",
+          "aliases": [
+            "Parallels Desktop"
+          ],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "1085114709",
+          "url": "https://apps.apple.com/us/app/parallels-desktop/id1085114709?mt=12&uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "com.lemon.lvoverseas": {
+      "purposes": [
+        "appStore.6008"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "剪辑视频并添加字幕、音效和视觉效果。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "剪輯影片並加入字幕、音效及視覺效果。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Edit videos and add titles, audio, and visual effects.",
+          "aliases": [
+            "CapCut: Photo & Video Editor"
+          ],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "1500855883",
+          "url": "https://apps.apple.com/us/app/capcut-photo-video-editor/id1500855883?uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "com.adobe.mas.lightroomCC": {
+      "purposes": [
+        "appStore.6008"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "编辑照片，调整画面和处理图像。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "編輯相片、調整畫面及處理影像。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Edit photos, adjust their appearance, and process images.",
+          "aliases": [
+            "Adobe Lightroom: Photo Editor"
+          ],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "1451544217",
+          "url": "https://apps.apple.com/us/app/adobe-lightroom-photo-editor/id1451544217?mt=12&uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "com.apple.FinalCutApp": {
+      "purposes": [
+        "appStore.6008"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "剪辑视频并添加字幕、音效和视觉效果。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "剪輯影片並加入字幕、音效及視覺效果。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Edit videos and add titles, audio, and visual effects.",
+          "aliases": [
+            "Final Cut Pro: Create Video"
+          ],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "1631624924",
+          "url": "https://apps.apple.com/us/app/final-cut-pro-create-video/id1631624924?uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "com.villow.Webcam": {
+      "purposes": [
+        "appStore.6008"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "录制摄像头和屏幕视频并进行剪裁。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "錄製攝影機及螢幕影片並進行裁剪。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Record webcam and screen videos and trim recordings.",
+          "aliases": [
+            "Cam.On: Webcam Video Recorder"
+          ],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "1638061186",
+          "url": "https://apps.apple.com/us/app/cam-on-webcam-video-recorder/id1638061186?mt=12&uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "com.rockysandstudio.MKPlayer": {
+      "purposes": [
+        "appStore.6008"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "播放多种格式的视频和音频文件。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "播放多種格式的影片及音訊檔案。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Play video and audio files in multiple formats.",
+          "aliases": [
+            "MKPlayer - MKV & Media Player"
+          ],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "1335612105",
+          "url": "https://apps.apple.com/us/app/mkplayer-mkv-media-player/id1335612105?mt=12&uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "com.liuliu.draw-things": {
+      "purposes": [
+        "appStore.6008"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "在设备上使用 AI 生成图片。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "在裝置上使用 AI 產生圖片。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Generate images with on-device AI.",
+          "aliases": [
+            "Draw Things: Offline AI Art"
+          ],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "6444050820",
+          "url": "https://apps.apple.com/us/app/draw-things-offline-ai-art/id6444050820?uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "com.adobe.pse25": {
+      "purposes": [
+        "appStore.6008"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "编辑照片，调整画面和处理图像。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "編輯相片、調整畫面及處理影像。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Edit photos, adjust their appearance, and process images.",
+          "aliases": [
+            "Adobe Photoshop Elements 2025"
+          ],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "6714463383",
+          "url": "https://apps.apple.com/us/app/adobe-photoshop-elements-2025/id6714463383?mt=12&uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "com.alvaroneira.CamPhoto": {
+      "purposes": [
+        "appStore.6008"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "使用摄像头或 iPhone 拍摄照片和视频。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "使用攝影機或 iPhone 拍攝相片與影片。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Capture photos and videos with a webcam or iPhone.",
+          "aliases": [
+            "CamPhoto"
+          ],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "6742376634",
+          "url": "https://apps.apple.com/us/app/camphoto/id6742376634?mt=12&uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "jp.ne.ibis.ibisPaintMac": {
+      "purposes": [
+        "appStore.6027"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "绘制插画和制作动画。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "繪製插畫及製作動畫。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Draw illustrations and create animations.",
+          "aliases": [
+            "ibisPaint - Your Art Studio"
+          ],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "6737590363",
+          "url": "https://apps.apple.com/us/app/ibispaint-your-art-studio/id6737590363?mt=12&uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "com.sa.svgdesigns": {
+      "purposes": [
+        "appStore.6027"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "为手工制作项目设计图案并使用素材模板。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "為手作專案設計圖案及使用素材範本。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Design graphics for craft projects using artwork and templates.",
+          "aliases": [
+            "Designs for Cricut Maker"
+          ],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "6466179127",
+          "url": "https://apps.apple.com/us/app/designs-for-cricut-maker/id6466179127?mt=12&uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "com.cricut.design.space.la.mac": {
+      "purposes": [
+        "appStore.6027"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "为手工制作项目设计图案并使用素材模板。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "為手作專案設計圖案及使用素材範本。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Design graphics for craft projects using artwork and templates.",
+          "aliases": [
+            "Design Space & Font for Cricut"
+          ],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "6763307411",
+          "url": "https://apps.apple.com/us/app/design-space-font-for-cricut/id6763307411?mt=12&uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "xyz.screenkit.screenkit": {
+      "purposes": [
+        "appStore.6027"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "自定义小组件和主屏幕外观。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "自訂小工具及主畫面外觀。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Customize widgets and home screen appearance.",
+          "aliases": [
+            "ScreenKit - App Icons & Widget"
+          ],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "1533393982",
+          "url": "https://apps.apple.com/us/app/screenkit-app-icons-widget/id1533393982?uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "com.TryBest.Paint": {
+      "purposes": [
+        "appStore.6027"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "绘画、素描和创作图片。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "繪畫、素描及創作圖片。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Draw, sketch, and create images.",
+          "aliases": [
+            "Paint S"
+          ],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "736473980",
+          "url": "https://apps.apple.com/us/app/paint-s/id736473980?mt=12&uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "com.tayasui.sketchesmacfree": {
+      "purposes": [
+        "appStore.6027"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "绘画、素描和创作图片。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "繪畫、素描及創作圖片。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Draw, sketch, and create images.",
+          "aliases": [
+            "Tayasui Sketches"
+          ],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "1178074963",
+          "url": "https://apps.apple.com/us/app/tayasui-sketches/id1178074963?mt=12&uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "com.wiztech.craftmaker": {
+      "purposes": [
+        "appStore.6027"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "为手工制作项目设计图案并使用素材模板。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "為手作專案設計圖案及使用素材範本。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Design graphics for craft projects using artwork and templates.",
+          "aliases": [
+            "Craft Space for Cricut Maker"
+          ],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "6751310935",
+          "url": "https://apps.apple.com/us/app/craft-space-for-cricut-maker/id6751310935?mt=12&uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "com.woodsign.Widgy": {
+      "purposes": [
+        "appStore.6027"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "自定义小组件和主屏幕外观。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "自訂小工具及主畫面外觀。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Customize widgets and home screen appearance.",
+          "aliases": [
+            "Widgy Widgets: Home/Lock/Watch"
+          ],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "1524540481",
+          "url": "https://apps.apple.com/us/app/widgy-widgets-home-lock-watch/id1524540481?uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "net.whatsapp.WhatsApp": {
+      "purposes": [
+        "appStore.6005"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "发送消息并进行语音和视频通话。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "傳送訊息及進行語音與視訊通話。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Send messages and make voice and video calls.",
+          "aliases": [
+            "WhatsApp"
+          ],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "310633997",
+          "url": "https://apps.apple.com/us/app/whatsapp/id310633997?uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "jp.naver.line.mac": {
+      "purposes": [
+        "appStore.6005"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "发送消息并进行语音和视频通话。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "傳送訊息及進行語音與視訊通話。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Send messages and make voice and video calls.",
+          "aliases": [
+            "LINE"
+          ],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "539883307",
+          "url": "https://apps.apple.com/us/app/line/id539883307?mt=12&uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "Dysodyne": {
+      "purposes": [
+        "appStore.6005"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "为 Discord 社区管理提供工作辅助工具。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "為 Discord 社群管理提供工作輔助工具。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Provide workflow utilities for Discord community management.",
+          "aliases": [
+            "DYSODYNE: Essential Toolkit"
+          ],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "6805185685",
+          "url": "https://apps.apple.com/us/app/dysodyne-essential-toolkit/id6805185685?mt=12&uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "com.wtscan.app": {
+      "purposes": [
+        "appStore.6005"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "提供本地文本处理和二维码等消息辅助工具。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "提供本機文字處理及 QR 碼等訊息輔助工具。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Provide local text and QR utilities for messaging workflows.",
+          "aliases": [
+            "Tik Save Pro: Save Tik Videos"
+          ],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "6755756815",
+          "url": "https://apps.apple.com/us/app/tik-save-pro-save-tik-videos/id6755756815?uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "join.meet.app": {
+      "purposes": [
+        "appStore.6005"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "从桌面创建、加入和管理 Meet 会议。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "從桌面建立、加入及管理 Meet 會議。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Create, join, and manage Meet calls from the desktop.",
+          "aliases": [
+            "Join Meetings for Desktop"
+          ],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "6747804954",
+          "url": "https://apps.apple.com/us/app/join-meetings-for-desktop/id6747804954?mt=12&uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "com.textnow.electron": {
+      "purposes": [
+        "appStore.6005"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "使用美国或加拿大电话号码发送短信和拨打电话。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "使用美國或加拿大電話號碼傳送簡訊及撥打電話。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Text and call using a US or Canadian phone number.",
+          "aliases": [
+            "TextNow"
+          ],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "1277776968",
+          "url": "https://apps.apple.com/us/app/textnow/id1277776968?mt=12&uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "com.oecoway.friendlyLite": {
+      "purposes": [
+        "appStore.6005"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "集中浏览多个社交网络和发布内容。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "集中瀏覽多個社群網路及發佈內容。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Browse multiple social networks and publish posts in one app.",
+          "aliases": [
+            "Friendly Social Browser"
+          ],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "400169658",
+          "url": "https://apps.apple.com/us/app/friendly-social-browser/id400169658?uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "com.kakao.KakaoTalkMac": {
+      "purposes": [
+        "appStore.6005"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "发送消息并进行语音和视频通话。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "傳送訊息及進行語音與視訊通話。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Send messages and make voice and video calls.",
+          "aliases": [
+            "KakaoTalk"
+          ],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "869223134",
+          "url": "https://apps.apple.com/us/app/kakaotalk/id869223134?mt=12&uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "com.tinfine.MusicWidget": {
+      "purposes": [
+        "appStore.6011"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "显示正在播放的音乐并提供播放小组件。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "顯示正在播放的音樂及提供播放小工具。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Show currently playing music with player widgets.",
+          "aliases": [
+            "VinylPod - Music Widget"
+          ],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "6443989711",
+          "url": "https://apps.apple.com/us/app/vinylpod-music-widget/id6443989711?uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "com.PlaylistPort.www": {
+      "purposes": [
+        "appStore.6011"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "在音乐服务之间迁移歌单。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "在音樂服務之間移轉播放清單。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Transfer playlists between music services.",
+          "aliases": [
+            "PlaylistPort：Playlist Transfer"
+          ],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "6749790210",
+          "url": "https://apps.apple.com/us/app/playlistport-playlist-transfer/id6749790210?uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "de.janbolz.silicio": {
+      "purposes": [
+        "appStore.6011"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "显示正在播放的音乐并提供播放小组件。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "顯示正在播放的音樂及提供播放小工具。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Show currently playing music with player widgets.",
+          "aliases": [
+            "Silicio: Widgets + Mini Player"
+          ],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "933627574",
+          "url": "https://apps.apple.com/us/app/silicio-widgets-mini-player/id933627574?mt=12&uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "com.shazam.mac.Shazam": {
+      "purposes": [
+        "appStore.6011"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "识别正在播放的歌曲。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "辨識正在播放的歌曲。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Identify songs that are playing.",
+          "aliases": [
+            "Shazam: Identify Songs"
+          ],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "897118787",
+          "url": "https://apps.apple.com/us/app/shazam-identify-songs/id897118787?mt=12&uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "com.atomixproductions.virtualdj": {
+      "purposes": [
+        "appStore.6011"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "进行 DJ 打碟和音乐混音。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "進行 DJ 打碟及音樂混音。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Mix music and perform DJ sets.",
+          "aliases": [
+            "VirtualDJ"
+          ],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "1061963639",
+          "url": "https://apps.apple.com/us/app/virtualdj/id1061963639?mt=12&uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "com.untitledinbrackets.untitled-macos": {
+      "purposes": [
+        "appStore.6011"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "整理、收听和分享制作中的音乐作品。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "整理、聆聽及分享製作中的音樂作品。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Organize, listen to, and share music in progress.",
+          "aliases": [
+            "[untitled] for Desktop"
+          ],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "6744922982",
+          "url": "https://apps.apple.com/us/app/untitled-for-desktop/id6744922982?mt=12&uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "com.RobBriGen.helper": {
+      "purposes": [
+        "appStore.6011"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "根据文字提示使用 AI 生成音乐。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "根據文字提示使用 AI 產生音樂。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Generate music from text prompts with AI.",
+          "aliases": [
+            "汽水音乐: AI Music Generator"
+          ],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "6811565936",
+          "url": "https://apps.apple.com/us/app/%E6%B1%BD%E6%B0%B4%E9%9F%B3%E4%B9%90-ai-music-generator/id6811565936?uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "com.amazon.aiv.AIVApp": {
+      "purposes": [
+        "appStore.6016"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "在线观看电影、电视剧和节目。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "線上觀看電影、影集及節目。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Stream movies, TV series, and shows.",
+          "aliases": [
+            "Amazon Prime Video"
+          ],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "545519333",
+          "url": "https://apps.apple.com/us/app/amazon-prime-video/id545519333?uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "com.teleparty.Teleparty-For-Safari": {
+      "purposes": [
+        "appStore.6016"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "与朋友同步观看在线视频并进行群聊。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "與朋友同步觀看線上影片及進行群組聊天。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Watch online videos in sync with friends and group chat.",
+          "aliases": [
+            "Teleparty - Watch TV Together"
+          ],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "6471985961",
+          "url": "https://apps.apple.com/us/app/teleparty-watch-tv-together/id6471985961?mt=12&uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "com.oecoway.friendlynetflix": {
+      "purposes": [
+        "appStore.6016"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "在独立窗口中浏览多个在线视频服务。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "在獨立視窗瀏覽多個線上影音服務。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Browse multiple video streaming services in a dedicated app.",
+          "aliases": [
+            "Friendly Streaming Browser"
+          ],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "553245401",
+          "url": "https://apps.apple.com/us/app/friendly-streaming-browser/id553245401?mt=12&uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "com.firecore.infuse": {
+      "purposes": [
+        "appStore.6016"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "播放多种格式的视频和音频文件。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "播放多種格式的影片及音訊檔案。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Play video and audio files in multiple formats.",
+          "aliases": [
+            "Infuse"
+          ],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "1136220934",
+          "url": "https://apps.apple.com/us/app/infuse/id1136220934?uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "com.rockysandstudio.Easy-Streaming": {
+      "purposes": [
+        "appStore.6016"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "在独立窗口中浏览多个在线视频服务。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "在獨立視窗瀏覽多個線上影音服務。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Browse multiple video streaming services in a dedicated app.",
+          "aliases": [
+            "Easy Streaming"
+          ],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "6449092750",
+          "url": "https://apps.apple.com/us/app/easy-streaming/id6449092750?mt=12&uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "com.eltima.elmedia6.mas": {
+      "purposes": [
+        "appStore.6016"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "播放多种格式的视频和音频文件。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "播放多種格式的影片及音訊檔案。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Play video and audio files in multiple formats.",
+          "aliases": [
+            "Elmedia Video Player"
+          ],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "1044549675",
+          "url": "https://apps.apple.com/us/app/elmedia-video-player/id1044549675?mt=12&uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "com.kodeora.originalfornetflix": {
+      "purposes": [
+        "appStore.6016"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "跨多个流媒体服务搜索电影和节目。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "跨多個串流服務搜尋電影及節目。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Search movies and shows across streaming services.",
+          "aliases": [
+            "Original for Netflix"
+          ],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "6763884375",
+          "url": "https://apps.apple.com/us/app/original-for-netflix/id6763884375?mt=12&uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "com.zhou.dynamicwallpaper": {
+      "purposes": [
+        "appStore.6016"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "查找和设置桌面壁纸。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "尋找及設定桌面背景圖片。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Find and set desktop wallpapers.",
+          "aliases": [
+            "Dynamic Wallpaper Library"
+          ],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "1582358382",
+          "url": "https://apps.apple.com/us/app/dynamic-wallpaper-library/id1582358382?mt=12&uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "com.bilibili.inter": {
+      "purposes": [
+        "appStore.6016"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "观看视频、动画和直播，参与弹幕互动。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "觀看影片、動畫及直播，參與彈幕互動。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Watch videos, anime, and live streams with on-screen comments.",
+          "aliases": [
+            "bilibili - Anime · Video HD"
+          ],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "1517062289",
+          "url": "https://apps.apple.com/us/app/bilibili-anime-video-hd/id1517062289?uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "com.ai.chatbot.personalized": {
+      "purposes": [
+        "appStore.6017"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "通过 AI 对话回答问题、辅助写作和整理信息。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "透過 AI 對話回答問題、協助寫作及整理資訊。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Answer questions, assist writing, and organize information through AI conversations.",
+          "aliases": [
+            "AI Chatbot・Ask AI Anything"
+          ],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "6753711999",
+          "url": "https://apps.apple.com/us/app/ai-chatbot-ask-ai-anything/id6753711999?mt=12&uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "com.danaichatbot": {
+      "purposes": [
+        "appStore.6017"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "通过 AI 对话回答问题、辅助写作和整理信息。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "透過 AI 對話回答問題、協助寫作及整理資訊。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Answer questions, assist writing, and organize information through AI conversations.",
+          "aliases": [
+            "AI Chatbot - Ask AI Anything."
+          ],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "6761327994",
+          "url": "https://apps.apple.com/us/app/ai-chatbot-ask-ai-anything/id6761327994?mt=12&uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "org.collegeboard.bluebook": {
+      "purposes": [
+        "appStore.6017"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "参加 SAT、PSAT 和 AP 等数字化考试。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "參加 SAT、PSAT 與 AP 等數位化考試。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Take digital exams including SAT, PSAT, and AP.",
+          "aliases": [
+            "Bluebook Exams"
+          ],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "1645016851",
+          "url": "https://apps.apple.com/us/app/bluebook-exams/id1645016851?uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "com.goldkey.Acellus-Learning": {
+      "purposes": [
+        "appStore.6017"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "学习 K-12 视频课程并完成练习。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "學習 K-12 影片課程及完成練習。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Study K-12 video lessons and complete practice activities.",
+          "aliases": [
+            "Acellus Learning"
+          ],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "1065550816",
+          "url": "https://apps.apple.com/us/app/acellus-learning/id1065550816?mt=12&uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "com.Ai-writer.gpt3": {
+      "purposes": [
+        "appStore.6017"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "通过 AI 对话回答问题、辅助写作和整理信息。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "透過 AI 對話回答問題、協助寫作及整理資訊。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Answer questions, assist writing, and organize information through AI conversations.",
+          "aliases": [
+            "Chat Unlimited & Ask Brutus AI"
+          ],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "6443925235",
+          "url": "https://apps.apple.com/us/app/chat-unlimited-ask-brutus-ai/id6443925235?uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "com.classlink.safariextension": {
+      "purposes": [
+        "appStore.6017"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "通过 Safari 扩展快速访问学校学习资源。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "透過 Safari 延伸功能快速存取學校學習資源。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Access school learning resources through a Safari extension.",
+          "aliases": [
+            "ClassLink OneClick Extension"
+          ],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "1436703417",
+          "url": "https://apps.apple.com/us/app/classlink-oneclick-extension/id1436703417?mt=12&uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "com.apple.PlaygroundsMac": {
+      "purposes": [
+        "appStore.6017"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "通过互动练习学习 Swift 编程和构建应用。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "透過互動練習學習 Swift 程式設計及建立應用程式。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Learn Swift coding and build apps through interactive exercises.",
+          "aliases": [
+            "Swift Playground"
+          ],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "1496833156",
+          "url": "https://apps.apple.com/us/app/swift-playground/id1496833156?mt=12&uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "com.instructure.icanvas": {
+      "purposes": [
+        "appStore.6017"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "访问 Canvas 课程、学习任务和课程信息。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "存取 Canvas 課程、學習作業及課程資訊。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Access Canvas courses, assignments, and course information.",
+          "aliases": [
+            "Canvas by Instructure"
+          ],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "480883488",
+          "url": "https://apps.apple.com/us/app/canvas-by-instructure/id480883488?uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    },
+    "net.exam.examnet": {
+      "purposes": [
+        "appStore.6017"
+      ],
+      "localizations": {
+        "zh-Hans": {
+          "description": "在受控考试环境中参加在线考试。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "zh-Hant": {
+          "description": "在受控考試環境參加線上考試。",
+          "aliases": [],
+          "capabilities": []
+        },
+        "en": {
+          "description": "Take online exams in a controlled exam environment.",
+          "aliases": [
+            "Exam.net"
+          ],
+          "capabilities": []
+        }
+      },
+      "appStoreSources": [
+        {
+          "id": "1496582158",
+          "url": "https://apps.apple.com/us/app/exam-net/id1496582158?uo=4",
+          "retrievedAt": "2026-11-11"
+        }
+      ]
+    }
+  },
+  "appStoreCharts": {
+    "retrievedAt": "2026-11-11",
+    "chart": "top-free",
+    "charts": [
+      {
+        "country": "cn",
+        "genre": "6007",
+        "name": "效率",
+        "url": "https://apps.apple.com/cn/mac/charts/6007?chart=top-free",
+        "ids": [
+          "6683305962",
+          "1443749478",
+          "547166701",
+          "6444289725",
+          "6752689384",
+          "462054704",
+          "462058435",
+          "462062816",
+          "6749267628",
+          "1233593954"
+        ]
+      },
+      {
+        "country": "us",
+        "genre": "6007",
+        "name": "效率",
+        "url": "https://apps.apple.com/us/mac/charts/6007?chart=top-free",
+        "ids": [
+          "462054704",
+          "462058435",
+          "462062816",
+          "985367838",
+          "6748339444",
+          "1474276998",
+          "1509453185",
+          "823766827",
+          "1618466427",
+          "1462114288"
+        ]
+      },
+      {
+        "country": "cn",
+        "genre": "6002",
+        "name": "工具",
+        "url": "https://apps.apple.com/cn/mac/charts/6002?chart=top-free",
+        "ids": [
+          "1640653865",
+          "6443621266",
+          "1519407428",
+          "1450246547",
+          "425424353",
+          "6450939701",
+          "6753906811",
+          "6783797573",
+          "6673908449",
+          "1573599667"
+        ]
+      },
+      {
+        "country": "us",
+        "genre": "6002",
+        "name": "工具",
+        "url": "https://apps.apple.com/us/mac/charts/6002?chart=top-free",
+        "ids": [
+          "905953485",
+          "663592361",
+          "1475387142",
+          "6444276264",
+          "425424353",
+          "1531594277",
+          "6745342698",
+          "1193539993",
+          "937984704",
+          "1537056818"
+        ]
+      },
+      {
+        "country": "cn",
+        "genre": "6000",
+        "name": "商务",
+        "url": "https://apps.apple.com/cn/mac/charts/6000?chart=top-free",
+        "ids": [
+          "1484048379",
+          "1551632588",
+          "1189898970",
+          "1435447041",
+          "551941458",
+          "6444908701",
+          "1295203466",
+          "6753207666",
+          "6469021132",
+          "6449173707"
+        ]
+      },
+      {
+        "country": "us",
+        "genre": "6000",
+        "name": "商务",
+        "url": "https://apps.apple.com/us/mac/charts/6000?chart=top-free",
+        "ids": [
+          "1295203466",
+          "803453959",
+          "490179405",
+          "6469021132",
+          "6717603084",
+          "6757919783",
+          "6449830127",
+          "1085114709",
+          "1189898970",
+          "1435447041"
+        ]
+      },
+      {
+        "country": "cn",
+        "genre": "6008",
+        "name": "摄影与录像",
+        "url": "https://apps.apple.com/cn/mac/charts/6008?chart=top-free",
+        "ids": [
+          "1529999940",
+          "1588231633",
+          "897446215",
+          "1500526240",
+          "1470926410",
+          "571213070",
+          "425264550",
+          "6670396916",
+          "1035547244",
+          "1467163328"
+        ]
+      },
+      {
+        "country": "us",
+        "genre": "6008",
+        "name": "摄影与录像",
+        "url": "https://apps.apple.com/us/mac/charts/6008?chart=top-free",
+        "ids": [
+          "1500855883",
+          "897446215",
+          "1451544217",
+          "571213070",
+          "1631624924",
+          "1638061186",
+          "1335612105",
+          "6444050820",
+          "6714463383",
+          "6742376634"
+        ]
+      },
+      {
+        "country": "cn",
+        "genre": "6027",
+        "name": "图形与设计",
+        "url": "https://apps.apple.com/cn/mac/charts/6027?chart=top-free",
+        "ids": [
+          "1244649277",
+          "1639052102",
+          "6452016140",
+          "1458461001",
+          "6746662575",
+          "1219074514",
+          "951718596",
+          "1526651672",
+          "1447605203",
+          "669289700"
+        ]
+      },
+      {
+        "country": "us",
+        "genre": "6027",
+        "name": "图形与设计",
+        "url": "https://apps.apple.com/us/mac/charts/6027?chart=top-free",
+        "ids": [
+          "6746662575",
+          "6737590363",
+          "669289700",
+          "6466179127",
+          "6763307411",
+          "1533393982",
+          "736473980",
+          "1178074963",
+          "6751310935",
+          "1524540481"
+        ]
+      },
+      {
+        "country": "cn",
+        "genre": "6005",
+        "name": "社交",
+        "url": "https://apps.apple.com/cn/mac/charts/6005?chart=top-free",
+        "ids": [
+          "836500024",
+          "451108668",
+          "747648890",
+          "741292507",
+          "1084346074",
+          "1032287195",
+          "1444595166",
+          "6738899698",
+          "350962117",
+          "789066512"
+        ]
+      },
+      {
+        "country": "us",
+        "genre": "6005",
+        "name": "社交",
+        "url": "https://apps.apple.com/us/mac/charts/6005?chart=top-free",
+        "ids": [
+          "310633997",
+          "747648890",
+          "836500024",
+          "539883307",
+          "6805185685",
+          "6755756815",
+          "6747804954",
+          "1277776968",
+          "400169658",
+          "869223134"
+        ]
+      },
+      {
+        "country": "cn",
+        "genre": "6011",
+        "name": "音乐",
+        "url": "https://apps.apple.com/cn/mac/charts/6011?chart=top-free",
+        "ids": [
+          "944848654",
+          "1605585211",
+          "595615424",
+          "658741592",
+          "450527929",
+          "1119452668",
+          "1615087040",
+          "1259223205",
+          "1488894313",
+          "590338362"
+        ]
+      },
+      {
+        "country": "us",
+        "genre": "6011",
+        "name": "音乐",
+        "url": "https://apps.apple.com/us/mac/charts/6011?chart=top-free",
+        "ids": [
+          "1615087040",
+          "450527929",
+          "6443989711",
+          "6749790210",
+          "933627574",
+          "897118787",
+          "1061963639",
+          "6744922982",
+          "1259223205",
+          "6811565936"
+        ]
+      },
+      {
+        "country": "cn",
+        "genre": "6016",
+        "name": "娱乐",
+        "url": "https://apps.apple.com/cn/mac/charts/6016?chart=top-free",
+        "ids": [
+          "1640407382",
+          "1462725166",
+          "1231336508",
+          "1014945607",
+          "1012296988",
+          "1093486973",
+          "1602848605",
+          "6818483838",
+          "736536022",
+          "886103288"
+        ]
+      },
+      {
+        "country": "us",
+        "genre": "6016",
+        "name": "娱乐",
+        "url": "https://apps.apple.com/us/mac/charts/6016?chart=top-free",
+        "ids": [
+          "545519333",
+          "6471985961",
+          "553245401",
+          "1136220934",
+          "6449092750",
+          "1044549675",
+          "6763884375",
+          "1582358382",
+          "1231336508",
+          "1517062289"
+        ]
+      },
+      {
+        "country": "cn",
+        "genre": "6017",
+        "name": "教育",
+        "url": "https://apps.apple.com/cn/mac/charts/6017?chart=top-free",
+        "ids": [
+          "734383760",
+          "6747382866",
+          "6449164812",
+          "6796287377",
+          "6757921748",
+          "698570469",
+          "1488909953",
+          "1642252516",
+          "1619466489",
+          "961844033"
+        ]
+      },
+      {
+        "country": "us",
+        "genre": "6017",
+        "name": "教育",
+        "url": "https://apps.apple.com/us/mac/charts/6017?chart=top-free",
+        "ids": [
+          "6753711999",
+          "6761327994",
+          "1645016851",
+          "6796287377",
+          "1065550816",
+          "6443925235",
+          "1436703417",
+          "1496833156",
+          "480883488",
+          "1496582158"
+        ]
+      }
+    ]
+  }
+}

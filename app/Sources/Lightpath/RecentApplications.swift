@@ -35,16 +35,16 @@ final class RecentApplications {
         return true
     }
 
-    static func items(applications: [Entry], directories: [PathHistoryEntry], excluding currentPath: String?) -> [SearchItem] {
+    static func items(applications: [Entry], paths: [PathHistoryEntry], excluding currentPath: String?) -> [SearchItem] {
         var candidates: [(SearchItem, TimeInterval)] = applications.compactMap { entry in
             guard entry.path != currentPath, FileManager.default.fileExists(atPath: entry.path) else { return nil }
             return (item(kind: .application, path: entry.path, name: entry.name), entry.activatedAt)
         }
-        candidates += directories.compactMap { entry in
+        candidates += paths.compactMap { entry in
             var directory: ObjCBool = false
-            guard entry.isFolder, FileManager.default.fileExists(atPath: entry.path, isDirectory: &directory),
-                  directory.boolValue else { return nil }
-            return (item(kind: .folder, path: entry.path, name: URL(fileURLWithPath: entry.path).lastPathComponent),
+            guard entry.path != currentPath, FileManager.default.fileExists(atPath: entry.path, isDirectory: &directory),
+                  directory.boolValue == entry.isFolder else { return nil }
+            return (item(kind: entry.isFolder ? .folder : .file, path: entry.path, name: URL(fileURLWithPath: entry.path).lastPathComponent),
                     TimeInterval(entry.lastVisit))
         }
         candidates.sort { $0.1 == $1.1 ? $0.0.target < $1.0.target : $0.1 > $1.1 }

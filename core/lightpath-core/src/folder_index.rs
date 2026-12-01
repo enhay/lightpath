@@ -139,6 +139,10 @@ impl Table {
             _ => rkyv::deserialize::<Snapshot, rkyv::rancor::Error>(self.archived().unwrap()).map_err(error),
         }
     }
+    fn directories(&self) -> HashMap<String, u32> {
+        (0..self.len()).filter(|index| self.node(*index).flags & (DIRECTORY | DELETED) == DIRECTORY)
+            .map(|index| (self.path(index), index as u32)).collect()
+    }
     fn count(&self) -> u64 { (0..self.len()).filter(|index| self.node(*index).flags & DELETED == 0).count() as u64 }
 
     fn load(path: &Path) -> Result<Self, SearchError> {
@@ -169,6 +173,8 @@ struct IndexState {
     config: Option<FolderIndexConfig>,
     files: Arc<FileConfig>,
     table: Option<Arc<Table>>,
+    directories: Option<HashMap<String, u32>>,
+    dirty: bool,
     ready: bool,
     needs_rebuild: bool,
     replaying: bool,
@@ -189,7 +195,7 @@ impl FolderIndex {
         Self {
             directory: Path::new(history_dir).join("index"), generation: Arc::new(AtomicU64::new(0)),
             state: Mutex::new(IndexState { config: None, files: Arc::new(FileConfig::empty()), table: None,
-                ready: false, needs_rebuild: false, replaying: true, entry_count: 0 }), writer: Mutex::new(()),
+                directories: None, dirty: false, ready: false, needs_rebuild: false, replaying: true, entry_count: 0 }), writer: Mutex::new(()),
         }
     }
     pub fn generation(&self) -> u64 { self.generation.load(Ordering::Acquire) }
@@ -207,6 +213,8 @@ impl FolderIndex {
         if state.files.index_fingerprint != files.index_fingerprint {
             self.generation.fetch_add(1, Ordering::AcqRel);
             state.table = None;
+            state.directories = None;
+            state.dirty = false;
             state.ready = false;
             state.entry_count = 0;
             state.needs_rebuild = state.config.as_ref().is_some_and(|config| config.enabled);
@@ -232,8 +240,12 @@ impl FolderIndex {
         let generation;
         {
             let mut state = self.state.lock().expect("index state");
+            if state.config.as_ref().is_some_and(|previous| config_key(previous, &state.files) == key) {
+                state.files = files;
+                return Ok(self.status_locked(&state));
+            }
             generation = self.generation.fetch_add(1, Ordering::AcqRel) + 1;
-            *state = IndexState { config: Some(config.clone()), files, table: None, ready: false,
+            *state = IndexState { config: Some(config.clone()), files, table: None, directories: None, dirty: false, ready: false,
                 needs_rebuild: config.enabled, replaying: true, entry_count: 0 };
         }
         if !config.enabled { return Ok(self.status()); }
@@ -260,7 +272,9 @@ impl FolderIndex {
             self.scan(&root.path, ROOT, &config, &files, generation, &mut snapshot, &mut directories)?;
             if !self.current(generation) { return Ok(self.status()); }
         }
-        self.publish(snapshot, generation, true)
+        self.publish(snapshot, directories, generation, true)?;
+        self.flush_locked(generation)?;
+        Ok(self.status())
     }
 
     fn inputs(&self, generation: u64) -> Option<(FolderIndexConfig, Arc<FileConfig>, Option<Arc<Table>>)> {
@@ -336,12 +350,8 @@ impl FolderIndex {
         }
         // A missing parent means a coalesced creation event did not name each
         // intermediate directory. Rescan the nearest indexed ancestor instead.
-        let mut directories = HashMap::new();
-        for index in 0..table.len() {
-            if index % 256 == 0 && !self.current(generation) { return Ok(self.status()); }
-            let node = table.node(index);
-            if node.flags & (DIRECTORY | DELETED) == DIRECTORY { directories.insert(table.path(index), index as u32); }
-        }
+        let cached = self.state.lock().expect("index state").directories.take();
+        let mut directories = cached.unwrap_or_else(|| table.directories());
         for path in &mut minimal {
             if config.roots.iter().any(|root| root.path == *path) { continue; }
             while let Some(parent) = Path::new(path).parent().and_then(|parent| parent.to_str()) {
@@ -358,17 +368,27 @@ impl FolderIndex {
         let minimal = roots;
         let mut snapshot = table.owned()?;
         snapshot.event_id = checkpoint;
-        let mut deleted = HashSet::new();
+        let mut targets: HashMap<u32, HashSet<&str>> = HashMap::new();
+        for path in &minimal {
+            // A configured root may also be indexed below another configured root.
+            // Match both representations, just as the full-path comparison did.
+            targets.entry(ROOT).or_default().insert(path);
+            if let Some(parent) = Path::new(path).parent().and_then(|parent| parent.to_str()).and_then(|parent| directories.get(parent)) {
+                if let Some(name) = Path::new(path).file_name().and_then(|name| name.to_str()) {
+                    targets.entry(*parent).or_default().insert(name);
+                }
+            }
+        }
         for index in 0..table.len() {
             if index % 256 == 0 && !self.current(generation) { return Ok(self.status()); }
             let node = table.node(index);
             if node.flags & DELETED != 0 { continue; }
-            if deleted.contains(&node.parent) || minimal.iter().any(|path| table.path(index) == *path) {
+            if (node.parent != ROOT && snapshot.nodes[node.parent as usize].flags & DELETED != 0)
+                || targets.get(&node.parent).is_some_and(|names| names.contains(table.name(&node))) {
                 snapshot.nodes[index].flags |= DELETED;
-                deleted.insert(index as u32);
             }
         }
-        directories.retain(|_, id| !deleted.contains(id));
+        directories.retain(|_, id| snapshot.nodes[*id as usize].flags & DELETED == 0);
         for path in &minimal {
             if !self.current(generation) { return Ok(self.status()); }
             if !allowed_event_path(path, &config, &files, &own_directory) { continue; }
@@ -380,32 +400,66 @@ impl FolderIndex {
         // the table has been removed so rename-heavy directories stay bounded.
         if snapshot.nodes.iter().filter(|node| node.flags & DELETED != 0).count() > snapshot.nodes.len() / 4 {
             snapshot.compact()?;
+            let compacted = Table::Owned(snapshot);
+            directories = compacted.directories();
+            let Table::Owned(snapshot) = compacted else { unreachable!() };
+            return self.publish(snapshot, directories, generation, replaying);
         }
-        self.publish(snapshot, generation, replaying)
+        self.publish(snapshot, directories, generation, replaying)
     }
 
-    fn publish(&self, snapshot: Snapshot, generation: u64, replaying: bool) -> Result<FolderIndexStatus, SearchError> {
-        if !self.current(generation) { return Ok(self.status()); }
+    fn publish(&self, snapshot: Snapshot, directories: HashMap<String, u32>, generation: u64, replaying: bool) -> Result<FolderIndexStatus, SearchError> {
         let count = snapshot.nodes.iter().filter(|node| node.flags & DELETED == 0).count() as u64;
-        let bytes = rkyv::to_bytes::<rkyv::rancor::Error>(&snapshot).map_err(error)?;
-        if !self.current(generation) { return Ok(self.status()); }
+        let mut state = self.state.lock().expect("index state");
+        if !self.current(generation) { return Ok(self.status_locked(&state)); }
+        state.table = Some(Arc::new(Table::Owned(snapshot)));
+        state.directories = Some(directories);
+        state.dirty = true;
+        state.entry_count = count; state.ready = true; state.needs_rebuild = false; state.replaying = replaying;
+        Ok(self.status_locked(&state))
+    }
+
+    pub fn flush(&self, generation: u64, wait_for_writer: bool) -> Result<bool, SearchError> {
+        let _writer = if wait_for_writer { self.writer.lock().expect("index writer") } else {
+            match self.writer.try_lock() {
+                Ok(writer) => writer,
+                Err(std::sync::TryLockError::WouldBlock) => return Ok(false),
+                Err(std::sync::TryLockError::Poisoned(_)) => panic!("index writer poisoned"),
+            }
+        };
+        self.flush_locked(generation)
+    }
+
+    fn flush_locked(&self, generation: u64) -> Result<bool, SearchError> {
+        let table = {
+            let state = self.state.lock().expect("index state");
+            if !self.current(generation) || !state.dirty { return Ok(true); }
+            state.table.clone().expect("dirty index table")
+        };
+        // Only publish creates dirty tables, and it always owns the snapshot.
+        // Serialize its checkpoint together with its records, never status alone.
+        let Table::Owned(snapshot) = table.as_ref() else { unreachable!("dirty mapped index") };
+        let bytes = rkyv::to_bytes::<rkyv::rancor::Error>(snapshot).map_err(error)?;
+        if !self.current(generation) { return Ok(true); }
         std::fs::create_dir_all(&self.directory).map_err(error)?;
         let temporary = self.directory.join(format!("snapshot-{generation}.pending"));
         let mut file = OpenOptions::new().create(true).truncate(true).write(true).mode(0o600).open(&temporary).map_err(error)?;
         file.write_all(&bytes).map_err(error)?;
         file.sync_all().map_err(error)?;
         drop(file);
-        let mut state = self.state.lock().expect("index state");
-        if !self.current(generation) {
-            drop(state);
-            std::fs::remove_file(temporary).map_err(error)?;
-            return Ok(self.status());
+        {
+            let state = self.state.lock().expect("index state");
+            if !self.current(generation) {
+                drop(state);
+                std::fs::remove_file(temporary).map_err(error)?;
+                return Ok(true);
+            }
+            std::fs::rename(&temporary, self.directory.join("snapshot.rkyv")).map_err(error)?;
         }
-        std::fs::rename(&temporary, self.directory.join("snapshot.rkyv")).map_err(error)?;
         File::open(&self.directory).and_then(|directory| directory.sync_all()).map_err(error)?;
-        state.table = Some(Arc::new(Table::Owned(snapshot)));
-        state.entry_count = count; state.ready = true; state.needs_rebuild = false; state.replaying = replaying;
-        Ok(self.status_locked(&state))
+        let mut state = self.state.lock().expect("index state");
+        if self.current(generation) { state.dirty = false; }
+        Ok(true)
     }
 
     /// File search windows page through all matches. Other contexts retain the best
@@ -424,6 +478,8 @@ impl FolderIndex {
             return (generation, Vec::new());
         }
         let required = query.filename_words.iter().fold(0, |mask, word| mask | letter_mask(word));
+        let criteria = options.and_then(|options| options.criteria.as_ref());
+        if criteria.is_some_and(|criteria| !criteria.has_index_anchor() && criteria.needs_metadata()) { return (generation, Vec::new()); }
         let hide_low = options.is_some_and(|options| !options.include_uncommon);
         let modified_since = options.and_then(|options| options.modified_within_days)
             .map(|days| now.saturating_sub(i64::from(days) * 86400));
@@ -440,9 +496,19 @@ impl FolderIndex {
                 let stored_name = table.name(&node);
                 let name = if node.parent == ROOT { Path::new(stored_name).file_name().and_then(|name| name.to_str()).unwrap_or(stored_name) } else { stored_name };
                 let Some(filename) = matcher.matched(name) else { continue; };
+                let filename = if let Some(criteria) = criteria {
+                    let Some(filename) = criteria.filename_match(name) else { continue; };
+                    filename
+                } else { filename };
                 let matched = IndexedMatch { filename, hidden: node.flags & HIDDEN != 0 };
-                let candidate = empty_candidate(table.path(index), name.to_owned(), node.flags & DIRECTORY != 0, modified_at);
+                let mut candidate = empty_candidate(table.path(index), name.to_owned(), node.flags & DIRECTORY != 0, modified_at);
+                if criteria.is_some_and(|criteria| !criteria.accepts_base(&candidate)) { continue; }
+                let hide_low = hide_low && !criteria.is_some_and(|criteria| files.explicitly_includes_uncommon(&candidate, criteria));
                 let Some(file_match) = files.matched_indexed(&candidate, query, now, hide_low, &matched) else { continue; };
+                if let Some(criteria) = criteria {
+                    crate::file_metadata::enrich(&mut candidate, criteria);
+                    if !criteria.accepts(&candidate) { continue; }
+                }
                 if history.contains(&candidate.path) { kept.push((candidate, matched)); }
                 else { ranked.push((candidate, matched, (!file_match.low, file_match.match_score, file_match.engine_score))); }
             }
@@ -604,7 +670,7 @@ fn config_key(config: &FolderIndexConfig, files: &FileConfig) -> String {
 }
 
 fn empty_candidate(path: String, name: String, is_folder: bool, modified_at: Option<i64>) -> Candidate {
-    Candidate { path, name, is_folder, content_types: Vec::new(), modified_at, last_used_at: None, use_count: 0 }
+    Candidate { path, name, is_folder, content_types: Vec::new(), modified_at, last_used_at: None, use_count: 0 , ..Default::default() }
 }
 
 fn allowed_event_path(path: &str, config: &FolderIndexConfig, files: &FileConfig, own_directory: &str) -> bool {

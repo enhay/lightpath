@@ -1,0 +1,2 @@
+"CFBundleDisplayName" = "輕徑";
+"NSAppleEventsUsageDescription" = "輕徑需要讀取 Finder 的資料夾並切換檔案位置；關機和重新啟動命令需要控制 System Events。";
