@@ -22,7 +22,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let applicationIndex = ApplicationIndex()
     private lazy var itemExecutor = ItemExecutor(
         configuration: configuration,
-        onOpenSettings: { [weak self] in self?.openSettings() },
+        onOpenSettings: { [weak self] page in self?.showSettings(page: page) },
         onRebuildIndex: { [weak self] in
             guard let index = self?.folderIndex else {
                 throw NSError(domain: "Lightpath", code: 1, userInfo: [NSLocalizedDescriptionKey: L10n.text("文件索引未就绪")])
@@ -98,6 +98,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             guard let self else { return false }
             return self.windows.handleEscape() || (self.dialogs?.handleEscape() ?? false) || (self.finder?.handleEscape() ?? false)
         }
+        ShortcutRecording.onChange = { [weak self] active in
+            self?.eventMonitor.isSuspended = active
+        }
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         refreshPermissions()
         let menu = NSMenu()
@@ -126,6 +129,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        ShortcutRecording.onChange = nil
         permissionTimer?.invalidate()
         configurationObserver?.cancel()
         settingsObserver?.cancel()
@@ -271,13 +275,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func quit() { NSApp.terminate(nil) }
 
     @objc private func openSettings() {
+        showSettings(page: nil)
+    }
+
+    private func showSettings(page: SettingsPage?) {
         _ = windows.dismissLauncher()
-        settingsWindow.show(configuration: configuration, index: folderIndex)
+        settingsWindow.show(configuration: configuration, index: folderIndex, page: page)
     }
 
     private func showFeatureSettings() {
-        _ = windows.dismissLauncher()
-        settingsWindow.show(configuration: configuration, index: folderIndex, page: .feature)
+        showSettings(page: .feature)
     }
 
     private func executionContext() async -> ExecutionContext {

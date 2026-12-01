@@ -320,7 +320,7 @@ final class LauncherFileResultsModel: ObservableObject {
     }
     func resultDecoration(for item: SearchItem) -> SearchResultDecoration? { searchSession?.decoration(for: item) }
 
-    func openSettings() { executor.openSettings() }
+    func openSettings(page: SettingsPage? = nil) { executor.openSettings(page: page) }
     func availableActions(for targets: [SearchItem]? = nil) -> [CommandDefinition] { executor.availableActions(for: targets ?? selectedItems) }
 
     func open(_ index: Int) {

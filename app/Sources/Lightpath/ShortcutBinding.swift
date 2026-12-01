@@ -38,6 +38,19 @@ struct ShortcutBinding: Equatable, Sendable {
             || parse(text)?.isSuitableForLauncher == true
     }
 
+    /// Convert a captured macOS key event into the canonical config representation accepted by `parse(_:)`.
+    static func configString(keyCode: UInt16, modifierFlags: NSEvent.ModifierFlags) -> String? {
+        guard let key = canonicalKeyNames[keyCode] else { return nil }
+        let flags = modifierFlags.intersection([.control, .option, .shift, .command])
+        var parts: [String] = []
+        if flags.contains(.control) { parts.append("ctrl") }
+        if flags.contains(.option) { parts.append("option") }
+        if flags.contains(.shift) { parts.append("shift") }
+        if flags.contains(.command) { parts.append("cmd") }
+        parts.append(key)
+        return parts.joined(separator: "+")
+    }
+
     /// Display the parsed binding, so aliases and modifier order have one presentation.
     static func displayName(_ text: String) -> String {
         if text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "doublecommand" {
@@ -52,9 +65,7 @@ struct ShortcutBinding: Equatable, Sendable {
             49: "Space", 36: "↩", 76: "⌅", 48: "⇥", 53: "⎋", 51: "⌫", 117: "⌦",
             123: "←", 124: "→", 125: "↓", 126: "↑", 115: "↖", 119: "↘", 116: "⇞", 121: "⇟"
         ]
-        let key = specialKeys[binding.keyCode] ?? keys.first {
-            $0.value == binding.keyCode && ($0.key.count == 1 || $0.key.hasPrefix("f") && Int($0.key.dropFirst()) != nil)
-        }!.key.uppercased()
+        let key = specialKeys[binding.keyCode] ?? canonicalKeyNames[binding.keyCode]?.uppercased() ?? ""
         return modifiers + (key == "Space" && !modifiers.isEmpty ? " " : "") + key
     }
 
@@ -69,6 +80,34 @@ struct ShortcutBinding: Equatable, Sendable {
     }
 
     private static let functionKeys = Set<UInt16>([122, 120, 99, 118, 96, 97, 98, 100, 101, 109, 103, 111, 105, 107, 113, 106, 64, 79, 80, 90])
+
+    private static let canonicalKeyNames: [UInt16: String] = {
+        var result: [UInt16: String] = [
+            0: "a", 1: "s", 2: "d", 3: "f", 4: "h", 5: "g", 6: "z", 7: "x", 8: "c", 9: "v",
+            11: "b", 12: "q", 13: "w", 14: "e", 15: "r", 16: "y", 17: "t",
+            18: "1", 19: "2", 20: "3", 21: "4", 22: "6", 23: "5", 24: "=", 25: "9", 26: "7",
+            27: "-", 28: "8", 29: "0", 30: "]", 31: "o", 32: "u", 33: "[", 34: "i", 35: "p",
+            37: "l", 38: "j", 39: "'", 40: "k", 41: ";", 42: "\\", 43: ",", 44: "/", 45: "n", 46: "m", 47: ".", 50: "`",
+            UInt16(kVK_Space): "space",
+            UInt16(kVK_Return): "return",
+            UInt16(kVK_ANSI_KeypadEnter): "keypadenter",
+            UInt16(kVK_Tab): "tab",
+            UInt16(kVK_Escape): "escape",
+            UInt16(kVK_Delete): "backspace",
+            UInt16(kVK_ForwardDelete): "forwarddelete",
+            UInt16(kVK_LeftArrow): "left",
+            UInt16(kVK_RightArrow): "right",
+            UInt16(kVK_UpArrow): "up",
+            UInt16(kVK_DownArrow): "down",
+            UInt16(kVK_Home): "home",
+            UInt16(kVK_End): "end",
+            UInt16(kVK_PageUp): "pageup",
+            UInt16(kVK_PageDown): "pagedown"
+        ]
+        let codes: [UInt16] = [122, 120, 99, 118, 96, 97, 98, 100, 101, 109, 103, 111, 105, 107, 113, 106, 64, 79, 80, 90]
+        for (index, code) in codes.enumerated() { result[code] = "f\(index + 1)" }
+        return result
+    }()
 
     private static let keys: [String: UInt16] = {
         var result: [String: UInt16] = [
@@ -94,4 +133,28 @@ struct ShortcutBinding: Equatable, Sendable {
         for (index, code) in codes.enumerated() { result["f\(index + 1)"] = code }
         return result
     }()
+}
+
+/// Suspends global shortcut interception while any shortcut recorder in Settings is capturing input.
+@MainActor
+enum ShortcutRecording {
+    private static var active: (token: UUID, interrupt: () -> Void)?
+    static var onChange: ((Bool) -> Void)?
+    static var isActive: Bool { active != nil }
+
+    static func begin(_ token: UUID, onInterrupt: @escaping () -> Void) {
+        let wasActive = active != nil
+        if let current = active, current.token != token {
+            active = nil
+            current.interrupt()
+        }
+        active = (token, onInterrupt)
+        if !wasActive { onChange?(true) }
+    }
+
+    static func end(_ token: UUID) {
+        guard active?.token == token else { return }
+        active = nil
+        onChange?(false)
+    }
 }

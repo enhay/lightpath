@@ -16,6 +16,14 @@ final class GlobalEventMonitor {
     var dialogInterceptor: ((CGEventType, CGEvent) -> Bool)?
     var onDoubleCommand: (() -> Void)?
     var onEscape: (() -> Bool)?
+    var isSuspended = false {
+        didSet {
+            if isSuspended {
+                heldLauncherKey = nil
+                resetGesture()
+            }
+        }
+    }
     private let focusTracker: FocusTracker
     private var tap: CFMachPort?
     private var source: CFRunLoopSource?
@@ -98,6 +106,11 @@ final class GlobalEventMonitor {
     private func handle(_ type: CGEventType, _ event: CGEvent) -> Bool {
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
             if let tap { CGEvent.tapEnable(tap: tap, enable: true) }
+            heldLauncherKey = nil
+            resetGesture()
+            return true
+        }
+        if isSuspended {
             heldLauncherKey = nil
             resetGesture()
             return true
