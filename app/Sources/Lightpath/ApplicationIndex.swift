@@ -74,16 +74,27 @@ final class ApplicationIndex {
     nonisolated private static func scan(_ roots: [URL]) -> [IndexedApplication] {
         let manager = FileManager.default
         var applications: [String: IndexedApplication] = [:]
+        let systemAppLinks = URL(fileURLWithPath: "/Applications", isDirectory: true)
+        let cryptexApps = URL(fileURLWithPath: "/System/Cryptexes/App/System/Applications", isDirectory: true).resolvingSymlinksInPath()
         func visit(_ directory: URL, depth: Int) {
+            let includesSystemLinks = directory == systemAppLinks
+            let keys: Set<URLResourceKey> = [.isDirectoryKey, .isPackageKey, .isHiddenKey, .isSymbolicLinkKey]
             let entries: [URL]
             do {
-                entries = try manager.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.isDirectoryKey, .isPackageKey], options: [.skipsHiddenFiles])
+                entries = try manager.contentsOfDirectory(at: directory, includingPropertiesForKeys: Array(keys), options: includesSystemLinks ? [] : [.skipsHiddenFiles])
             } catch {
                 if manager.fileExists(atPath: directory.path) { NSLog(L10n.text("LessFinder: 无法扫描应用目录 %@：%@"), directory.path, error.localizedDescription) }
                 return
             }
             for entry in entries {
-                if entry.pathExtension.lowercased() == "app" {
+                guard let values = try? entry.resourceValues(forKeys: keys) else { continue }
+                let isApplication = entry.pathExtension.lowercased() == "app"
+                if values.isHidden == true {
+                    // macOS exposes Cryptex apps such as Safari through hidden links in /Applications.
+                    guard includesSystemLinks, isApplication, values.isSymbolicLink == true,
+                          entry.resolvingSymlinksInPath().deletingLastPathComponent().path == cryptexApps.path else { continue }
+                }
+                if isApplication {
                     guard let bundle = Bundle(url: entry), bundle.executableURL != nil else { continue }
                     let path = entry.standardizedFileURL.path
                     let filename = entry.deletingPathExtension().lastPathComponent
@@ -92,9 +103,7 @@ final class ApplicationIndex {
                     applications[path] = IndexedApplication(path: path, name: name, alternateName: filename,
                                                             bundleID: bundle.bundleIdentifier,
                                                             searchTerms: ApplicationCatalog.bundled.searchTerms(for: bundle.bundleIdentifier))
-                } else if depth == 0,
-                          let values = try? entry.resourceValues(forKeys: [.isDirectoryKey, .isPackageKey]),
-                          values.isDirectory == true, values.isPackage != true {
+                } else if depth == 0, values.isDirectory == true, values.isPackage != true {
                     visit(entry, depth: 1)
                 }
             }
