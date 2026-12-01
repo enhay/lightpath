@@ -2,7 +2,7 @@
 
 轻径是 Mac 上的文件搜索和应用启动工具。双击 ⌘，用名称或拼音找到文件和应用。上传附件或保存文稿时，也能直接跳到 Finder 里已经打开的文件夹。
 
-[下载 Mac 版（DMG）](https://github.com/enhay/lightpath/releases/download/v0.1.1/LessFinder-0.1.1-arm64.dmg) · [所有版本与 ZIP 下载](https://github.com/enhay/lightpath/releases)
+[下载 Mac 版（DMG）](https://github.com/enhay/lightpath/releases/download/v0.1.2/LessFinder-0.1.2-arm64.dmg) · [所有版本与 ZIP 下载](https://github.com/enhay/lightpath/releases)
 
 适用于 macOS 26 及以上的 Apple 芯片 Mac，支持简体中文、繁体中文和英文。下载版已通过 Apple 公证。
 
