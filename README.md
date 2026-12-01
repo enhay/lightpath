@@ -26,4 +26,4 @@
 
 ## 开源与反馈
 
-轻径的核心功能采用 [MIT 许可证](LICENSE) 开源，AI 搜索由官方安装包提供。[源码构建指南](docs/runbooks/local-signing.md) · [反馈问题](https://github.com/enhay/lightpath/issues)
+轻径的核心功能采用 [MIT 许可证](LICENSE) 开源，AI 搜索由官方安装包提供。[源码构建指南](docs/runbooks/local-signing.md) · [源码与官方安装包的发布方式](docs/runbooks/releasing-lightpath.md#源码分支与安装包) · [反馈问题](https://github.com/enhay/lightpath/issues)
