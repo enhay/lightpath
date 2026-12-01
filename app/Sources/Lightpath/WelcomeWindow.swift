@@ -1,164 +1,215 @@
 import AppKit
-import Combine
 import SwiftUI
 
+private final class GuidePanel: NSPanel {
+    override var canBecomeKey: Bool { false }
+    override var canBecomeMain: Bool { false }
+}
+
+/// The guide observes the real launcher and Finder. Only its own save panel is controlled here.
 @MainActor
 final class WelcomeWindow {
-    private var window: NSWindow?
-    private var appearanceObserver: AnyCancellable?
+    private enum Scene { case launcher, finder, parentMenu, save, finished, failed }
+    private var scene: Scene = .launcher
+    private var panel: NSPanel?
+    private var savePanel: NSSavePanel?
+    private weak var launcherModel: LauncherModel?
+    private var practice: URL?
+    private var lastHint: GuideHint?
+    private var failure = ""
+    private var destination: URL?
+    private var refresh: (() -> Void)?
+    var isVisible: Bool { panel != nil }
 
-    var isVisible: Bool { window?.isVisible == true }
+    func start(model: LauncherModel, refresh: @escaping () -> Void) {
+        stop()
+        launcherModel = model
+        self.refresh = refresh
+        let window = GuidePanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
+                             backing: .buffered, defer: false)
+        window.level = .floating
+        window.hidesOnDeactivate = false
+        window.worksWhenModal = true
+        window.isOpaque = false
+        window.backgroundColor = .clear
+        window.hasShadow = true
+        window.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
+        panel = window
+        failure = ""
+        scene = .launcher
+        let folder = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
+            .appendingPathComponent("LessFinder", isDirectory: true)
+            .appendingPathComponent(L10n.text("轻径练习"), isDirectory: true)
+        do {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            practice = folder
+            model.practiceFolder = folder
+        } catch {
+            failure = error.localizedDescription
+            scene = .failed
+        }
+        refresh()
+    }
 
-    func show(configuration: ConfigurationStore, permissions: PermissionState,
-              openLauncher: @escaping () -> Void, openFileSearch: @escaping () -> Void,
-              openFeatureSettings: @escaping () -> Void) {
-        if window == nil {
-            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 680, height: 520),
-                                  styleMask: [.titled, .closable, .miniaturizable, .resizable],
-                                  backing: .buffered, defer: false)
-            window.title = L10n.text("使用指南")
-            window.minSize = NSSize(width: 600, height: 460)
-            window.isReleasedWhenClosed = false
-            window.backgroundColor = ThemeToken.standaloneBackground.nsColor
-            window.contentView = NSHostingView(rootView: WelcomeContent(
-                configuration: configuration, permissions: permissions,
-                openLauncher: { [weak window] in window?.orderOut(nil); openLauncher() },
-                openFileSearch: { [weak window] in window?.orderOut(nil); openFileSearch() },
-                openFeatureSettings: { [weak window] in window?.orderOut(nil); openFeatureSettings() },
-                close: { [weak window] in window?.close() }))
-            window.center()
-            self.window = window
-            appearanceObserver = configuration.$value.sink { [weak window] value in
-                window?.appearance = (AppTheme(rawValue: value.general.theme) ?? .light).appearance
+    func stop() {
+        destination = nil
+        let save = savePanel
+        savePanel = nil
+        save?.cancel(nil)
+        panel?.orderOut(nil)
+        panel = nil
+        refresh = nil
+        lastHint = nil
+        practice = nil
+        if let model = launcherModel, model.practiceFolder != nil {
+            model.practiceFolder = nil
+            model.refreshResults()
+        }
+    }
+
+    func openedFolder(_ path: String) {
+        guard scene == .launcher, path == practice?.path else { return }
+        scene = .finder
+        launcherModel?.practiceFolder = nil
+        refresh?()
+    }
+
+    func finderMenu(folder: String?, open: Bool) {
+        guard let practice, let folder, scene == .finder || scene == .parentMenu,
+              URL(fileURLWithPath: folder).resolvingSymlinksInPath().path == practice.path else { return }
+        scene = open ? .parentMenu : .finder
+        refresh?()
+    }
+
+    func navigated(from origin: String?, to path: String) {
+        guard let practice, let origin, scene == .finder || scene == .parentMenu,
+              URL(fileURLWithPath: origin).resolvingSymlinksInPath().path == practice.path,
+              URL(fileURLWithPath: path).resolvingSymlinksInPath().path == practice.deletingLastPathComponent().path else { return }
+        destination = URL(fileURLWithPath: path, isDirectory: true)
+        scene = .save
+        let save = NSSavePanel()
+        savePanel = save
+        save.title = L10n.text("轻径练习")
+        save.nameFieldStringValue = L10n.text("轻径练习") + ".txt"
+        save.directoryURL = FileManager.default.homeDirectoryForCurrentUser
+        NSApp.activate(ignoringOtherApps: true)
+        save.begin { [weak self, weak save] _ in
+            guard let self, let save, self.savePanel === save else { return }
+            self.stop()
+        }
+        refresh?()
+    }
+
+    func intercept(_ type: CGEventType, event: CGEvent) -> Bool {
+        // The system save service can own key focus while our keyWindow is nil.
+        guard scene == .save, type == .keyDown, event.getIntegerValueField(.keyboardEventKeycode) == 5,
+              event.flags.intersection([.maskCommand, .maskControl, .maskAlternate, .maskShift, .maskSecondaryFn]) == .maskCommand,
+              let save = savePanel, save.isVisible, let destination,
+              NSWorkspace.shared.frontmostApplication?.processIdentifier == getpid(),
+              NSApp.keyWindow == nil || NSApp.keyWindow === save else { return false }
+        DispatchQueue.main.async { [weak self, weak save] in
+            guard let self, let save, self.scene == .save, self.savePanel === save else { return }
+            // Finder verified this exact folder after the parent-menu action.
+            save.directoryURL = destination
+            if save.directoryURL?.resolvingSymlinksInPath().path == destination.resolvingSymlinksInPath().path {
+                self.scene = .finished
+                self.failure = ""
+            } else {
+                self.failure = L10n.text("按 ⌘G 再试一次")
+            }
+            self.refresh?()
+        }
+        return true
+    }
+
+    func update(configuration: ConfigurationStore, permissions: PermissionState,
+                statusAnchor: NSRect?, launcher: NSWindow?, finderBounds: CGRect?) {
+        guard let panel else { return }
+        var anchor = statusAnchor
+        var authorize = false
+        let message: String
+        if scene == .failed { message = failure }
+        else if !permissions.accessibility || !permissions.eventTapRunning {
+            message = permissions.accessibility ? L10n.text("快捷键暂不可用，请在系统设置中重新开启 LessFinder 的辅助功能权限。") : L10n.text("开启辅助功能，开始快捷键练习")
+            authorize = true
+        } else {
+            switch scene {
+            case .launcher:
+                if let launcher, launcher.isVisible {
+                    message = L10n.text("输入「%1$@」，按回车打开文件夹", practice?.lastPathComponent ?? "")
+                    anchor = launcher.frame
+                } else {
+                    message = L10n.text("%1$@，呼出启动器", ShortcutBinding.displayName(configuration.value.hotkeys.launcher))
+                }
+            case .finder, .parentMenu:
+                let options = configuration.value.applications["com.apple.finder"] ?? AppIntegrationConfiguration()
+                if scene == .parentMenu {
+                    message = L10n.text("选择「返回上级」")
+                } else if !options.enabled || !options.doubleClickBlank {
+                    message = L10n.text("在设置中开启 Finder 集成与双击空白处菜单")
+                } else {
+                    message = L10n.text("双击 Finder 文件列表的空白处")
+                }
+                if let bounds = finderBounds, let top = NSScreen.screens.first?.frame.maxY {
+                    anchor = NSRect(x: bounds.minX, y: top - bounds.maxY, width: bounds.width, height: bounds.height)
+                }
+            case .save:
+                anchor = savePanel?.frame
+                message = failure.isEmpty ? L10n.text("按 ⌘G，跳到「%1$@」", destination?.lastPathComponent ?? "") : failure
+            case .finished:
+                anchor = savePanel?.frame
+                message = L10n.text("已跳到 Finder 目录，练习完成")
+            case .failed: message = failure
             }
         }
-        NSApp.activate(ignoringOtherApps: true)
-        window?.makeKeyAndOrderFront(nil)
+
+        let hint = GuideHint(message: message, authorize: authorize)
+        panel.appearance = configuration.themeAppearance
+        if hint != lastHint {
+            let view = NSHostingView(rootView: GuideCard(hint: hint, dismiss: { [weak self] in self?.stop() }))
+            panel.contentView = view
+            panel.setContentSize(view.fittingSize)
+            lastHint = hint
+        }
+        let screen = anchor.flatMap { rect in NSScreen.screens.first { $0.frame.intersects(rect) } } ?? NSScreen.main
+        guard let area = screen?.visibleFrame else { return }
+        let target = anchor ?? NSRect(x: area.midX, y: area.maxY, width: 1, height: 1)
+        let size = panel.frame.size
+        let below = target.minY - size.height - 8
+        let above = target.maxY + 8
+        let nextToInput = scene == .launcher && launcher?.isVisible == true && !authorize
+        let y = nextToInput && above + size.height <= area.maxY ? above :
+            (below >= area.minY ? below : min(above, area.maxY - size.height))
+        let x = min(max(area.minX, target.midX - size.width / 2), area.maxX - size.width)
+        panel.setFrameOrigin(NSPoint(x: x, y: max(area.minY, y)))
+        if !panel.isVisible { panel.orderFrontRegardless() }
     }
 }
 
-private struct WelcomeContent: View {
-    @ObservedObject var configuration: ConfigurationStore
-    @ObservedObject var permissions: PermissionState
-    let openLauncher: () -> Void
-    let openFileSearch: () -> Void
-    let openFeatureSettings: () -> Void
-    let close: () -> Void
+private struct GuideHint: Equatable {
+    let message: String
+    let authorize: Bool
+}
 
-    private var launcherReady: Bool { permissions.accessibility && permissions.eventTapRunning }
-    @State private var step = 0
-    private var stepCount: Int { SearchFeatures.current == nil ? 4 : 5 }
-    private var hotkey: String { ShortcutBinding.displayName(configuration.value.hotkeys.launcher) }
+private struct GuideCard: View {
+    let hint: GuideHint
+    let dismiss: () -> Void
 
     var body: some View {
-        VStack(spacing: 0) {
-            VStack(alignment: .leading, spacing: 8) {
-                Text(L10n.text("第 %1$@ 步，共 %2$@ 步", String(step + 1), String(stepCount)))
-                    .font(.callout).foregroundStyle(.secondary)
-                ProgressView(value: Double(step + 1), total: Double(stepCount))
-                    .accessibilityLabel(L10n.text("使用指南"))
-            }.padding(.horizontal, 28).padding(.top, 20)
-            ScrollView {
-                VStack(alignment: .leading, spacing: 22) {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text(L10n.text("欢迎使用轻径")).font(.largeTitle.weight(.semibold))
-                        Text(L10n.text("快速找到，轻松直达。"))
-                            .font(.title3).foregroundStyle(.secondary)
-                    }
-
-                    if step == 0 {
-                        GroupBox {
-                            VStack(alignment: .leading, spacing: 10) {
-                                Text(L10n.text("开启后，即可使用全局快捷键和窗口跳转。"))
-                                HStack {
-                                    Label(launcherReady ? L10n.text("已就绪") : L10n.text("需要授权"),
-                                          systemImage: launcherReady ? "checkmark.circle.fill" : "lock")
-                                    Spacer()
-                                    Button(L10n.text("打开辅助功能设置…")) { PermissionWindow.requestAccessibility() }
-                                        .disabled(launcherReady)
-                                }
-                                if permissions.accessibility && !permissions.eventTapRunning {
-                                    Text(L10n.text("快捷键暂不可用，请在系统设置中重新开启 LessFinder 的辅助功能权限。"))
-                                        .font(.callout).foregroundStyle(.secondary)
-                                }
-                                if !permissions.accessibility {
-                                    Text(L10n.text("在系统设置中开启 LessFinder。若未列出，点击 +，从应用程序中添加。"))
-                                        .font(.callout).foregroundStyle(.secondary)
-                                }
-                            }.frame(maxWidth: .infinity, alignment: .leading).padding(8)
-                        } label: {
-                            Label(L10n.text("允许辅助功能"), systemImage: "hand.raised")
-                        }
-
-                        DisclosureGroup(L10n.text("其他 Mac 权限按需开启")) {
-                            VStack(alignment: .leading, spacing: 10) {
-                                Text(L10n.text("自动化 → Finder：使用 Finder 集成时，按系统提示允许访问。"))
-                                Text(L10n.text("完全磁盘访问：在设置中开启增强索引后，按提示授权。"))
-                            }.font(.callout).foregroundStyle(.secondary).padding(.top, 8)
-                        }
-                    }
-
-                    if step == 1 {
-                        GroupBox {
-                            VStack(alignment: .leading, spacing: 10) {
-                                Text(L10n.text("%1$@ 呼出，输入名称、拼音或首字母，按回车打开。", hotkey))
-                                Text(L10n.text("留空可直接选择最近访问的文件、目录和 App。"))
-                                    .foregroundStyle(.secondary)
-                                HStack {
-                                    Button(L10n.openLauncher, action: openLauncher).disabled(!launcherReady)
-                                    Button(L10n.openFileSearch, action: openFileSearch)
-                                }
-                            }.frame(maxWidth: .infinity, alignment: .leading).padding(8)
-                        } label: {
-                            Label(L10n.text("快速找到，接着使用"), systemImage: "magnifyingglass")
-                        }
-                    }
-
-                    if step == 2 {
-                        GroupBox {
-                            VStack(alignment: .leading, spacing: 10) {
-                                Text(L10n.text("打开、上传或保存时，在底部搜索条输入文件或目录名。"))
-                                Text(L10n.text("搜索条空着时，列出最近访问的文件和文件夹，⌘1–⌘9 直达。"))
-                                    .foregroundStyle(.secondary)
-                                Text(L10n.text("按 ⌘G，跳到 Finder 当前目录。"))
-                                    .font(.callout).foregroundStyle(.secondary)
-                            }.frame(maxWidth: .infinity, alignment: .leading).padding(8)
-                        } label: {
-                            Label(L10n.text("打开与保存，少翻目录"), systemImage: "arrow.turn.down.right")
-                        }
-                    }
-
-                    if step == 3 {
-                        GroupBox {
-                            VStack(alignment: .leading, spacing: 10) {
-                                Text(L10n.text("双击文件列表空白处，或按鼠标中键，呼出目录菜单。"))
-                                Text(L10n.text("直达上级、最近、已打开或收藏的目录；直接打字即可搜索。"))
-                                    .foregroundStyle(.secondary)
-                            }.frame(maxWidth: .infinity, alignment: .leading).padding(8)
-                        } label: {
-                            Label(L10n.text("Finder 里，双击空白处直达"), systemImage: "folder")
-                        }
-                    }
-
-                    if step == 4, let feature = SearchFeatures.current {
-                        feature.welcomeView(openSettings: openFeatureSettings)
-                    }
-                }.padding(28)
-            }
-            Divider()
+        VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text(L10n.text("可随时从菜单栏的“使用指南…”重新查看。"))
-                    .font(.callout).foregroundStyle(.secondary)
+                Label(L10n.text("轻径练习"), systemImage: "magnifyingglass")
+                    .font(.callout.weight(.medium)).foregroundStyle(.secondary)
                 Spacer()
-                Button(L10n.text("上一步")) { step -= 1 }
-                    .disabled(step == 0)
-                Button(step == stepCount - 1 ? L10n.text("开始使用") : L10n.text("下一步")) {
-                    if step == stepCount - 1 { close() } else { step += 1 }
-                    }.keyboardShortcut(.defaultAction)
-                }.padding(16)
+                Button(action: dismiss) { Image(systemName: "xmark").frame(width: 20, height: 20) }
+                    .buttonStyle(.plain).accessibilityLabel(L10n.text("关闭"))
             }
-            .foregroundStyle(ThemeToken.standaloneForeground.color)
-            .background(ThemeToken.standaloneBackground.color)
-            .tint(ThemeToken.primaryAccent.color)
+            Text(hint.message).font(.headline).fixedSize(horizontal: false, vertical: true)
+            if hint.authorize {
+                Button(L10n.text("打开辅助功能设置…")) { PermissionWindow.requestAccessibility() }
+            }
         }
+        .padding(14).frame(width: 300, alignment: .leading)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
     }
+}
