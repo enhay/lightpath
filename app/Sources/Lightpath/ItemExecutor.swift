@@ -24,17 +24,17 @@ struct ItemExecutionError: Error, LocalizedError, Sendable {
 @MainActor
 final class ItemExecutor {
     private let configuration: ConfigurationStore
-    private let onOpenSettings: () -> Void
+    private let onOpenSettings: (SettingsPage?) -> Void
     private let onRebuildIndex: () throws -> Void
 
-    init(configuration: ConfigurationStore, onOpenSettings: @escaping () -> Void,
+    init(configuration: ConfigurationStore, onOpenSettings: @escaping (SettingsPage?) -> Void,
          onRebuildIndex: @escaping () throws -> Void) {
         self.configuration = configuration
         self.onOpenSettings = onOpenSettings
         self.onRebuildIndex = onRebuildIndex
     }
 
-    func openSettings() { onOpenSettings() }
+    func openSettings(page: SettingsPage? = nil) { onOpenSettings(page) }
 
     func execute(item: SearchItem, context: ExecutionContext) async throws {
         switch item.kind {
@@ -181,7 +181,7 @@ final class ItemExecutor {
 
     private func executeBuiltin(_ command: String, parameters: String, context: ExecutionContext) async throws {
         switch command {
-        case "opt": onOpenSettings()
+        case "opt": onOpenSettings(nil)
         case "rebuild": try onRebuildIndex()
         case "shutdown", "reboot":
             let confirmation = NSAlert()
