@@ -37,6 +37,8 @@ final class LauncherModel: ObservableObject {
     private var recentApplicationsError: String?
     var defaultItems: () -> [SearchItem] = { [] }
     var pathExecutor: ((SearchItem) async throws -> Void)?
+    var practiceFolder: URL?
+    var onOpenedFolder: ((String) -> Void)?
     var onDismiss: (() -> Void)?
     var onFileSearch: (() -> Void)?
     var onPresentError: (() -> Void)?
@@ -539,7 +541,14 @@ final class LauncherModel: ObservableObject {
         isSearching = pendingFileSources > 0
     }
 
-    private func replaceItems(_ results: [SearchItem], preservingSelection: Bool = false) {
+    private func replaceItems(_ incoming: [SearchItem], preservingSelection: Bool = false) {
+        var results = incoming
+        if let folder = practiceFolder, actionTarget == nil, webMode == nil, !isFeatureMode,
+           query.localizedCaseInsensitiveCompare(folder.lastPathComponent) == .orderedSame {
+            // A newly created practice folder may not have reached Spotlight yet.
+            results.removeAll { $0.target == folder.path }
+            results.insert(DialogSearchController.pathItem(folder.path, isFolder: true), at: 0)
+        }
         let selection = restoredSelection ?? (preservingSelection ? selectedItem : nil)
         items = results.map { result in
             var item = result
@@ -681,6 +690,7 @@ final class LauncherModel: ObservableObject {
                     self.onPresentError?()
                     return
                 }
+                if item.kind == .folder { self.onOpenedFolder?(item.target) }
                 self.webMode = nil
                 self.actionTarget = nil
                 self.actionReturnState = nil
