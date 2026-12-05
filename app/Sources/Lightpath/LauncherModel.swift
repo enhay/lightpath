@@ -16,6 +16,7 @@ final class LauncherModel: ObservableObject {
     @Published private(set) var searchSession: (any FeatureSearchSession)?
     private var featureSubscription: AnyCancellable?
     var isFeatureMode: Bool { searchSession != nil }
+    var isFeatureSubmode: Bool { actionTarget == nil && searchSession?.isSubmodeActive == true }
 
     @Published private(set) var visibleIndices: [Int] = []
     @Published private(set) var webMode: SearchItem?
@@ -115,7 +116,7 @@ final class LauncherModel: ObservableObject {
     }
     var contentHeight: CGFloat {
         58 + (items.isEmpty ? (showsNoResults ? 44 : 0) : 9 + listHeight)
-            + (isFeatureMode && actionTarget == nil ? 26 : (errorMessage == nil ? 0 : 48) + (statusMessage == nil ? 0 : 36))
+            + (isFeatureMode && actionTarget == nil ? (searchSession?.statusHeight ?? 26) : (errorMessage == nil ? 0 : 48) + (statusMessage == nil ? 0 : 36))
     }
     var placeholder: String { isFeatureMode && actionTarget == nil ? searchSession!.placeholder : actionTarget != nil ? L10n.actionCue : webMode == nil ? L10n.launcherCue : L10n.webSearchCue }
 
@@ -202,6 +203,10 @@ final class LauncherModel: ObservableObject {
                 else { restoredSelection = selection }
             }
             focusInput?()
+        } else if let searchSession, searchSession.isSubmodeActive {
+            searchSession.exitSubmode()
+            query = searchSession.draft
+            focusInput?()
         } else if isFeatureMode {
             exitSearchFeature(); setQuery(""); focusInput?()
         } else if webMode != nil {
@@ -256,7 +261,7 @@ final class LauncherModel: ObservableObject {
 
     @discardableResult
     func enterActionMode(at index: Int? = nil) -> Bool {
-        guard hasCurrentResults, !isComposing, !isExecuting, actionTarget == nil else { return false }
+        guard hasCurrentResults, !isComposing, !isExecuting, actionTarget == nil, searchSession?.isSubmodeActive != true else { return false }
         if let index, items.indices.contains(index) { selectedIndex = index }
         guard let target = selectedItem else { return false }
         let available = executor.availableActions(for: target)
@@ -359,6 +364,7 @@ final class LauncherModel: ObservableObject {
     }
     private func syncFeatureSearch() {
         guard let searchSession, actionTarget == nil else { return }
+        if !isComposing, query != searchSession.draft { query = searchSession.draft }
         items = searchSession.rows.map(\.item)
         selectedIndex = items.firstIndex { $0.id == searchSession.selectedID } ?? 0
         previewEnabled = searchSession.previewEnabled
@@ -366,20 +372,31 @@ final class LauncherModel: ObservableObject {
         objectWillChange.send()
     }
     private func submitFeatureSearch() {
-        guard let searchSession, !isComposing, !searchSession.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        guard let searchSession, !isComposing, searchSession.shouldSubmit else { return }
         do {
             errorMessage = nil
             try searchSession.submit()
+            if query != searchSession.draft { query = searchSession.draft }
         } catch { reportError(error.localizedDescription) }
     }
     func performSearchStatusAction() {
         guard let searchSession else { return }
-        if searchSession.statusActionEditsQuery { focusInput?() }
-        else { errorMessage = nil; searchSession.continueSearching() }
+        if searchSession.isSubmodeActive { submitFeatureSearch(); return }
+        if searchSession.statusActionEditsQuery { focusInput?(); return }
+        errorMessage = nil
+        searchSession.continueSearching()
+        if query != searchSession.draft { query = searchSession.draft }
+        if searchSession.isSubmodeActive { focusInput?() }
     }
     func handleSearchContinue() -> Bool {
         guard let searchSession, actionTarget == nil else { return false }
-        if searchSession.canContinue { errorMessage = nil; searchSession.continueSearching() }
+        if searchSession.isSubmodeActive { submitFeatureSearch(); return true }
+        if searchSession.canContinue {
+            errorMessage = nil
+            searchSession.continueSearching()
+            if query != searchSession.draft { query = searchSession.draft }
+            if searchSession.isSubmodeActive { focusInput?() }
+        }
         return true
     }
     func detachSearchForTransfer() {

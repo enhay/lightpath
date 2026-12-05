@@ -11,7 +11,7 @@ struct LauncherView: View {
         VStack(spacing: 0) {
             searchRow
             if let session = model.searchSession, model.actionTarget == nil {
-                session.statusView(error: model.errorMessage, action: model.performSearchStatusAction)
+                session.statusView(error: model.errorMessage, action: model.performSearchStatusAction, onFocusInput: { model.focusInput?() })
                     .padding(.horizontal, 20)
             }
             if !model.items.isEmpty {
@@ -74,12 +74,22 @@ struct LauncherView: View {
     private var searchRow: some View {
         HStack(spacing: 0) {
             if let title = model.modeTitle {
-                Text(title)
-                    .font(.system(size: 20))
-                    .foregroundColor(ThemeToken.foregroundLabel.color)
-                    .lineLimit(1).frame(maxWidth: 180).fixedSize(horizontal: true, vertical: false)
-                    .padding(.horizontal, 10)
-                Rectangle().fill(ThemeToken.divider.color).frame(width: 1, height: 30)
+                if model.isFeatureSubmode {
+                    Text(title)
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundColor(ThemeToken.primaryAccent.color)
+                        .lineLimit(1).fixedSize(horizontal: true, vertical: false)
+                        .padding(.horizontal, 8).padding(.vertical, 4)
+                        .background(ThemeToken.primaryAccent.color.opacity(0.12), in: RoundedRectangle(cornerRadius: 5))
+                        .padding(.leading, 16).padding(.trailing, 4)
+                } else {
+                    Text(title)
+                        .font(.system(size: 20))
+                        .foregroundColor(ThemeToken.foregroundLabel.color)
+                        .lineLimit(1).frame(maxWidth: 180).fixedSize(horizontal: true, vertical: false)
+                        .padding(.horizontal, 10)
+                    Rectangle().fill(ThemeToken.divider.color).frame(width: 1, height: 30)
+                }
             }
             LauncherInput(model: model)
                 .frame(height: 34).padding(.leading, model.modeTitle == nil ? 20 : 10)
@@ -91,6 +101,9 @@ struct LauncherView: View {
                 .accessibilityHidden(true)
         }
         .frame(height: 58)
+        .overlay(alignment: .bottom) {
+            if model.isFeatureSubmode { Rectangle().fill(ThemeToken.primaryAccent.color).frame(height: 2) }
+        }
     }
 
     @ViewBuilder private func resultRow(_ index: Int) -> some View {

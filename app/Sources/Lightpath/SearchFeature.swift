@@ -15,6 +15,8 @@ public protocol FeatureSearchSession: AnyObject {
     var isSearching: Bool { get }
     var shouldSubmit: Bool { get }
     var canContinue: Bool { get }
+    var isSubmodeActive: Bool { get }
+    var statusHeight: CGFloat { get }
     var statusActionEditsQuery: Bool { get }
     var title: String { get }
     var placeholder: String { get }
@@ -24,10 +26,11 @@ public protocol FeatureSearchSession: AnyObject {
     func edit(_ value: String)
     func submit() throws
     func continueSearching()
+    func exitSubmode()
     func cancel()
     func select(ids: Set<String>, primary: String?)
     func decoration(for item: SearchItem) -> SearchResultDecoration?
-    func statusView(error: String?, action: @escaping () -> Void) -> AnyView
+    func statusView(error: String?, action: @escaping () -> Void, onFocusInput: @escaping () -> Void) -> AnyView
     func detailsView(for item: SearchItem?) -> AnyView?
     func scrollAnchor(ids: [String], selectedID: String?, rowHeight: CGFloat) -> AnyView
 }

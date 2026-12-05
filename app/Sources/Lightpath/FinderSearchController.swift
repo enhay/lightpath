@@ -300,6 +300,7 @@ final class FinderSearchController: NSObject, NSWindowDelegate {
         let flags = event.modifierFlags.intersection([.command, .option, .control, .shift])
         let key = event.charactersIgnoringModifiers?.lowercased()
         if flags == .command, key == "c" || key == "x", let editor = panel?.firstResponder as? NSTextView, editor.selectedRange().length > 0 { return false }
+        if flags == .command, key == "r", model.handleSearchContinue() { return true }
         if flags == .command, key == "o" { return model.enterActionMode() }
         if flags == .option, key == "p" { model.previewEnabled.toggle(); return true }
         if model.executeActionHotkey(event) || model.executeLocalHotkey(event) { return true }

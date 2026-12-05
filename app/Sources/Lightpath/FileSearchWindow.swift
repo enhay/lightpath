@@ -10,6 +10,7 @@ final class FileSearchWindowController: NSWindowController, NSWindowDelegate {
     var onClose: (() -> Void)?
     private var subscription: AnyCancellable?
     private var modeSubscription: AnyCancellable?
+    private var headerSubscription: AnyCancellable?
     private let split = NSSplitViewController()
     private var previewItem: NSSplitViewItem?
 
@@ -25,6 +26,11 @@ final class FileSearchWindowController: NSWindowController, NSWindowDelegate {
         window.delegate = self
         window.onPreview = { [weak model] in model?.previewEnabled.toggle() }
         window.onSearchContinue = { [weak model] in model?.handleSearchContinue() ?? false }
+        window.onCancelSubmode = { [weak model] in
+            guard let model, model.isFeatureSubmode else { return false }
+            model.exitSearchSubmode()
+            return true
+        }
         window.onFocusSearch = { [weak model] in model?.focusInput?() }
         let root = NSViewController(); root.view = NSView()
         let header = NSHostingView(rootView: FileSearchHeader(model: model))
@@ -45,7 +51,7 @@ final class FileSearchWindowController: NSWindowController, NSWindowDelegate {
         split.addSplitViewItem(preview); previewItem = preview
         root.addChild(split)
         for view in [header, split.view, status] { view.translatesAutoresizingMaskIntoConstraints = false; root.view.addSubview(view) }
-        let headerHeight = header.heightAnchor.constraint(equalToConstant: model.isFeatureMode ? 94 : 68)
+        let headerHeight = header.heightAnchor.constraint(equalToConstant: model.isFeatureMode ? 68 + model.featureStatusHeight : 68)
         NSLayoutConstraint.activate([
             header.topAnchor.constraint(equalTo: root.view.topAnchor), header.leadingAnchor.constraint(equalTo: root.view.leadingAnchor),
             header.trailingAnchor.constraint(equalTo: root.view.trailingAnchor), headerHeight,
@@ -55,8 +61,15 @@ final class FileSearchWindowController: NSWindowController, NSWindowDelegate {
             status.bottomAnchor.constraint(equalTo: root.view.bottomAnchor), status.heightAnchor.constraint(equalToConstant: 34)
         ])
         modeSubscription = model.$searchSession.sink { session in
-            headerHeight.constant = session == nil ? 68 : 94
+            headerHeight.constant = session.map { 68 + $0.statusHeight } ?? 68
             sidebar.isCollapsed = session != nil
+        }
+        headerSubscription = model.objectWillChange.sink { [weak model] in
+            DispatchQueue.main.async {
+                guard let model else { return }
+                let target = model.isFeatureMode ? 68 + model.featureStatusHeight : 68
+                if abs(headerHeight.constant - target) > 0.5 { headerHeight.constant = target }
+            }
         }
         window.contentViewController = root
         // Installing the controller adopts its initial view size; apply the opening size afterward.
@@ -88,7 +101,7 @@ final class FileSearchWindowController: NSWindowController, NSWindowDelegate {
             self.model.focusInput?()
         }
     }
-    func stop() { modeSubscription?.cancel(); modeSubscription = nil; subscription?.cancel(); subscription = nil; model.stop() }
+    func stop() { modeSubscription?.cancel(); modeSubscription = nil; headerSubscription?.cancel(); headerSubscription = nil; subscription?.cancel(); subscription = nil; model.stop() }
     func windowWillClose(_ notification: Notification) { stop(); onClose?() }
 }
 
@@ -96,6 +109,11 @@ private final class FileSearchWindow: NSWindow {
     var onPreview: (() -> Void)?
     var onFocusSearch: (() -> Void)?
     var onSearchContinue: (() -> Bool)?
+    var onCancelSubmode: (() -> Bool)?
+    override func cancelOperation(_ sender: Any?) {
+        if (firstResponder as? NSTextView)?.hasMarkedText() != true, onCancelSubmode?() == true { return }
+        super.cancelOperation(sender)
+    }
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         if (firstResponder as? NSTextView)?.hasMarkedText() != true {
             let modifiers = event.modifierFlags.intersection([.command, .option, .control, .shift])
@@ -112,7 +130,15 @@ private struct FileSearchHeader: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 12) {
-                if let session = model.searchSession { Text(session.title).font(.system(size: 14)).foregroundStyle(ThemeToken.foregroundSecondary.color) }
+                if let session = model.searchSession {
+                    if model.isFeatureSubmode {
+                        Text(session.title).font(.system(size: 12, weight: .semibold)).foregroundStyle(ThemeToken.primaryAccent.color)
+                            .padding(.horizontal, 8).padding(.vertical, 3)
+                            .background(ThemeToken.primaryAccent.color.opacity(0.12), in: RoundedRectangle(cornerRadius: 4))
+                    } else {
+                        Text(session.title).font(.system(size: 14)).foregroundStyle(ThemeToken.foregroundSecondary.color)
+                    }
+                }
                 FileSearchInput(model: model)
                 if let session = model.searchSession {
                     Button { model.exitSearchFeature() } label: { Image(systemName: "xmark.circle.fill") }
@@ -121,9 +147,9 @@ private struct FileSearchHeader: View {
                 SearchLogo(searching: model.isSearching).frame(width: 24, height: 24).accessibilityHidden(true)
             }.padding(.horizontal, 16).frame(height: 44)
                 .background(ThemeToken.standaloneSearchBackground.color)
-                .overlay(RoundedRectangle(cornerRadius: 4).stroke(ThemeToken.standaloneBorder.color, lineWidth: 1))
+                .overlay(RoundedRectangle(cornerRadius: 4).stroke(model.isFeatureSubmode ? ThemeToken.primaryAccent.color : ThemeToken.standaloneBorder.color, lineWidth: 1))
             if let session = model.searchSession {
-                session.statusView(error: model.errorMessage, action: model.performSearchStatusAction)
+                session.statusView(error: model.errorMessage, action: model.performSearchStatusAction, onFocusInput: { model.focusInput?() })
             }
         }.padding(.horizontal, 16).padding(.vertical, 12)
             .background(ThemeToken.standaloneBackground.color)
@@ -369,13 +395,21 @@ private struct FileSearchInput: NSViewRepresentable {
         field.placeholderString = model.searchSession?.placeholder ?? L10n.text("搜索文件"); field.delegate = context.coordinator
         field.stringValue = model.query
         model.focusInput = { [weak field] in
-            guard let field else { return }; field.window?.makeFirstResponder(field)
+            guard let field else { return }
+            field.window?.makeFirstResponder(field)
+            if let editor = field.currentEditor() as? NSTextView, !editor.hasMarkedText() {
+                editor.setSelectedRange(NSRange(location: editor.string.utf16.count, length: 0))
+            }
         }
         return field
     }
     func updateNSView(_ field: NSSearchField, context: Context) {
         field.placeholderString = model.searchSession?.placeholder ?? L10n.text("搜索文件")
-        if (field.currentEditor() as? NSTextView)?.hasMarkedText() != true, field.stringValue != model.query { field.stringValue = model.query }
+        let editor = field.currentEditor() as? NSTextView
+        if editor?.hasMarkedText() != true, field.stringValue != model.query {
+            field.stringValue = model.query
+            editor?.setSelectedRange(NSRange(location: model.query.utf16.count, length: 0))
+        }
     }
     @MainActor final class Coordinator: NSObject, NSSearchFieldDelegate {
         let model: LauncherFileResultsModel
@@ -386,9 +420,14 @@ private struct FileSearchInput: NSViewRepresentable {
         }
         func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
             guard !textView.hasMarkedText() else { return false }
-            if commandSelector == #selector(NSResponder.moveDown(_:)) { model.focusResults?(); return true }
+            if commandSelector == #selector(NSResponder.cancelOperation(_:)), model.isFeatureSubmode { model.exitSearchSubmode(); return true }
+            if commandSelector == #selector(NSResponder.moveDown(_:)), !model.isFeatureSubmode { model.focusResults?(); return true }
             if commandSelector == #selector(NSResponder.insertNewline(_:)) { model.inputReturn(); return true }
-            if commandSelector == #selector(NSResponder.deleteBackward(_:)), model.isFeatureMode, textView.string.isEmpty { model.exitSearchFeature(); return true }
+            if commandSelector == #selector(NSResponder.deleteBackward(_:)), model.isFeatureMode, textView.string.isEmpty {
+                if model.isFeatureSubmode { model.exitSearchSubmode() }
+                else { model.exitSearchFeature() }
+                return true
+            }
             return false
         }
     }

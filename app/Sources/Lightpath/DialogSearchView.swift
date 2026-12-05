@@ -11,14 +11,16 @@ struct DialogSearchView: View {
     static func height(_ model: LauncherModel) -> CGFloat {
         36 + model.listHeight + (model.errorMessage == nil ? 0 : 48) + (model.statusMessage == nil ? 0 : 36)
             + (model.showsNoResults ? 28 : 0)
-            + (model.isFeatureMode && model.actionTarget == nil ? 26 : 0)
+            + (model.isFeatureMode && model.actionTarget == nil ? (model.searchSession?.statusHeight ?? 26) : 0)
     }
 
     var body: some View {
         VStack(spacing: 0) {
-            if model.searchContext != .fileManager { inputRow }
-            if let session = model.searchSession, model.actionTarget == nil {
-                session.statusView(error: model.errorMessage, action: model.performSearchStatusAction).padding(.horizontal, 12)
+            if model.searchContext != .fileManager {
+                inputRow
+                if let session = model.searchSession, model.actionTarget == nil {
+                    session.statusView(error: model.errorMessage, action: model.performSearchStatusAction, onFocusInput: { model.focusInput?() }).padding(.horizontal, 12)
+                }
             }
             if clippedRows[model.selectedIndex] == true, let item = model.selectedItem {
                 Text(item.target).font(.system(size: 14)).foregroundColor(ThemeToken.foregroundSecondary.color)
@@ -50,7 +52,12 @@ struct DialogSearchView: View {
                 Text(status).font(.system(size: 12)).foregroundColor(ThemeToken.foregroundSecondary.color)
                     .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 12).frame(height: 36)
             }
-            if model.searchContext == .fileManager { inputRow }
+            if model.searchContext == .fileManager {
+                if let session = model.searchSession, model.actionTarget == nil {
+                    session.statusView(error: model.errorMessage, action: model.performSearchStatusAction, onFocusInput: { model.focusInput?() }).padding(.horizontal, 12)
+                }
+                inputRow
+            }
         }
         .frame(width: model.searchContext == .fileManager ? (model.previewEnabled ? 430 : 440) : 500)
         .background(ThemeToken.solidBackground.color)
@@ -67,9 +74,17 @@ struct DialogSearchView: View {
                         .padding(.leading, model.searchContext == .fileManager ? 14 : 12).padding(.trailing, model.searchContext == .fileManager ? 12 : 6)
                 }
                 if let title = model.modeTitle {
-                    Text(title).font(.system(size: 16, weight: .light)).lineLimit(1)
-                        .foregroundColor(ThemeToken.foregroundLabel.color).padding(.horizontal, 5)
-                    Rectangle().fill(ThemeToken.divider.color).frame(width: 1, height: 20)
+                    if model.isFeatureSubmode {
+                        Text(title).font(.system(size: 12, weight: .semibold)).lineLimit(1)
+                            .foregroundColor(ThemeToken.primaryAccent.color)
+                            .padding(.horizontal, 6).padding(.vertical, 2)
+                            .background(ThemeToken.primaryAccent.color.opacity(0.12), in: RoundedRectangle(cornerRadius: 4))
+                            .padding(.leading, model.searchContext == .fileManager ? 0 : 8)
+                    } else {
+                        Text(title).font(.system(size: 16, weight: .light)).lineLimit(1)
+                            .foregroundColor(ThemeToken.foregroundLabel.color).padding(.horizontal, 5)
+                        Rectangle().fill(ThemeToken.divider.color).frame(width: 1, height: 20)
+                    }
                 }
                 LauncherInput(model: model, compact: true).frame(height: model.searchContext == .fileManager ? 24 : 26).padding(.leading, 12).padding(.trailing, 10)
                 if model.searchContext != .fileManager && model.inputFocused && model.isSearching {
@@ -80,6 +95,9 @@ struct DialogSearchView: View {
                         .foregroundColor(ThemeToken.foregroundSecondary.color).frame(width: 30, height: 30)
                 }.buttonStyle(.plain).help(L10n.text("收藏夹、历史和命令"))
             }.frame(height: 36)
+                .overlay(alignment: model.searchContext == .fileManager ? .top : .bottom) {
+                    if model.isFeatureSubmode { Rectangle().fill(ThemeToken.primaryAccent.color).frame(height: 2) }
+                }
     }
 
     private var results: some View {
