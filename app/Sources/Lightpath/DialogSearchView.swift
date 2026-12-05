@@ -2,11 +2,29 @@ import AppKit
 import SwiftUI
 import LightpathCore
 
+@MainActor
+final class DialogBarLayoutState: ObservableObject {
+    @Published var inputAtBottom: Bool
+    init(inputAtBottom: Bool = false) { self.inputAtBottom = inputAtBottom }
+}
+
 struct DialogSearchView: View {
     @ObservedObject var model: LauncherModel
+    @ObservedObject var layoutState: DialogBarLayoutState
     let showMenu: () -> Void
     let infoChanged: (CGFloat) -> Void
     @State private var clippedRows: [Int: Bool] = [:]
+
+    @MainActor
+    init(model: LauncherModel, layoutState: DialogBarLayoutState = DialogBarLayoutState(),
+         showMenu: @escaping () -> Void, infoChanged: @escaping (CGFloat) -> Void) {
+        self.model = model
+        self.layoutState = layoutState
+        self.showMenu = showMenu
+        self.infoChanged = infoChanged
+    }
+
+    private var inputAtBottom: Bool { model.searchContext == .fileManager || layoutState.inputAtBottom }
 
     static func height(_ model: LauncherModel) -> CGFloat {
         36 + model.listHeight + (model.errorMessage == nil ? 0 : 48) + (model.statusMessage == nil ? 0 : 36)
@@ -15,13 +33,24 @@ struct DialogSearchView: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            if model.searchContext != .fileManager {
-                inputRow
-                if let session = model.searchSession, model.actionTarget == nil {
-                    session.statusView(error: model.errorMessage, action: model.performSearchStatusAction, onFocusInput: { model.focusInput?() }).padding(.horizontal, 12)
-                }
+        // Keep inputRow at a fixed structural position so flipping direction preserves NSTextField focus and IME state.
+        DialogBarLayout(inputAtBottom: inputAtBottom) {
+            inputRow
+            if let session = model.searchSession, model.actionTarget == nil {
+                session.statusView(error: model.errorMessage, action: model.performSearchStatusAction, onFocusInput: { model.focusInput?() })
+                    .padding(.horizontal, 12)
             }
+            bodySection
+        }
+        .frame(width: model.searchContext == .fileManager ? (model.previewEnabled ? 430 : 440) : 500)
+        .background(ThemeToken.solidBackground.color)
+        .overlay(Rectangle().stroke(ThemeToken.divider.color, lineWidth: 1))
+        .onPreferenceChange(DialogClippedRows.self) { clippedRows = $0 }
+        .onPreferenceChange(DialogInfoHeight.self, perform: infoChanged)
+    }
+
+    private var bodySection: some View {
+        VStack(spacing: 0) {
             if clippedRows[model.selectedIndex] == true, let item = model.selectedItem {
                 Text(item.target).font(.system(size: 14)).foregroundColor(ThemeToken.foregroundSecondary.color)
                     .frame(maxWidth: .infinity, alignment: .leading).fixedSize(horizontal: false, vertical: true)
@@ -52,18 +81,7 @@ struct DialogSearchView: View {
                 Text(status).font(.system(size: 12)).foregroundColor(ThemeToken.foregroundSecondary.color)
                     .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 12).frame(height: 36)
             }
-            if model.searchContext == .fileManager {
-                if let session = model.searchSession, model.actionTarget == nil {
-                    session.statusView(error: model.errorMessage, action: model.performSearchStatusAction, onFocusInput: { model.focusInput?() }).padding(.horizontal, 12)
-                }
-                inputRow
-            }
         }
-        .frame(width: model.searchContext == .fileManager ? (model.previewEnabled ? 430 : 440) : 500)
-        .background(ThemeToken.solidBackground.color)
-        .overlay(Rectangle().stroke(ThemeToken.divider.color, lineWidth: 1))
-        .onPreferenceChange(DialogClippedRows.self) { clippedRows = $0 }
-        .onPreferenceChange(DialogInfoHeight.self, perform: infoChanged)
     }
 
     private var inputRow: some View {
@@ -95,7 +113,7 @@ struct DialogSearchView: View {
                         .foregroundColor(ThemeToken.foregroundSecondary.color).frame(width: 30, height: 30)
                 }.buttonStyle(.plain).help(L10n.text("收藏夹、历史和命令"))
             }.frame(height: 36)
-                .overlay(alignment: model.searchContext == .fileManager ? .top : .bottom) {
+                .overlay(alignment: inputAtBottom ? .top : .bottom) {
                     if model.isFeatureSubmode { Rectangle().fill(ThemeToken.primaryAccent.color).frame(height: 2) }
                 }
     }
@@ -203,6 +221,33 @@ private struct DialogResultRow: View {
             offset += count
         }
         return text
+    }
+}
+
+private struct DialogBarLayout: Layout {
+    let inputAtBottom: Bool
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let childProposal = ProposedViewSize(width: proposal.width, height: nil)
+        var width = proposal.width ?? 0
+        var height: CGFloat = 0
+        for subview in subviews {
+            let size = subview.sizeThatFits(childProposal)
+            width = max(width, size.width)
+            height += size.height
+        }
+        return CGSize(width: width, height: height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let ordered = inputAtBottom ? Array(subviews.reversed()) : Array(subviews)
+        var y = bounds.minY
+        for subview in ordered {
+            let size = subview.sizeThatFits(ProposedViewSize(width: bounds.width, height: nil))
+            subview.place(at: CGPoint(x: bounds.minX, y: y), anchor: .topLeading,
+                          proposal: ProposedViewSize(width: bounds.width, height: size.height))
+            y += size.height
+        }
     }
 }
 

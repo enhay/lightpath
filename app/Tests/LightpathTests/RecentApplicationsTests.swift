@@ -5,7 +5,7 @@ import LightpathCore
 
 @MainActor
 final class RecentApplicationsTests: XCTestCase {
-    // Recent files must compete with apps and folders for the same eight slots after future list refactors.
+    // Recent files must compete with apps and folders for the same three slots after future list refactors.
     func testRecentFilesShareTheLimitAndRecencyOrderWithAppsAndFolders() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
@@ -24,8 +24,8 @@ final class RecentApplicationsTests: XCTestCase {
             applications: [.init(path: app.path, name: "Editor", activatedAt: 99)],
             paths: history, excluding: nil)
 
-        // Times: file 100, app 99, folder 98, then files 97, 94, 91, 88, 85.
-        XCTAssertEqual(items.map(\.target), [files[0].path, app.path, folder.path] + files[1...5].map(\.path))
-        XCTAssertEqual(items.map(\.kind), [.file, .application, .folder] + Array(repeating: .file, count: 5))
+        // Times: file 100, app 99, folder 98; older items (97 and below) are truncated.
+        XCTAssertEqual(items.map(\.target), [files[0].path, app.path, folder.path])
+        XCTAssertEqual(items.map(\.kind), [.file, .application, .folder])
     }
 }

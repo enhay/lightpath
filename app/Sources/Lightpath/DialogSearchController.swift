@@ -27,7 +27,6 @@ final class DialogSearchController: NSObject, NSWindowDelegate, NSMenuDelegate {
     private var lastFinderWindowHash: CFHashCode?
     private var lastFinderLocationRevision: UInt64?
     private var finderWindowID: Int?
-    private var finderTarget: FinderJumpTarget?
     private var cachedListFocused = false
     private var cachedDialogActive = false
     private var navigating = false
@@ -44,6 +43,7 @@ final class DialogSearchController: NSObject, NSWindowDelegate, NSMenuDelegate {
     private var menuTracking = false
     private var windowUpdateScheduled = false
     private var extraInfoHeight: CGFloat = 0
+    private let layoutState = DialogBarLayoutState()
     private let previewModel = PreviewModel()
     private var previewPanel: PreviewPanel?
 
@@ -52,17 +52,6 @@ final class DialogSearchController: NSObject, NSWindowDelegate, NSMenuDelegate {
         self.configuration = configuration
         self.focusTracker = focusTracker
         super.init()
-        model.defaultItems = { [weak self] in
-            guard let self else { return [] }
-            var items: [SearchItem] = []
-            if let target = self.finderTarget {
-                let name = URL(fileURLWithPath: target.path).lastPathComponent
-                items.append(Self.pathItem(target.path, isFolder: !target.isFile, title: name + " (Finder)", hotkey: "⌘G"))
-            }
-            let history = self.model.pathHistory(sourceApp: nil, limit: 200)
-            return items + Self.recentItems(history: history, excluding: Set(items.map(\.target) + [self.location?.folder].compactMap { $0 }),
-                                           foldersOnly: self.adapter?.isSavePanel == true)
-        }
         model.pathExecutor = { [weak self] item in
             guard let self else { throw ItemExecutionError(message: L10n.text("目标对话框已关闭")) }
             try await self.navigate(item.target, isFolder: item.kind != .file)
@@ -248,8 +237,6 @@ final class DialogSearchController: NSObject, NSWindowDelegate, NSMenuDelegate {
             self.needsFinderRefresh = false
             guard NSWorkspace.shared.frontmostApplication?.bundleIdentifier == "com.apple.finder" else { return }
             self.finderWindowID = result?.id
-            self.finderTarget = result?.target
-            self.model.refreshResults()
             if refreshAgain { self.refreshFinder() }
         }
     }
@@ -310,7 +297,6 @@ final class DialogSearchController: NSObject, NSWindowDelegate, NSMenuDelegate {
             guard self.adapter?.identity == identity else { return }
             guard let latest else { self.model.reportError(L10n.text("最近的 Finder 窗口没有可用的文件夹")); return }
             self.finderWindowID = latest.id
-            self.finderTarget = latest.target
             let target = latest.target
             if automatically {
                 // Returning from Finder updates the dialog without dismissing its search bar.
@@ -448,7 +434,7 @@ final class DialogSearchController: NSObject, NSWindowDelegate, NSMenuDelegate {
             panel.delegate = self
             panel.onCancel = { [weak self] in _ = self?.model.escape() }
             panel.onKeyEquivalent = { [weak self] in self?.handleKey($0) ?? false }
-            panel.contentView = NSHostingView(rootView: DialogSearchView(model: model, showMenu: { [weak self] in self?.showMenu() }, infoChanged: { [weak self] height in
+            panel.contentView = NSHostingView(rootView: DialogSearchView(model: model, layoutState: layoutState, showMenu: { [weak self] in self?.showMenu() }, infoChanged: { [weak self] height in
                 guard let self, abs(self.extraInfoHeight - height) > 0.5 else { return }
                 self.extraInfoHeight = height
                 self.positionPanel()
@@ -489,24 +475,42 @@ final class DialogSearchController: NSObject, NSWindowDelegate, NSMenuDelegate {
     private func positionPanel() {
         guard let panel, let location else { return }
         let height = DialogSearchView.height(model) + extraInfoHeight
-        let frame = Self.barFrame(dialog: location.frame, size: CGSize(width: 500, height: height),
-                                  primaryTop: NSScreen.screens.first?.frame.maxY ?? 0,
-                                  visibleFrames: NSScreen.screens.map(\.visibleFrame))
-        if panel.frame != frame { panel.setFrame(frame, display: true) }
+        let placement = Self.barPlacement(dialog: location.frame, size: CGSize(width: 500, height: height),
+                                          primaryTop: NSScreen.screens.first?.frame.maxY ?? 0,
+                                          visibleFrames: NSScreen.screens.map(\.visibleFrame))
+        if layoutState.inputAtBottom != placement.inputAtBottom {
+            layoutState.inputAtBottom = placement.inputAtBottom
+        }
+        if panel.frame != placement.frame { panel.setFrame(placement.frame, display: true) }
+    }
+
+    struct BarPlacement: Equatable, Sendable {
+        let frame: CGRect
+        let inputAtBottom: Bool
     }
 
     // `dialog` is in accessibility coordinates (origin top left of the primary screen), the result in AppKit's.
-    // The bar sits under the dialog; at a screen edge it moves above, and if neither side fits it is pulled onto the screen.
-    nonisolated static func barFrame(dialog: CGRect, size: CGSize, primaryTop: CGFloat, visibleFrames: [CGRect]) -> CGRect {
+    // The bar stays anchored to the bottom of the dialog (clamped onto the screen); when results do not fit below
+    // the dialog, they expand upward above the input row instead of flipping the bar above the dialog.
+    nonisolated static func barPlacement(dialog: CGRect, size: CGSize, primaryTop: CGFloat, visibleFrames: [CGRect],
+                                         inputHeight: CGFloat = 36) -> BarPlacement {
         let dialogRect = CGRect(x: dialog.minX, y: primaryTop - dialog.maxY, width: dialog.width, height: dialog.height)
-        var origin = CGPoint(x: dialog.midX - size.width / 2, y: dialogRect.minY - size.height)
+        let centeredX = dialog.midX - size.width / 2
         func overlap(_ area: CGRect) -> CGFloat { let r = area.intersection(dialogRect); return r.isNull ? 0 : r.width * r.height }
-        guard let area = visibleFrames.max(by: { overlap($0) < overlap($1) }) else { return CGRect(origin: origin, size: size) }
-        if origin.y < area.minY {
-            origin.y = dialogRect.maxY + size.height <= area.maxY ? dialogRect.maxY : area.minY
+        guard let area = visibleFrames.max(by: { overlap($0) < overlap($1) }) else {
+            return BarPlacement(frame: CGRect(origin: CGPoint(x: centeredX, y: dialogRect.minY - size.height), size: size),
+                                inputAtBottom: false)
         }
-        origin.x = max(area.minX, min(origin.x, area.maxX - size.width))
-        return CGRect(origin: origin, size: size)
+        let x = max(area.minX, min(centeredX, area.maxX - size.width))
+        let maxY = max(area.minY, area.maxY - size.height)
+        let belowY = dialogRect.minY - size.height
+        if belowY >= area.minY {
+            return BarPlacement(frame: CGRect(origin: CGPoint(x: x, y: min(belowY, maxY)), size: size),
+                                inputAtBottom: false)
+        }
+        let anchorY = max(area.minY, dialogRect.minY - inputHeight)
+        return BarPlacement(frame: CGRect(origin: CGPoint(x: x, y: min(anchorY, maxY)), size: size),
+                            inputAtBottom: true)
     }
 
     // A moved or resized dialog only needs its bar repositioned, so this reads the window frame and nothing else.
@@ -547,7 +551,9 @@ final class DialogSearchController: NSObject, NSWindowDelegate, NSMenuDelegate {
         previewModel.load(item)
         previewModel.featureDetails = model.searchSession?.detailsView(for: item)
         let height = max(400, panel.frame.height)
-        let frame = NSRect(x: panel.frame.maxX, y: panel.frame.maxY - height, width: 300, height: height)
+        let screenMinY = panel.screen?.visibleFrame.minY ?? 0
+        let y = layoutState.inputAtBottom ? panel.frame.minY : max(screenMinY, panel.frame.maxY - height)
+        let frame = NSRect(x: panel.frame.maxX, y: y, width: 300, height: height)
         if previewPanel?.frame != frame { previewPanel?.setFrame(frame, display: true) }
         if previewPanel?.isVisible != true { previewPanel?.orderFrontRegardless() }
     }
@@ -644,7 +650,8 @@ final class DialogSearchController: NSObject, NSWindowDelegate, NSMenuDelegate {
         }
         guard let view = panel?.contentView else { return }
         menuTracking = true
-        menu.popUp(positioning: nil, at: NSPoint(x: 470, y: view.bounds.height - 36), in: view)
+        let menuY: CGFloat = layoutState.inputAtBottom ? view.bounds.height : 36
+        menu.popUp(positioning: nil, at: NSPoint(x: 470, y: menuY), in: view)
         menuTracking = false
         menuFolders.removeAll()
         refresh()
@@ -692,21 +699,6 @@ final class DialogSearchController: NSObject, NSWindowDelegate, NSMenuDelegate {
         menu.addItem(item)
     }
     @objc private func menuAction(_ sender: NSMenuItem) { (sender.representedObject as? DialogMenuAction)?.action() }
-
-    // History is newest-first. A save panel can only be pointed at folders.
-    static func recentItems(history: [PathHistoryEntry], excluding: Set<String>, foldersOnly: Bool, limit: Int = 7) -> [SearchItem] {
-        var seen = excluding
-        var items: [SearchItem] = []
-        for entry in history where entry.isFolder || !foldersOnly {
-            let path = URL(fileURLWithPath: entry.path).standardizedFileURL.path
-            var directory: ObjCBool = false
-            guard seen.insert(path).inserted, FileManager.default.fileExists(atPath: path, isDirectory: &directory),
-                  directory.boolValue == entry.isFolder else { continue }
-            items.append(pathItem(path, isFolder: entry.isFolder))
-            if items.count == limit { break }
-        }
-        return items
-    }
 
     static func pathItem(_ path: String, isFolder: Bool, title: String? = nil, hotkey: String? = nil) -> SearchItem {
         let kind: SearchItemKind = isFolder ? .folder : .file

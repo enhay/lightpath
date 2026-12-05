@@ -51,7 +51,7 @@ final class RecentApplications {
         var seen = Set<String>()
         return Array(candidates.compactMap { candidate in
             seen.insert(URL(fileURLWithPath: candidate.0.target).standardizedFileURL.path).inserted ? candidate.0 : nil
-        }.prefix(8))
+        }.prefix(3))
     }
 
     private static func item(kind: SearchItemKind, path: String, name: String) -> SearchItem {

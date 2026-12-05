@@ -36,7 +36,6 @@ final class LauncherModel: ObservableObject {
     var currentApplicationPath: () -> String? = { nil }
     private var recentApplications: RecentApplications?
     private var recentApplicationsError: String?
-    var defaultItems: () -> [SearchItem] = { [] }
     var pathExecutor: ((SearchItem) async throws -> Void)?
     var practiceFolder: URL?
     var onOpenedFolder: ((String) -> Void)?
@@ -491,7 +490,7 @@ final class LauncherModel: ObservableObject {
         queryID += 1
         if let actionTarget { searchActions(for: actionTarget); return }
         if let webMode { searchWeb(webMode, generation: queryID); return }
-        if searchContext == .dialog, query.isEmpty { resultsQueryID = queryID; replaceItems(defaultItems()); return }
+        if searchContext == .dialog, query.isEmpty { resultsQueryID = queryID; replaceItems([]); return }
         if searchContext == .launcher, query.isEmpty {
             resultsQueryID = queryID
             replaceItems(RecentApplications.items(applications: recentApplications?.entries ?? [],
