@@ -5,6 +5,7 @@ import LightpathCore
 @MainActor
 final class DialogBarLayoutState: ObservableObject {
     @Published var inputAtBottom: Bool
+    @Published var listHeight: CGFloat?
     init(inputAtBottom: Bool = false) { self.inputAtBottom = inputAtBottom }
 }
 
@@ -124,11 +125,13 @@ struct DialogSearchView: View {
             }.frame(height: 36)
                 .overlay(alignment: inputAtBottom ? .top : .bottom) {
                     if model.isFeatureSubmode { Rectangle().fill(ThemeToken.primaryAccent.color).frame(height: 2) }
+                    else if !model.items.isEmpty { Rectangle().fill(ThemeToken.divider.color).frame(height: 1) }
                 }
     }
 
     private var results: some View {
-        ScrollViewReader { reader in
+        let listHeight = layoutState.listHeight ?? model.listHeight
+        return ScrollViewReader { reader in
             ScrollView {
                 LazyVStack(spacing: 0) {
                     ForEach(model.items.indices, id: \.self) { index in
@@ -144,7 +147,9 @@ struct DialogSearchView: View {
                             .accessibilityAddTraits(model.selectedIndex == index ? [.isSelected, .isButton] : .isButton)
                             .accessibilityAction { model.executeRow(index) }
                             .background(GeometryReader { geometry in
-                                ThemeToken.clear.color.preference(key: DialogRowFrames.self, value: [index: geometry.frame(in: .named("dialog-results"))])
+                                let frame = geometry.frame(in: .named("dialog-results"))
+                                ThemeToken.clear.color.preference(key: VisibleDialogRows.self,
+                                    value: frame.maxY > 0 && frame.minY < listHeight ? [index] : [])
                             }).id(model.items[index].id)
                     }
                 }
@@ -155,10 +160,11 @@ struct DialogSearchView: View {
                     }
                 }
             }
-            .frame(height: model.listHeight)
+            .frame(height: listHeight)
             .coordinateSpace(name: "dialog-results")
-            .onPreferenceChange(DialogRowFrames.self) { frames in
-                model.setVisibleIndices(frames.filter { $0.value.maxY > 0 && $0.value.minY < model.listHeight }.map(\.key))
+            .onPreferenceChange(VisibleDialogRows.self) { model.setVisibleIndices($0) }
+            .onChange(of: listHeight) { old, new in
+                if new < old, let id = model.selectedItem?.id { reader.scrollTo(id) }
             }
             .onChange(of: model.selectedItem?.id) { _, id in
                 if !model.visibleIndices.contains(model.selectedIndex), let id { reader.scrollTo(id) }
@@ -264,9 +270,9 @@ private struct DialogClippedRows: PreferenceKey {
     static let defaultValue: [Int: Bool] = [:]
     static func reduce(value: inout [Int: Bool], nextValue: () -> [Int: Bool]) { value.merge(nextValue(), uniquingKeysWith: { _, next in next }) }
 }
-private struct DialogRowFrames: PreferenceKey {
-    static let defaultValue: [Int: CGRect] = [:]
-    static func reduce(value: inout [Int: CGRect], nextValue: () -> [Int: CGRect]) { value.merge(nextValue(), uniquingKeysWith: { _, next in next }) }
+private struct VisibleDialogRows: PreferenceKey {
+    static let defaultValue: [Int] = []
+    static func reduce(value: inout [Int], nextValue: () -> [Int]) { value.append(contentsOf: nextValue()) }
 }
 private struct DialogInfoHeight: PreferenceKey {
     static let defaultValue: CGFloat = 0

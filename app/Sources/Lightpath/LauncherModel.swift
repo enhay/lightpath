@@ -109,7 +109,7 @@ final class LauncherModel: ObservableObject {
 
     var selectedItem: SearchItem? { items.indices.contains(selectedIndex) ? items[selectedIndex] : nil }
     var rowHeight: CGFloat { [.dialog, .fileManager].contains(searchContext) ? 32 : actionTarget == nil ? 52 : 36 }
-    var listHeight: CGFloat { min(CGFloat(items.count) * rowHeight + CGFloat(actionTarget == nil ? searchSession?.sections.count ?? 0 : 0) * 24, searchContext == .dialog ? 258 : searchContext == .fileManager ? 290 : 470) }
+    var listHeight: CGFloat { min(CGFloat(items.count) * rowHeight + CGFloat(actionTarget == nil ? searchSession?.sections.count ?? 0 : 0) * 24, searchContext == .dialog ? 8 * rowHeight : searchContext == .fileManager ? 290 : 470) }
     var previewItem: SearchItem? { actionTarget ?? selectedItem }
     var modeTitle: String? { actionTarget != nil ? L10n.action : isFeatureMode ? searchSession?.title : webMode?.title }
     var showsNoResults: Bool {
@@ -633,7 +633,7 @@ final class LauncherModel: ObservableObject {
         if let restoredSelection, results.contains(where: { $0.id == restoredSelection.id && $0.kind == restoredSelection.kind }) {
             self.restoredSelection = nil
         }
-        if preservingSelection { setVisibleIndices(visibleIndices) }
+        if preservingSelection || searchContext == .dialog { setVisibleIndices(visibleIndices) }
         else { visibleIndices = Array(results.indices.prefix(9)) }
     }
 

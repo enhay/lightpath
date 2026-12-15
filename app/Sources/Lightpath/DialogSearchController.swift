@@ -475,12 +475,16 @@ final class DialogSearchController: NSObject, NSWindowDelegate, NSMenuDelegate {
     private func positionPanel() {
         guard let panel, let location else { return }
         let height = DialogSearchView.height(model) + extraInfoHeight
+        let fixedHeight = height - model.listHeight
         let placement = Self.barPlacement(dialog: location.frame, size: CGSize(width: 500, height: height),
                                           primaryTop: NSScreen.screens.first?.frame.maxY ?? 0,
-                                          visibleFrames: NSScreen.screens.map(\.visibleFrame))
+                                          visibleFrames: NSScreen.screens.map(\.visibleFrame),
+                                          fixedHeight: fixedHeight, rowHeight: model.rowHeight)
         if layoutState.inputAtBottom != placement.inputAtBottom {
             layoutState.inputAtBottom = placement.inputAtBottom
         }
+        let listHeight = placement.frame.height - fixedHeight
+        if layoutState.listHeight != listHeight { layoutState.listHeight = listHeight }
         if panel.frame != placement.frame { panel.setFrame(placement.frame, display: true) }
     }
 
@@ -490,10 +494,9 @@ final class DialogSearchController: NSObject, NSWindowDelegate, NSMenuDelegate {
     }
 
     // `dialog` is in accessibility coordinates (origin top left of the primary screen), the result in AppKit's.
-    // The bar stays anchored to the bottom of the dialog (clamped onto the screen); when results do not fit below
-    // the dialog, they expand upward above the input row instead of flipping the bar above the dialog.
+    // Reserve the input and any status or path text before counting whole rows below the dialog.
     nonisolated static func barPlacement(dialog: CGRect, size: CGSize, primaryTop: CGFloat, visibleFrames: [CGRect],
-                                         inputHeight: CGFloat = 36) -> BarPlacement {
+                                         fixedHeight: CGFloat = 36, rowHeight: CGFloat = 32) -> BarPlacement {
         let dialogRect = CGRect(x: dialog.minX, y: primaryTop - dialog.maxY, width: dialog.width, height: dialog.height)
         let centeredX = dialog.midX - size.width / 2
         func overlap(_ area: CGRect) -> CGFloat { let r = area.intersection(dialogRect); return r.isNull ? 0 : r.width * r.height }
@@ -502,15 +505,13 @@ final class DialogSearchController: NSObject, NSWindowDelegate, NSMenuDelegate {
                                 inputAtBottom: false)
         }
         let x = max(area.minX, min(centeredX, area.maxX - size.width))
-        let maxY = max(area.minY, area.maxY - size.height)
-        let belowY = dialogRect.minY - size.height
-        if belowY >= area.minY {
-            return BarPlacement(frame: CGRect(origin: CGPoint(x: x, y: min(belowY, maxY)), size: size),
-                                inputAtBottom: false)
-        }
-        let anchorY = max(area.minY, dialogRect.minY - inputHeight)
-        return BarPlacement(frame: CGRect(origin: CGPoint(x: x, y: min(anchorY, maxY)), size: size),
-                            inputAtBottom: true)
+        let spaceBelow = dialogRect.minY - area.minY
+        let rowsBelow = floor((spaceBelow - fixedHeight) / rowHeight)
+        let upward = spaceBelow < size.height && rowsBelow < 1
+        let height = min(size.height, fixedHeight + (upward ? 3 : rowsBelow) * rowHeight)
+        let y = dialogRect.minY - (upward ? 36 : height)
+        let frame = CGRect(x: x, y: max(area.minY, min(y, area.maxY - height)), width: size.width, height: height)
+        return BarPlacement(frame: frame, inputAtBottom: upward)
     }
 
     // A moved or resized dialog only needs its bar repositioned, so this reads the window frame and nothing else.
