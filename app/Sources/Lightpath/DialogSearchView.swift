@@ -108,6 +108,15 @@ struct DialogSearchView: View {
                 if model.searchContext != .fileManager && model.inputFocused && model.isSearching {
                     LauncherLogo(searching: true).frame(width: 20, height: 20).padding(.trailing, 15)
                 }
+                if !model.query.isEmpty && !model.isComposing {
+                    Button {
+                        model.setQuery("")
+                        model.focusInput?()
+                    } label: {
+                        Image(systemName: "xmark.circle.fill").font(.system(size: 14))
+                            .foregroundColor(ThemeToken.foregroundSecondary.color).frame(width: 26, height: 30)
+                    }.buttonStyle(.plain).accessibilityLabel(L10n.text("清空搜索"))
+                }
                 Button(action: showMenu) {
                     Image(systemName: "line.3.horizontal").font(.system(size: 13))
                         .foregroundColor(ThemeToken.foregroundSecondary.color).frame(width: 30, height: 30)

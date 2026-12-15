@@ -564,17 +564,9 @@ final class DialogSearchController: NSObject, NSWindowDelegate, NSMenuDelegate {
     static func pastedItem(from pasteboard: NSPasteboard) throws -> SearchItem? {
         guard let items = pasteboard.pasteboardItems, items.count == 1, let item = items.first else { return nil }
         let files = FileManager.default
-        var directory: ObjCBool = false
         if let raw = item.string(forType: .fileURL), let url = URL(string: raw), url.isFileURL,
-           files.fileExists(atPath: url.path, isDirectory: &directory) {
-            return pathItem(url.path, isFolder: directory.boolValue)
-        }
-        if let text = item.string(forType: .string), text.hasPrefix("/") || text.hasPrefix("~/") {
-            let path = (text as NSString).expandingTildeInPath
-            if !path.contains("\0"), files.fileExists(atPath: path, isDirectory: &directory) {
-                return pathItem(path, isFolder: directory.boolValue)
-            }
-        }
+           let result = existingPathItem(url.path) { return result }
+        if let text = item.string(forType: .string), let result = existingPathItem(text) { return result }
         guard let data = item.data(forType: .png) ?? item.data(forType: .tiff) ?? item.data(forType: .init("public.jpeg")),
               let bitmap = NSBitmapImageRep(data: data) else { return nil }
         guard let png = bitmap.representation(using: .png, properties: [:]) else {
@@ -742,7 +734,15 @@ final class DialogSearchController: NSObject, NSWindowDelegate, NSMenuDelegate {
     }
     @objc private func menuAction(_ sender: NSMenuItem) { (sender.representedObject as? DialogMenuAction)?.action() }
 
-    static func pathItem(_ path: String, isFolder: Bool, title: String? = nil, hotkey: String? = nil) -> SearchItem {
+    nonisolated static func existingPathItem(_ text: String) -> SearchItem? {
+        guard text.hasPrefix("/") || text.hasPrefix("~/"), !text.contains("\0") else { return nil }
+        let path = (text as NSString).expandingTildeInPath
+        var directory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: path, isDirectory: &directory) else { return nil }
+        return pathItem(path, isFolder: directory.boolValue)
+    }
+
+    nonisolated static func pathItem(_ path: String, isFolder: Bool, title: String? = nil, hotkey: String? = nil) -> SearchItem {
         let kind: SearchItemKind = isFolder ? .folder : .file
         return SearchItem(kind: kind, id: path, title: title ?? URL(fileURLWithPath: path).lastPathComponent,
             subtitle: path, target: path, keyword: nil, parameters: nil, highlightPositions: [], hotkey: hotkey,

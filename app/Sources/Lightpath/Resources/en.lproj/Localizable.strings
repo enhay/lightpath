@@ -537,6 +537,7 @@
 "按下组合键…" = "Press shortcut…";
 "按 Esc 取消录制" = "Press Esc to cancel";
 "点击后按下快捷键" = "Click, then press a shortcut";
+"清空搜索" = "Clear Search";
 "清除快捷键" = "Clear Shortcut";
 "不支持该按键，请尝试其他组合键。" = "This key is not supported. Try another key combination.";
 "在文件窗口中呼出目录菜单；留空表示不设置。" = "Opens the folder menu in file windows. Leave blank for no shortcut.";

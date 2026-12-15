@@ -521,16 +521,25 @@ final class LauncherModel: ObservableObject {
         if refreshingIndex { resultsQueryID = generation }
         else { isSearching = true }
         engineTask = Task { [weak self] in
-            let work = Task.detached(priority: .userInitiated) { () -> (Results?, String?)? in
+            let work = Task.detached(priority: .userInitiated) { () -> (Results?, String?, SearchItem?)? in
                 guard !Task.isCancelled else { return nil }
+                if (context == .fileManager || context == .dialog), let item = DialogSearchController.existingPathItem(text) {
+                    return (nil, nil, item)
+                }
                 engine.search(session: session, queryId: generation, query: text, context: context)
                 guard !Task.isCancelled else { return nil }
                 return (refreshingIndex ? nil : engine.getSearchResults(session: session, queryId: generation, offset: 0, limit: 52),
-                        engine.getSpotlightQuery(session: session, queryId: generation))
+                        engine.getSpotlightQuery(session: session, queryId: generation), nil)
             }
             let result = await withTaskCancellationHandler(operation: { await work.value }, onCancel: { work.cancel() })
             guard let self, !Task.isCancelled, self.session == session, self.queryID == generation, !self.isComposing,
-                  let (results, expression) = result else { return }
+                  let (results, expression, exactPath) = result else { return }
+            if let exactPath {
+                self.resultsQueryID = generation
+                self.replaceItems([exactPath])
+                self.finishSearch()
+                return
+            }
             if let results {
                 self.resultsQueryID = generation
                 self.replaceItems(results.items)
