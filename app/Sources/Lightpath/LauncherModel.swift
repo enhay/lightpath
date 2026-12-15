@@ -52,6 +52,8 @@ final class LauncherModel: ObservableObject {
     private var session: UInt64?
     private var queryID: UInt64 = 0
     private var resultsQueryID: UInt64?
+    // Index updates can restart the same search while its empty result is still visible.
+    private var hasCompletedEmptySearch = false
     private var hasCurrentResults: Bool { isFeatureMode || actionTarget != nil || webMode != nil || resultsQueryID == queryID }
     private var subscriptions = Set<AnyCancellable>()
     private var suggestionTask: Task<Void, Never>?
@@ -108,9 +110,12 @@ final class LauncherModel: ObservableObject {
     var listHeight: CGFloat { min(CGFloat(items.count) * rowHeight + CGFloat(actionTarget == nil ? searchSession?.sections.count ?? 0 : 0) * 24, searchContext == .dialog ? 258 : searchContext == .fileManager ? 290 : 470) }
     var previewItem: SearchItem? { actionTarget ?? selectedItem }
     var modeTitle: String? { actionTarget != nil ? L10n.action : isFeatureMode ? searchSession?.title : webMode?.title }
-    var showsNoResults: Bool { !isFeatureMode && items.isEmpty && !query.isEmpty && !isSearching && errorMessage == nil }
+    var showsNoResults: Bool {
+        guard !isFeatureMode, items.isEmpty, !query.isEmpty, errorMessage == nil, !isComposing else { return false }
+        return actionTarget != nil || webMode != nil ? !isSearching : hasCompletedEmptySearch
+    }
     var emptyResultsSuggestion: SearchFeatureSuggestion? {
-        guard showsNoResults, hasCurrentResults, !isComposing, actionTarget == nil, webMode == nil else { return nil }
+        guard showsNoResults, actionTarget == nil, webMode == nil else { return nil }
         return searchFeature?.emptyResultsSuggestion(query: query, configuration: configuration)
     }
     var contentHeight: CGFloat {
@@ -132,6 +137,7 @@ final class LauncherModel: ObservableObject {
 
     func setQuery(_ text: String, composing: Bool = false) {
         restoredSelection = nil
+        if text != query || composing { hasCompletedEmptySearch = false }
         query = text
         isComposing = composing
         if actionTarget == nil, let searchSession {
@@ -512,7 +518,7 @@ final class LauncherModel: ObservableObject {
                   let (results, expression) = result else { return }
             self.resultsQueryID = generation
             self.replaceItems(results.items)
-            guard self.isPresented else { self.isSearching = false; return }
+            guard self.isPresented else { self.finishSearch(); return }
             // The enhanced index and Spotlight each merge in later; neither waits for the other.
             self.pendingFileSources = expression == nil ? 1 : 2
             self.indexTask = Task { [weak self] in
@@ -542,11 +548,12 @@ final class LauncherModel: ObservableObject {
                         let updated = await withTaskCancellationHandler(operation: { await work.value }, onCancel: { work.cancel() })
                         guard let self, !Task.isCancelled, self.session == session, self.queryID == generation,
                               !self.isComposing, self.isPresented, let updated else { return }
-                        self.finishFileSource()
                         self.replaceItems(updated.items, preservingSelection: true)
+                        self.finishFileSource()
                     }
                 case .failure(let error):
-                    self.finishFileSource(); self.errorMessage = L10n.text("无法查询文件：%1$@", String(describing: error.localizedDescription))
+                    self.errorMessage = L10n.text("无法查询文件：%1$@", String(describing: error.localizedDescription))
+                    self.finishFileSource()
                 }
             }
         }
@@ -554,7 +561,12 @@ final class LauncherModel: ObservableObject {
 
     private func finishFileSource() {
         pendingFileSources -= 1
-        isSearching = pendingFileSources > 0
+        if pendingFileSources == 0 { finishSearch() }
+    }
+
+    private func finishSearch() {
+        hasCompletedEmptySearch = items.isEmpty && errorMessage == nil
+        isSearching = false
     }
 
     private func replaceItems(_ incoming: [SearchItem], preservingSelection: Bool = false) {
@@ -566,6 +578,7 @@ final class LauncherModel: ObservableObject {
             results.insert(DialogSearchController.pathItem(folder.path, isFolder: true), at: 0)
         }
         let selection = restoredSelection ?? (preservingSelection ? selectedItem : nil)
+        if !results.isEmpty { hasCompletedEmptySearch = false }
         items = results.map { result in
             var item = result
             switch item.kind {
