@@ -561,12 +561,54 @@ final class DialogSearchController: NSObject, NSWindowDelegate, NSMenuDelegate {
     func windowDidBecomeKey(_ notification: Notification) { hideTask?.cancel(); model.inputFocused = true }
     func windowDidResignKey(_ notification: Notification) { model.inputFocused = false; refresh() }
 
+    static func pastedItem(from pasteboard: NSPasteboard) throws -> SearchItem? {
+        guard let items = pasteboard.pasteboardItems, items.count == 1, let item = items.first else { return nil }
+        let files = FileManager.default
+        var directory: ObjCBool = false
+        if let raw = item.string(forType: .fileURL), let url = URL(string: raw), url.isFileURL,
+           files.fileExists(atPath: url.path, isDirectory: &directory) {
+            return pathItem(url.path, isFolder: directory.boolValue)
+        }
+        if let text = item.string(forType: .string), text.hasPrefix("/") || text.hasPrefix("~/") {
+            let path = (text as NSString).expandingTildeInPath
+            if !path.contains("\0"), files.fileExists(atPath: path, isDirectory: &directory) {
+                return pathItem(path, isFolder: directory.boolValue)
+            }
+        }
+        guard let data = item.data(forType: .png) ?? item.data(forType: .tiff) ?? item.data(forType: .init("public.jpeg")),
+              let bitmap = NSBitmapImageRep(data: data) else { return nil }
+        guard let png = bitmap.representation(using: .png, properties: [:]) else {
+            throw ItemExecutionError(message: L10n.text("无法保存剪贴板图片"))
+        }
+        let folder = files.temporaryDirectory.appendingPathComponent("LessFinder-Paste", isDirectory: true)
+        try files.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        // The receiving app may still need the file after the open panel closes.
+        let cutoff = Date.now.addingTimeInterval(-86400)
+        let previous = try files.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.creationDateKey])
+        for file in previous where file.pathExtension == "png" && UUID(uuidString: file.deletingPathExtension().lastPathComponent) != nil {
+            if let created = try? file.resourceValues(forKeys: [.creationDateKey]).creationDate, created < cutoff {
+                _ = unlink(file.path)
+            }
+        }
+        let url = folder.appendingPathComponent(UUID().uuidString + ".png")
+        try png.write(to: url, options: .withoutOverwriting)
+        return pathItem(url.path, isFolder: false)
+    }
+
     private func handleKey(_ event: NSEvent) -> Bool {
         guard !model.isComposing else { return false }
         if !event.modifierFlags.contains(.function), ShortcutBinding.finderJump.matches(event) { quickSwitch(); return true }
         if let binding = ShortcutBinding.parse(configuration.value.hotkeys.menu), binding.matches(event) { showMenu(); return true }
         let flags = event.modifierFlags.intersection([.command, .option, .control, .shift])
         let key = event.charactersIgnoringModifiers?.lowercased()
+        if flags == .command, key == "v", adapter?.isSavePanel == false, model.modeTitle == nil,
+           panel?.firstResponder is NSTextView {
+            do {
+                guard let item = try Self.pastedItem(from: .general) else { return false }
+                model.executeMenuItem(item)
+            } catch { model.reportError(error.localizedDescription) }
+            return true
+        }
         if flags == .command, key == "c" || key == "x",
            let editor = panel?.firstResponder as? NSTextView, editor.selectedRange().length > 0 { return false }
         if flags == .command, key == "r", model.handleSearchContinue() { return true }

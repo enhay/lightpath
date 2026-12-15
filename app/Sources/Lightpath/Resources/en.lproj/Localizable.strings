@@ -204,6 +204,7 @@
 "无法保存最近应用：%1$@" = "Could not save recent apps: %1$@";
 "无法保存设置" = "Could Not Save Settings";
 "无法保存访问历史：%1$@" = "Could not save folder history: %1$@";
+"无法保存剪贴板图片" = "Could not save the clipboard image";
 "无法写入剪贴板" = "Could not write to the clipboard";
 "无法写入目标路径" = "Could not enter the target path";
 "无法创建 AppleScript 命令" = "Could not create the AppleScript command";
