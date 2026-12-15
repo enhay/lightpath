@@ -60,6 +60,8 @@ final class LauncherModel: ObservableObject {
     private var engineTask: Task<Void, Never>?
     private var indexTask: Task<Void, Never>?
     private var pendingFileSources = 0
+    private var isRefreshingIndex = false
+    private var needsIndexRefresh = false
     private let spotlight = SpotlightProvider()
     private var configurationError: String?
     private var actions: [CommandDefinition] = []
@@ -88,12 +90,12 @@ final class LauncherModel: ObservableObject {
             else { self?.search() }
         }.store(in: &subscriptions)
         NotificationCenter.default.publisher(for: Notification.Name("LightpathFolderIndexDidChange"))
-            .receive(on: DispatchQueue.main).sink { [weak self] _ in self?.search() }.store(in: &subscriptions)
+            .receive(on: DispatchQueue.main).sink { [weak self] _ in self?.refreshIndexResults() }.store(in: &subscriptions)
         NotificationCenter.default.publisher(for: ChatFileLocationDiscovery.didChange)
             .receive(on: DispatchQueue.main).sink { [weak self] _ in
                 guard let self else { return }
-                if sharedEngine == nil { self.applyConfiguration(self.configuration.value) }
-                else { self.search() }
+                if sharedEngine == nil { self.applyConfiguration(self.configuration.value, refreshingIndex: true) }
+                else { self.refreshIndexResults() }
             }.store(in: &subscriptions)
         index?.start { [weak self] applications in
             guard let self else { return }
@@ -101,7 +103,7 @@ final class LauncherModel: ObservableObject {
             self.engine?.replaceApps(items: applications.map {
                 AppEntry(path: $0.path, displayName: $0.name, alternateName: $0.alternateName, searchTerms: $0.searchTerms)
             })
-            self.search()
+            self.refreshIndexResults()
         }
     }
 
@@ -422,6 +424,8 @@ final class LauncherModel: ObservableObject {
     }
 
     private func cancelPendingSearch() {
+        isRefreshingIndex = false
+        needsIndexRefresh = false
         cancelSuggestions()
         spotlight.cancel()
         engineTask?.cancel()
@@ -432,7 +436,7 @@ final class LauncherModel: ObservableObject {
         }
     }
 
-    private func applyConfiguration(_ value: AppConfiguration) {
+    private func applyConfiguration(_ value: AppConfiguration, refreshingIndex: Bool = false) {
         let web = value.webSearch.filter(\.enabled).map {
             KeywordEntry(id: $0.id, title: $0.displayTitle, keyword: $0.keyword, kind: .webSearch,
                          target: $0.url, hotkey: nil)
@@ -477,6 +481,7 @@ final class LauncherModel: ObservableObject {
             errorMessage = configurationError
             return
         }
+        if refreshingIndex { refreshIndexResults(); return }
         if let mode = webMode {
             if let updated = value.webSearch.first(where: { $0.id == mode.id && $0.enabled && $0.url.contains("{query}") }) {
                 webMode = SearchItem(kind: .webSearch, id: updated.id, title: updated.displayTitle, subtitle: updated.url,
@@ -487,7 +492,15 @@ final class LauncherModel: ObservableObject {
         search()
     }
 
-    private func search() {
+    private func refreshIndexResults() {
+        guard isPresented, !isComposing, !isFeatureMode, actionTarget == nil, webMode == nil,
+              !query.isEmpty || searchContext == .fileManager else { return }
+        // Let Spotlight finish even when file events arrive faster than a search.
+        if isSearching || isRefreshingIndex { needsIndexRefresh = true; return }
+        search(refreshingIndex: true)
+    }
+
+    private func search(refreshingIndex: Bool = false) {
         if isFeatureMode, actionTarget == nil { syncFeatureSearch(); return }
         cancelPendingSearch()
         guard !isComposing, let engine, let session else { return }
@@ -504,26 +517,30 @@ final class LauncherModel: ObservableObject {
             return
         }
         let generation = queryID, text = query, context = searchContext
-        isSearching = true
+        isRefreshingIndex = refreshingIndex
+        if refreshingIndex { resultsQueryID = generation }
+        else { isSearching = true }
         engineTask = Task { [weak self] in
-            let work = Task.detached(priority: .userInitiated) { () -> (Results, String?)? in
+            let work = Task.detached(priority: .userInitiated) { () -> (Results?, String?)? in
                 guard !Task.isCancelled else { return nil }
                 engine.search(session: session, queryId: generation, query: text, context: context)
                 guard !Task.isCancelled else { return nil }
-                return (engine.getSearchResults(session: session, queryId: generation, offset: 0, limit: 52),
+                return (refreshingIndex ? nil : engine.getSearchResults(session: session, queryId: generation, offset: 0, limit: 52),
                         engine.getSpotlightQuery(session: session, queryId: generation))
             }
             let result = await withTaskCancellationHandler(operation: { await work.value }, onCancel: { work.cancel() })
             guard let self, !Task.isCancelled, self.session == session, self.queryID == generation, !self.isComposing,
                   let (results, expression) = result else { return }
-            self.resultsQueryID = generation
-            self.replaceItems(results.items)
+            if let results {
+                self.resultsQueryID = generation
+                self.replaceItems(results.items)
+            }
             guard self.isPresented else { self.finishSearch(); return }
             // The enhanced index and Spotlight each merge in later; neither waits for the other.
             self.pendingFileSources = expression == nil ? 1 : 2
             self.indexTask = Task { [weak self] in
                 let work = Task.detached(priority: .userInitiated) { () -> Results? in
-                    guard !Task.isCancelled, engine.searchIndex(session: session, queryId: generation), !Task.isCancelled else { return nil }
+                    guard !Task.isCancelled, engine.searchIndex(session: session, queryId: generation), !refreshingIndex, !Task.isCancelled else { return nil }
                     return engine.getSearchResults(session: session, queryId: generation, offset: 0, limit: 52)
                 }
                 let updated = await withTaskCancellationHandler(operation: { await work.value }, onCancel: { work.cancel() })
@@ -542,13 +559,13 @@ final class LauncherModel: ObservableObject {
                         let work = Task.detached(priority: .userInitiated) { () -> Results? in
                             guard !Task.isCancelled else { return nil }
                             engine.ingestCandidates(session: session, queryId: generation, items: candidates)
-                            guard !Task.isCancelled else { return nil }
+                            guard !refreshingIndex, !Task.isCancelled else { return nil }
                             return engine.getSearchResults(session: session, queryId: generation, offset: 0, limit: 52)
                         }
                         let updated = await withTaskCancellationHandler(operation: { await work.value }, onCancel: { work.cancel() })
                         guard let self, !Task.isCancelled, self.session == session, self.queryID == generation,
-                              !self.isComposing, self.isPresented, let updated else { return }
-                        self.replaceItems(updated.items, preservingSelection: true)
+                              !self.isComposing, self.isPresented else { return }
+                        if let updated { self.replaceItems(updated.items, preservingSelection: true) }
                         self.finishFileSource()
                     }
                 case .failure(let error):
@@ -561,12 +578,25 @@ final class LauncherModel: ObservableObject {
 
     private func finishFileSource() {
         pendingFileSources -= 1
-        if pendingFileSources == 0 { finishSearch() }
+        guard pendingFileSources == 0 else { return }
+        guard isRefreshingIndex, let engine, let session else { finishSearch(); return }
+        // The two callbacks can arrive out of order. Read the merged result once both have finished.
+        let generation = queryID
+        engineTask = Task { [weak self] in
+            let result = await Task.detached(priority: .userInitiated) {
+                engine.getSearchResults(session: session, queryId: generation, offset: 0, limit: 52)
+            }.value
+            guard let self, !Task.isCancelled, self.queryID == generation else { return }
+            self.replaceItems(result.items, preservingSelection: true)
+            self.finishSearch()
+        }
     }
 
     private func finishSearch() {
         hasCompletedEmptySearch = items.isEmpty && errorMessage == nil
+        isRefreshingIndex = false
         isSearching = false
+        if needsIndexRefresh { refreshIndexResults() }
     }
 
     private func replaceItems(_ incoming: [SearchItem], preservingSelection: Bool = false) {
@@ -594,7 +624,8 @@ final class LauncherModel: ObservableObject {
         if let restoredSelection, results.contains(where: { $0.id == restoredSelection.id && $0.kind == restoredSelection.kind }) {
             self.restoredSelection = nil
         }
-        if !preservingSelection { visibleIndices = Array(results.indices.prefix(9)) }
+        if preservingSelection { setVisibleIndices(visibleIndices) }
+        else { visibleIndices = Array(results.indices.prefix(9)) }
     }
 
     private func searchActions(for target: SearchItem) {

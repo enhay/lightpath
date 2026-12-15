@@ -55,6 +55,8 @@ final class LauncherFileResultsModel: ObservableObject {
     private var resultTask: Task<Void, Never>?
     private var indexTask: Task<Void, Never>?
     private var pendingSources = 0
+    private var isRefreshingIndex = false
+    private var needsIndexRefresh = false
     private var restoringSelection: Set<String>?
     private var restoringPrimaryID: String?
     private var provisionalID: String?
@@ -76,7 +78,7 @@ final class LauncherFileResultsModel: ObservableObject {
             DispatchQueue.main.async { [weak self] in self?.reload() }
         }.store(in: &subscriptions)
         NotificationCenter.default.publisher(for: Notification.Name("LightpathFolderIndexDidChange"))
-            .receive(on: DispatchQueue.main).sink { [weak self] _ in self?.reload() }.store(in: &subscriptions)
+            .receive(on: DispatchQueue.main).sink { [weak self] _ in self?.refreshIndexResults() }.store(in: &subscriptions)
         if let searchSession { attachSearch(searchSession); return }
         startRegularSession()
     }
@@ -127,10 +129,19 @@ final class LauncherFileResultsModel: ObservableObject {
         sort = value; self.ascending = ascending; reload()
     }
 
-    func reload() {
+    private func refreshIndexResults() {
+        guard !isFeatureMode, session != nil else { return }
+        if isSearching || isRefreshingIndex { needsIndexRefresh = true; return }
+        guard resultsQueryID == queryID else { return }
+        reload(refreshingIndex: true)
+    }
+
+    func reload(refreshingIndex: Bool = false) {
         if isFeatureMode { syncFeatureSearch(); return }
         spotlight.cancel(); requestTask?.cancel(); resultTask?.cancel(); indexTask?.cancel()
         guard !stopped, let session else { return }
+        isRefreshingIndex = refreshingIndex
+        needsIndexRefresh = false
         let previous = queryID
         let engine = engine
         Task.detached { engine.cancelRequest(session: session, queryId: previous) }
@@ -149,27 +160,31 @@ final class LauncherFileResultsModel: ObservableObject {
         let options = FileSearchOptions(criteria: nil, filterKeyword: filterKeyword, modifiedWithinDays: modifiedWithinDays,
                                         includeUncommon: includeUncommon, sort: sort, ascending: ascending)
         let text = query, limit = loadedLimit
-        isSearching = true
+        if refreshingIndex { resultsQueryID = generation }
+        else { isSearching = true }
         requestTask = Task { [weak self] in
-            let work = Task.detached(priority: .userInitiated) { () -> (FileSearchResults, String?)? in
+            let work = Task.detached(priority: .userInitiated) { () -> (FileSearchResults?, String?)? in
                 guard !Task.isCancelled else { return nil }
                 engine.searchFiles(session: session, queryId: generation, query: text, options: options)
                 guard !Task.isCancelled else { return nil }
-                return (engine.getFileSearchResults(session: session, queryId: generation, offset: 0, limit: limit),
+                return (refreshingIndex ? nil : engine.getFileSearchResults(session: session, queryId: generation, offset: 0, limit: limit),
                         engine.getSpotlightQuery(session: session, queryId: generation))
             }
             let result = await withTaskCancellationHandler(operation: { await work.value }, onCancel: { work.cancel() })
             guard let self, !Task.isCancelled, self.session == session, self.queryID == generation, let (results, expression) = result else { return }
             // Keep selection pending until both asynchronous recall sources have been consumed.
             self.pendingSources = expression == nil ? 1 : 2
-            self.applyResults(results)
-            if self.loadedLimit != limit { self.readResults() }
+            if let results {
+                self.applyResults(results)
+                if self.loadedLimit != limit { self.readResults() }
+            }
             self.indexTask = Task { [weak self] in
                 _ = await Task.detached(priority: .userInitiated) {
                     engine.searchIndex(session: session, queryId: generation)
                 }.value
                 guard let self, !Task.isCancelled, self.session == session, self.queryID == generation else { return }
-                self.readResults(finishesSource: true)
+                if refreshingIndex { self.finishSource() }
+                else { self.readResults(finishesSource: true) }
             }
             guard let expression else { return }
             self.spotlight.search(expression: expression) { [weak self] result in
@@ -188,19 +203,21 @@ final class LauncherFileResultsModel: ObservableObject {
         let engine = engine, generation = queryID, limit = loadedLimit
         readSequence += 1
         let sequence = readSequence
+        let readRows = final || !isRefreshingIndex
         resultTask = Task { [weak self] in
             let work = Task.detached(priority: .userInitiated) { () -> FileSearchResults? in
                 guard !Task.isCancelled else { return nil }
                 if let candidates { engine.ingestCandidates(session: session, queryId: generation, items: candidates) }
-                guard !Task.isCancelled else { return nil }
+                guard readRows, !Task.isCancelled else { return nil }
                 return engine.getFileSearchResults(session: session, queryId: generation, offset: 0, limit: limit)
             }
             let result = await withTaskCancellationHandler(operation: { await work.value }, onCancel: { work.cancel() })
-            guard let self, !Task.isCancelled, self.session == session, self.queryID == generation, let result else { return }
+            guard let self, !Task.isCancelled, self.session == session, self.queryID == generation else { return }
             if candidates != nil || finishesSource {
                 self.finishSource()
                 if self.pendingSources == 0 { return }
             }
+            guard let result else { return }
             guard self.loadedLimit == limit else {
                 self.readResults(final: final)
                 return
@@ -243,10 +260,15 @@ final class LauncherFileResultsModel: ObservableObject {
             restoringSelection = nil; restoringPrimaryID = nil; provisionalID = nil; isSearching = false
         }
         updatePreview()
+        if final {
+            isRefreshingIndex = false
+            if needsIndexRefresh { refreshIndexResults() }
+        }
     }
     func loadMore() {
         guard !isFeatureMode, resultsQueryID == queryID, hasMore, loadedLimit <= UInt32.max - 200 else { return }
-        loadedLimit += 200; readResults()
+        loadedLimit += 200
+        if !isRefreshingIndex { readResults() }
     }
     func select(_ index: Int) {
         select(rows.indices.contains(index) ? IndexSet(integer: index) : IndexSet(), primary: index)
