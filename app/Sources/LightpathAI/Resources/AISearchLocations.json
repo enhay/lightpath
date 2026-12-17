@@ -1,0 +1,17 @@
+[
+  {"token": "wechat", "description": "files received in WeChat (微信) chats", "paths": []},
+  {"token": "qq", "description": "files received in QQ chats", "paths": []},
+  {"token": "icloud", "description": "iCloud Drive", "paths": ["~/Library/Mobile Documents/com~apple~CloudDocs"]},
+  {"token": "onedrive", "description": "OneDrive", "paths": ["~/Library/CloudStorage/OneDrive-*"]},
+  {"token": "googledrive", "description": "Google Drive", "paths": ["~/Library/CloudStorage/GoogleDrive-*"]},
+  {"token": "dropbox", "description": "Dropbox", "paths": ["~/Library/CloudStorage/Dropbox", "~/Dropbox"]},
+  {"token": "box", "description": "Box", "paths": ["~/Library/CloudStorage/Box-Box"]},
+  {"token": "whatsapp", "description": "media received in WhatsApp", "paths": []},
+  {"token": "telegram", "description": "files saved by Telegram Desktop", "paths": []},
+  {"token": "zoom", "description": "Zoom meeting recordings", "paths": ["~/Documents/Zoom"]},
+  {"token": "mail", "description": "attachments opened from Apple Mail", "paths": ["~/Library/Containers/com.apple.mail/Data/Library/Mail Downloads"]},
+  {"token": "movies", "description": "Movies folder (影片)", "paths": ["~/Movies"]},
+  {"token": "music", "description": "Music folder", "paths": ["~/Music"]},
+  {"token": "pictures", "description": "Pictures folder (图片)", "paths": ["~/Pictures"]},
+  {"token": "applications", "description": "installed apps", "paths": ["/Applications", "~/Applications"]}
+]

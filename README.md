@@ -34,4 +34,8 @@
 
 ## 开源与反馈
 
-轻径的核心功能采用 [MIT 许可证](LICENSE) 开源，AI 搜索由官方安装包提供。[反馈问题](https://github.com/enhay/lightpath/issues)
+检索引擎、AI 服务接入、工具定义、参考词库、目录映射和界面采用 [MIT 许可证](LICENSE) 开源。官方安装包内置私有会话编排和提示词。
+
+从公开源码构建时默认使用普通搜索。要接入自己的 AI 搜索，在 `app/Sources/LightpathAI/Orchestration/AISearchSession.swift` 中提供实现 `AIConversation` 的 `AISearchSession`，与自有提示词一起编译。该目录默认由 Git 忽略。可复用 `AILocalFileSearch` 检索本机文件、用 `AIQueryClient` 发送模型请求。接入代码须遵守内容匹配设置和文件信息披露范围。源码接口会随版本变化。
+
+[反馈问题](https://github.com/enhay/lightpath/issues)

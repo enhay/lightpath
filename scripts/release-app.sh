@@ -2,8 +2,8 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-if [[ ! -d "$ROOT/app/AI/Sources/LightpathAI" ]]; then
-    echo '官方发布需要私有搜索组件，请先检出 app/AI。' >&2
+if [[ ! -f "$ROOT/app/Sources/LightpathAI/Orchestration/AISearchSession.swift" || ! -f "$ROOT/app/Sources/LightpathAI/Orchestration/OfficialPrompts.swift" ]]; then
+    echo '官方发布需要私有搜索组件，请使用官方完整工作树。' >&2
     exit 1
 fi
 source "$ROOT/scripts/signing-identity.sh"

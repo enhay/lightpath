@@ -51,7 +51,7 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 rm -rf "$APP/Contents/Resources/Lightpath_Lightpath.bundle" "$APP/Contents/Resources/Lightpath_LightpathAI.bundle"
 cp "$BIN_DIR/LessFinder" "$APP/Contents/MacOS/LessFinder"
 ditto "$BIN_DIR/Lightpath_LightpathKit.bundle" "$APP/Contents/Resources/Lightpath_LightpathKit.bundle"
-if [[ -d "$ROOT/app/AI" ]]; then
+if [[ -f "$ROOT/app/Sources/LightpathAI/Orchestration/AISearchSession.swift" ]]; then
     ditto "$BIN_DIR/Lightpath_LightpathAI.bundle" "$APP/Contents/Resources/Lightpath_LightpathAI.bundle"
 fi
 for LANGUAGE in en zh-Hans zh-Hant; do

@@ -4,7 +4,7 @@ import PackageDescription
 
 let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
 let rustLibrary = root.appendingPathComponent("../core/target/aarch64-apple-darwin/release/liblightpath_core.a").standardizedFileURL.path
-let privateSearch = FileManager.default.fileExists(atPath: root.appendingPathComponent("AI").path)
+let hasConversation = FileManager.default.fileExists(atPath: root.appendingPathComponent("Sources/LightpathAI/Orchestration/AISearchSession.swift").path)
 
 var targets: [Target] = [
     .systemLibrary(name: "LightpathCoreFFI"),
@@ -19,24 +19,28 @@ var targets: [Target] = [
     ),
     .executableTarget(
         name: "Lightpath",
-        dependencies: [.target(name: "LightpathKit")] + (privateSearch ? [.target(name: "LightpathAI")] : []),
+        dependencies: [.target(name: "LightpathKit")] + (hasConversation ? [.target(name: "LightpathAI")] : []),
         path: "Sources/LessFinder",
-        swiftSettings: privateSearch ? [.define("PRIVATE_SEARCH")] : []
+        swiftSettings: hasConversation ? [.define("AI_SEARCH")] : []
     ),
     .testTarget(name: "LightpathTests", dependencies: ["LightpathKit"]),
 ]
-if privateSearch {
+if hasConversation {
     targets += [
         .target(name: "LightpathAI", dependencies: ["LightpathKit", "LightpathCore", .product(name: "OpenAI", package: "OpenAI")],
-                path: "AI/Sources/LightpathAI", resources: [.process("Resources")]),
-        .testTarget(name: "LightpathAITests", dependencies: ["LightpathAI", "LightpathKit"], path: "AI/Tests/LightpathAITests"),
+                path: "Sources/LightpathAI", resources: [.process("Resources")]),
     ]
+    if FileManager.default.fileExists(atPath: root.appendingPathComponent("AI/Tests/LightpathAITests").path) {
+        targets.append(
+            .testTarget(name: "LightpathAITests", dependencies: ["LightpathAI", "LightpathKit"], path: "AI/Tests/LightpathAITests")
+        )
+    }
 }
 let package = Package(
     name: "Lightpath",
     defaultLocalization: "en",
     platforms: [.macOS("26.0")],
     products: [.executable(name: "LessFinder", targets: ["Lightpath"])],
-    dependencies: privateSearch ? [.package(url: "https://github.com/MacPaw/OpenAI", exact: "0.6.0")] : [],
+    dependencies: hasConversation ? [.package(url: "https://github.com/MacPaw/OpenAI", exact: "0.6.0")] : [],
     targets: targets
 )

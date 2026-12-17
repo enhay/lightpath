@@ -24,5 +24,6 @@ app/Sources/LightpathCoreFFI/ListaryCoreFFI.h
 /docs/
 /site/
 
-# The official build includes a separately maintained private Swift component.
+# Local orchestration, prompts and official session tests.
+/app/Sources/LightpathAI/Orchestration/
 /app/AI/
