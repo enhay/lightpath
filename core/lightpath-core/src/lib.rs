@@ -10,7 +10,7 @@ mod history;
 mod matcher;
 mod query;
 
-pub use engine::SearchEngine;
+pub use engine::{FileSearchCursor, FileSearchDelta, SearchEngine};
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize, uniffi::Enum)]
 pub enum SearchItemKind {
@@ -131,7 +131,7 @@ pub fn validate_filename_regex(pattern: String) -> Result<(), SearchError> {
     regex::Regex::new(&pattern).map(|_| ()).map_err(|error| SearchError::Configuration { message: format!("文件名正则无效：{error}") })
 }
 
-#[derive(Clone, Debug, uniffi::Record)]
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct SearchItem {
     pub kind: SearchItemKind,
     pub id: String,

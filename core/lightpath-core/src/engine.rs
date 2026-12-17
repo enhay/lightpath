@@ -131,24 +131,11 @@ impl SearchEngine {
     }
 
     pub fn get_file_search_results(&self, session: u64, query_id: u64, offset: u32, limit: u32) -> FileSearchResults {
-        let state = self.state.lock().expect("search state");
-        let Some(request) = state.sessions.get(&session).filter(|request| request.query_id == Some(query_id) && !request.cancelled.load(Ordering::Acquire)) else {
+        let Some(request) = self.file_snapshot(session, query_id) else {
             return FileSearchResults { query_id, rows: Vec::new(), total: 0 };
         };
-        let criteria = request.file_options.as_ref().and_then(|options| options.criteria.as_ref());
-        let rows = request.results.iter().skip(offset as usize).take(limit as usize).map(|item| {
-            let candidate = request.candidates.get(&item.target);
-            let evidence = request.content.as_ref().and_then(|hits| hits.get(&item.target));
-            FileSearchRow { item: item.clone(),
-                content_matched: evidence.is_some_and(|hit| !hit.terms.is_empty()),
-                content_snippet: evidence.map(|hit| hit.snippet.clone()),
-                modified_at: candidate.and_then(|candidate| candidate.modified_at),
-                added_at: candidate.and_then(|candidate| candidate.added_at),
-                created_at: candidate.and_then(|candidate| candidate.created_at),
-                size_bytes: candidate.and_then(|candidate| candidate.size_bytes),
-                source_matched: candidate.is_some_and(|candidate| criteria.is_some_and(|criteria| criteria.source_matches(candidate))),
-            }
-        }).collect();
+        let rows = request.results.iter().skip(offset as usize).take(limit as usize)
+            .map(|item| request.file_row(item).into_owned()).collect();
         FileSearchResults { query_id, rows, total: request.total }
     }
 
@@ -423,6 +410,12 @@ impl SearchEngine {
         self.publish_request(session, request);
     }
 
+    fn file_snapshot(&self, session: u64, query_id: u64) -> Option<Arc<Session>> {
+        let state = self.state.lock().expect("search state");
+        state.sessions.get(&session).filter(|request| request.query_id == Some(query_id)
+            && !request.cancelled.load(Ordering::Acquire)).cloned()
+    }
+
     // Spotlight and the index merge into the same request from separate tasks. Holding the
     // lock from read to publish keeps one merge from dropping the other's candidates.
     fn merge_into(&self, session: u64, query_id: u64, merge: impl FnOnce(&mut Session)) -> bool {
@@ -453,7 +446,87 @@ impl SearchEngine {
 
 }
 
+/// Apply order to the concatenation of the last ranked snapshot and rows.
+#[derive(uniffi::Record)]
+pub struct FileSearchDelta {
+    pub rows: Vec<FileSearchRow>,
+    pub order: Vec<u64>,
+}
+
+/// Each consumer keeps its own snapshot for the lifetime of a single query.
+#[derive(Default, uniffi::Object)]
+pub struct FileSearchCursor {
+    previous: Mutex<Option<Arc<Session>>>,
+}
+
+#[uniffi::export]
+impl FileSearchCursor {
+    #[uniffi::constructor]
+    pub fn new() -> Self { Self::default() }
+
+    pub fn read(&self, engine: &SearchEngine, session: u64, query_id: u64) -> Option<FileSearchDelta> {
+        let mut previous = self.previous.lock().expect("file search cursor");
+        let current = engine.file_snapshot(session, query_id)?;
+        if previous.as_ref().is_some_and(|old| Arc::ptr_eq(old, &current)) { return None; }
+        let old = previous.replace(current.clone());
+        let old_items = old.as_ref().map_or(&[][..], |snapshot| snapshot.results.as_slice());
+        let positions: HashMap<_, _> = old_items.iter().enumerate().map(|(i, item)| (&item.target, i)).collect();
+        let mut rows = Vec::new();
+        let mut order = Vec::with_capacity(current.results.len());
+        for item in &current.results {
+            let row = current.file_row(item);
+            if let (Some(snapshot), Some(&i)) = (&old, positions.get(&item.target)) {
+                if row == snapshot.file_row(&old_items[i]) {
+                    order.push(i as u64);
+                    continue;
+                }
+            }
+            order.push((old_items.len() + rows.len()) as u64);
+            rows.push(row.into_owned());
+        }
+        if order.iter().copied().eq(0..old_items.len() as u64) { return None; }
+        Some(FileSearchDelta { rows, order })
+    }
+}
+
+// Compare exactly the fields visible across UniFFI without copying unchanged paths and excerpts.
+#[derive(PartialEq)]
+struct FileRowRef<'a> {
+    item: &'a SearchItem,
+    content_matched: bool,
+    content_snippet: Option<&'a str>,
+    modified_at: Option<i64>,
+    added_at: Option<i64>,
+    created_at: Option<i64>,
+    size_bytes: Option<u64>,
+    source_matched: bool,
+}
+
+impl FileRowRef<'_> {
+    fn into_owned(self) -> FileSearchRow {
+        FileSearchRow { item: self.item.clone(), content_matched: self.content_matched,
+            content_snippet: self.content_snippet.map(str::to_owned), modified_at: self.modified_at,
+            added_at: self.added_at, created_at: self.created_at, size_bytes: self.size_bytes,
+            source_matched: self.source_matched }
+    }
+}
+
 impl Session {
+    fn file_row<'a>(&'a self, item: &'a SearchItem) -> FileRowRef<'a> {
+        let criteria = self.file_options.as_ref().and_then(|options| options.criteria.as_ref());
+        let candidate = self.candidates.get(&item.target);
+        let evidence = self.content.as_ref().and_then(|hits| hits.get(&item.target));
+        FileRowRef { item,
+            content_matched: evidence.is_some_and(|hit| !hit.terms.is_empty()),
+            content_snippet: evidence.map(|hit| hit.snippet.as_str()),
+            modified_at: candidate.and_then(|candidate| candidate.modified_at),
+            added_at: candidate.and_then(|candidate| candidate.added_at),
+            created_at: candidate.and_then(|candidate| candidate.created_at),
+            size_bytes: candidate.and_then(|candidate| candidate.size_bytes),
+            source_matched: candidate.is_some_and(|candidate| criteria.is_some_and(|criteria| criteria.source_matches(candidate))),
+        }
+    }
+
     fn content_criteria(&self) -> Option<&crate::FileSearchCriteria> {
         self.content.as_ref()?;
         self.file_options.as_ref()?.criteria.as_ref()
@@ -789,6 +862,37 @@ fn url_target(query: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // A later source can reorder existing files and supply metadata without changing their paths.
+    #[test]
+    fn file_cursor_preserves_rank_and_replaces_enriched_rows() {
+        let root = std::env::temp_dir().join(format!("lightpath-cursor-{}-{}", std::process::id(),
+            SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()));
+        std::fs::create_dir_all(&root).unwrap();
+        let engine = SearchEngine::new(root.to_string_lossy().into_owned()).unwrap();
+        let session = engine.open_session();
+        let cursor = FileSearchCursor::new();
+        let file = |name: &str, modified_at, size_bytes| Candidate {
+            path: format!("/Users/test/{name}"), name: name.into(), modified_at: Some(modified_at), size_bytes, ..Default::default()
+        };
+        engine.search_files(session, 1, "report".into(), FileSearchOptions {
+            sort: FileSearchSort::Modified, ascending: false, ..Default::default()
+        });
+        engine.ingest_candidates(session, 1, vec![file("report-a.pdf", 30, None), file("report-b.pdf", 10, None)]);
+        let first = cursor.read(&engine, session, 1).unwrap();
+        assert_eq!(first.order, [0, 1]);
+        engine.ingest_candidates(session, 1, vec![file("report-b.pdf", 40, Some(512))]);
+        let delta = cursor.read(&engine, session, 1).unwrap();
+        assert_eq!(delta.order, [2, 0]);
+        let rows: Vec<_> = first.rows.into_iter().chain(delta.rows).collect();
+        let ranked: Vec<_> = delta.order.iter().map(|&i| {
+            let row = &rows[i as usize];
+            (row.item.title.as_str(), row.size_bytes)
+        }).collect();
+        assert_eq!(ranked, [("report-b.pdf", Some(512)), ("report-a.pdf", None)]);
+        assert!(cursor.read(&engine, session, 1).is_none());
+        std::fs::remove_dir_all(root).unwrap();
+    }
 
     // Name-only recall after an index refactor must not silently drop purpose-based app searches.
     #[test]
