@@ -32,4 +32,26 @@ final class DialogBarPlacementTests: XCTestCase {
         XCTAssertEqual(upward, DialogSearchController.BarPlacement(
             frame: CGRect(x: 370, y: 70, width: 500, height: 132), inputAtBottom: true))
     }
+
+    // The one-time dialog tip is part of fixedHeight so both downward and upward layouts keep whole rows and never cover the Dock.
+    @MainActor
+    func testBarPlacementReservesOneTimeTipHeightDownwardAndUpward() {
+        let visible = [CGRect(x: 0, y: 0, width: 1440, height: 900)]
+        let fixedHeight = 36 + LauncherModel.tipRowHeight // 66pt
+        // AX dialog bottom=760 -> AppKit minY=140 (140pt below dialog -> floor((140-66)/32) = 2 rows).
+        let dialog = CGRect(x: 220, y: 160, width: 800, height: 600)
+        let downward = DialogSearchController.barPlacement(
+            dialog: dialog, size: CGSize(width: 500, height: fixedHeight + 8 * 32),
+            primaryTop: 900, visibleFrames: visible, fixedHeight: fixedHeight, rowHeight: 32)
+        XCTAssertEqual(downward, DialogSearchController.BarPlacement(
+            frame: CGRect(x: 370, y: 10, width: 500, height: 130), inputAtBottom: false))
+
+        let dockedVisible = [CGRect(x: 0, y: 70, width: 1440, height: 830)]
+        let dockedDialog = CGRect(x: 220, y: 230, width: 800, height: 600)
+        let upward = DialogSearchController.barPlacement(
+            dialog: dockedDialog, size: CGSize(width: 500, height: fixedHeight + 8 * 32),
+            primaryTop: 900, visibleFrames: dockedVisible, fixedHeight: fixedHeight, rowHeight: 32)
+        XCTAssertEqual(upward, DialogSearchController.BarPlacement(
+            frame: CGRect(x: 370, y: 70, width: 500, height: 162), inputAtBottom: true))
+    }
 }

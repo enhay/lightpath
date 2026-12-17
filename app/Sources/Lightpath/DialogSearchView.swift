@@ -30,6 +30,7 @@ struct DialogSearchView: View {
     static func height(_ model: LauncherModel) -> CGFloat {
         36 + model.listHeight + (model.errorMessage == nil ? 0 : 48) + (model.statusMessage == nil ? 0 : 36)
             + (model.showsNoResults ? 28 : 0)
+            + (model.showsDialogTip ? LauncherModel.tipRowHeight : 0)
             + (model.isFeatureMode && model.actionTarget == nil ? (model.searchSession?.statusHeight ?? 26) : 0)
     }
 
@@ -52,6 +53,7 @@ struct DialogSearchView: View {
 
     private var bodySection: some View {
         VStack(spacing: 0) {
+            if model.showsDialogTip && inputAtBottom { dialogTipRow }
             if clippedRows[model.selectedIndex] == true, let item = model.selectedItem {
                 Text(item.target).font(.system(size: 14)).foregroundColor(ThemeToken.foregroundSecondary.color)
                     .frame(maxWidth: .infinity, alignment: .leading).fixedSize(horizontal: false, vertical: true)
@@ -82,6 +84,37 @@ struct DialogSearchView: View {
                 Text(status).font(.system(size: 12)).foregroundColor(ThemeToken.foregroundSecondary.color)
                     .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 12).frame(height: 36)
             }
+            if model.showsDialogTip && !inputAtBottom { dialogTipRow }
+        }
+    }
+
+    private var dialogTipRow: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "info.circle")
+                .font(.system(size: 11.5))
+                .foregroundColor(ThemeToken.foregroundSecondary.color)
+            Text(L10n.text("打字直搜 · ⌘G 跳到 Finder 目录 · ⌘V 粘贴路径或截图"))
+                .font(.system(size: 11.5))
+                .foregroundColor(ThemeToken.foregroundSecondary.color)
+                .lineLimit(1)
+                .truncationMode(.tail)
+            Spacer(minLength: 4)
+            Button { model.dismissDialogTip() } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundColor(ThemeToken.foregroundSecondary.color)
+                    .frame(width: 22, height: 22)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(L10n.text("关闭提示"))
+        }
+        .padding(.leading, 12)
+        .padding(.trailing, 6)
+        .frame(height: LauncherModel.tipRowHeight)
+        .background(ThemeToken.standaloneFilterSelected.color)
+        .overlay(alignment: inputAtBottom ? .bottom : .top) {
+            Rectangle().fill(ThemeToken.divider.color).frame(height: 1)
         }
     }
 

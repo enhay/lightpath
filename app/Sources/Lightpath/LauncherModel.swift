@@ -22,7 +22,10 @@ final class LauncherModel: ObservableObject {
     @Published private(set) var webMode: SearchItem?
     @Published private(set) var actionTarget: SearchItem?
     @Published var previewEnabled = false {
-        didSet { if let searchSession, searchSession.previewEnabled != previewEnabled { searchSession.previewEnabled = previewEnabled } }
+        didSet {
+            if previewEnabled && searchContext == .launcher { dismissLauncherTip() }
+            if let searchSession, searchSession.previewEnabled != previewEnabled { searchSession.previewEnabled = previewEnabled }
+        }
     }
     @Published var inputFocused = false
     @Published var fileWindowFolder: String?
@@ -32,18 +35,20 @@ final class LauncherModel: ObservableObject {
     @Published private(set) var statusMessage: String?
     private(set) var isComposing = false
     private var isPresented = false
+    private var countedLauncherTipForPresentation = false
+    private var launcherTipActiveForPresentation = false
+    static let tipRowHeight: CGFloat = 30
     let searchContext: SearchContext
     var currentApplicationPath: () -> String? = { nil }
     private var recentApplications: RecentApplications?
     private var recentApplicationsError: String?
     var pathExecutor: ((SearchItem) async throws -> Void)?
-    var practiceFolder: URL?
-    var onOpenedFolder: ((String) -> Void)?
     var onDismiss: (() -> Void)?
     var onFileSearch: (() -> Void)?
     var onPresentError: (() -> Void)?
     var focusInput: (() -> Void)?
     var contextProvider: () async -> ExecutionContext = { ExecutionContext() }
+    let onboarding: OnboardingState
     private let configuration: ConfigurationStore
     private let executor: ItemExecutor
     private let searchFeature: (any SearchFeature)?
@@ -69,11 +74,12 @@ final class LauncherModel: ObservableObject {
     private var actionReturnState: (query: String, webMode: SearchItem?, selection: SearchItem?)?
 
     init(configuration: ConfigurationStore, index: ApplicationIndex?, executor: ItemExecutor, sharedEngine: SearchEngine? = nil, searchContext: SearchContext = .launcher,
-         searchFeature: (any SearchFeature)? = SearchFeatures.current) {
+         searchFeature: (any SearchFeature)? = SearchFeatures.current, onboarding: OnboardingState? = nil) {
         self.configuration = configuration
         self.executor = executor
         self.searchFeature = searchFeature
         self.searchContext = searchContext
+        self.onboarding = onboarding ?? OnboardingState()
         if searchContext == .launcher {
             do { recentApplications = try RecentApplications(directory: configuration.url.deletingLastPathComponent()) }
             catch { recentApplicationsError = L10n.text("无法读取最近应用：%1$@", String(describing: error.localizedDescription)) }
@@ -88,6 +94,9 @@ final class LauncherModel: ObservableObject {
         configuration.$value.sink { [weak self] value in
             if sharedEngine == nil { self?.applyConfiguration(value) }
             else { self?.search() }
+        }.store(in: &subscriptions)
+        self.onboarding.objectWillChange.sink { [weak self] _ in
+            DispatchQueue.main.async { [weak self] in self?.objectWillChange.send() }
         }.store(in: &subscriptions)
         NotificationCenter.default.publisher(for: Notification.Name("LightpathFolderIndexDidChange"))
             .receive(on: DispatchQueue.main).sink { [weak self] _ in self?.refreshIndexResults() }.store(in: &subscriptions)
@@ -120,9 +129,27 @@ final class LauncherModel: ObservableObject {
         guard showsNoResults, actionTarget == nil, webMode == nil else { return nil }
         return searchFeature?.emptyResultsSuggestion(query: query, configuration: configuration)
     }
+    var launcherHotkeyDisplayName: String { ShortcutBinding.displayName(configuration.value.hotkeys.launcher) }
+    var showsLauncherTip: Bool {
+        searchContext == .launcher
+            && launcherTipActiveForPresentation
+            && !onboarding.isLauncherTipDismissed
+            && !onboarding.isPracticeActive
+            && query.isEmpty && !isComposing
+            && !isFeatureMode && actionTarget == nil && webMode == nil
+            && errorMessage == nil && statusMessage == nil
+            && !items.isEmpty
+    }
+    var showsDialogTip: Bool {
+        searchContext == .dialog
+            && onboarding.shouldShowDialogTip
+            && !isFeatureMode && actionTarget == nil
+            && errorMessage == nil && statusMessage == nil
+    }
     var contentHeight: CGFloat {
         58 + (items.isEmpty ? (showsNoResults ? 44 : 0) : 9 + listHeight)
             + (isFeatureMode && actionTarget == nil ? (searchSession?.statusHeight ?? 26) : (errorMessage == nil ? 0 : 48) + (statusMessage == nil ? 0 : 36))
+            + (showsLauncherTip ? Self.tipRowHeight : 0)
     }
     var placeholder: String { isFeatureMode && actionTarget == nil ? searchSession!.placeholder : actionTarget != nil ? L10n.actionCue : webMode == nil ? L10n.launcherCue : L10n.webSearchCue }
 
@@ -162,9 +189,33 @@ final class LauncherModel: ObservableObject {
 
     func setPresented(_ presented: Bool) {
         isPresented = presented
-        if presented { ChatFileLocationDiscovery.shared.refresh() }
-        if !presented { cancelPendingSearch(); exitSearchFeature() }
-        else if errorMessage == nil { search() }
+        if !presented {
+            countedLauncherTipForPresentation = false
+            launcherTipActiveForPresentation = false
+            cancelPendingSearch()
+            exitSearchFeature()
+        } else {
+            ChatFileLocationDiscovery.shared.refresh()
+            if errorMessage == nil { search() }
+            updateLauncherTipEligibility()
+        }
+    }
+
+    func dismissLauncherTip() {
+        launcherTipActiveForPresentation = false
+        onboarding.dismissLauncherTip()
+    }
+
+    func dismissDialogTip() {
+        onboarding.dismissDialogTip()
+    }
+
+    private func updateLauncherTipEligibility() {
+        guard isPresented, searchContext == .launcher, !countedLauncherTipForPresentation,
+              query.isEmpty, !isComposing, !isFeatureMode, actionTarget == nil, webMode == nil,
+              !items.isEmpty else { return }
+        countedLauncherTipForPresentation = true
+        launcherTipActiveForPresentation = onboarding.beginLauncherEmptyPresentation()
     }
 
     func finishCompositionIfNeeded(_ text: String) {
@@ -277,6 +328,7 @@ final class LauncherModel: ObservableObject {
         actionTarget = target
         actions = available
         webMode = nil
+        if searchContext == .launcher { dismissLauncherTip() }
         setQuery("")
         focusInput?()
         return true
@@ -302,13 +354,13 @@ final class LauncherModel: ObservableObject {
     func makeDialogModel() -> LauncherModel? {
         guard let engine else { return nil }
         return LauncherModel(configuration: configuration, index: nil, executor: executor,
-                             sharedEngine: engine, searchContext: .dialog)
+                             sharedEngine: engine, searchContext: .dialog, onboarding: onboarding)
     }
 
     func makeFinderModel() -> LauncherModel? {
         guard let engine else { return nil }
         return LauncherModel(configuration: configuration, index: nil, executor: executor,
-                             sharedEngine: engine, searchContext: .fileManager)
+                             sharedEngine: engine, searchContext: .fileManager, onboarding: onboarding)
     }
 
     func executeFileWindowAction(_ action: CommandDefinition, target: SearchItem) {
@@ -609,13 +661,7 @@ final class LauncherModel: ObservableObject {
     }
 
     private func replaceItems(_ incoming: [SearchItem], preservingSelection: Bool = false) {
-        var results = incoming
-        if let folder = practiceFolder, actionTarget == nil, webMode == nil, !isFeatureMode,
-           query.localizedCaseInsensitiveCompare(folder.lastPathComponent) == .orderedSame {
-            // A newly created practice folder may not have reached Spotlight yet.
-            results.removeAll { $0.target == folder.path }
-            results.insert(DialogSearchController.pathItem(folder.path, isFolder: true), at: 0)
-        }
+        let results = incoming
         let selection = restoredSelection ?? (preservingSelection ? selectedItem : nil)
         if !results.isEmpty { hasCompletedEmptySearch = false }
         items = results.map { result in
@@ -635,6 +681,7 @@ final class LauncherModel: ObservableObject {
         }
         if preservingSelection || searchContext == .dialog { setVisibleIndices(visibleIndices) }
         else { visibleIndices = Array(results.indices.prefix(9)) }
+        updateLauncherTipEligibility()
     }
 
     private func searchActions(for target: SearchItem) {
@@ -759,7 +806,6 @@ final class LauncherModel: ObservableObject {
                     self.onPresentError?()
                     return
                 }
-                if item.kind == .folder { self.onOpenedFolder?(item.target) }
                 self.webMode = nil
                 self.actionTarget = nil
                 self.actionReturnState = nil

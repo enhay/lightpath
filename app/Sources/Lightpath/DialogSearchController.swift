@@ -55,6 +55,7 @@ final class DialogSearchController: NSObject, NSWindowDelegate, NSMenuDelegate {
         model.pathExecutor = { [weak self] item in
             guard let self else { throw ItemExecutionError(message: L10n.text("目标对话框已关闭")) }
             try await self.navigate(item.target, isFolder: item.kind != .file)
+            self.model.dismissDialogTip()
         }
         model.contextProvider = { [weak self] in
             ExecutionContext(currentFolder: self?.location?.folder, selectedFile: self?.location?.selectedFiles.first,
@@ -304,6 +305,7 @@ final class DialogSearchController: NSObject, NSWindowDelegate, NSMenuDelegate {
                 catch is CancellationError { }
                 catch { self.model.reportError(error.localizedDescription) }
             } else {
+                self.model.dismissDialogTip()
                 self.model.executeMenuItem(Self.pathItem(target.path, isFolder: !target.isFile))
             }
         }

@@ -45,6 +45,33 @@ struct LauncherView: View {
                     .padding(.horizontal, 20).frame(height: 48)
                     .accessibilityLabel(error)
             }
+            if model.showsLauncherTip {
+                HStack(spacing: 8) {
+                    Image(systemName: "info.circle")
+                        .font(.system(size: 11.5))
+                        .foregroundColor(ThemeToken.foregroundSecondary.color)
+                    Text(L10n.text("→ 动作菜单 · ⌥P 预览 · 再按 %1$@ 进文件大窗口", model.launcherHotkeyDisplayName))
+                        .font(.system(size: 11.5))
+                        .foregroundColor(ThemeToken.foregroundSecondary.color)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                    Spacer(minLength: 4)
+                    Button { model.dismissLauncherTip() } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 10, weight: .medium))
+                            .foregroundColor(ThemeToken.foregroundSecondary.color)
+                            .frame(width: 22, height: 22)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(L10n.text("关闭提示"))
+                }
+                .padding(.leading, 20)
+                .padding(.trailing, 12)
+                .frame(height: LauncherModel.tipRowHeight)
+                .background(ThemeToken.standaloneFilterSelected.color)
+                .overlay(alignment: .top) { Rectangle().fill(ThemeToken.divider.color).frame(height: 1) }
+            }
         }
         .frame(width: 570)
         .background(ThemeToken.solidBackground.color)

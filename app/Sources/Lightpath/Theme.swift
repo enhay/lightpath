@@ -98,10 +98,4 @@ extension L10n {
     static let openSettings = L10n.text("设置…")
     static let permissions = L10n.text("轻径权限")
     static let accessibility = L10n.text("辅助功能")
-    static let granted = L10n.text("已授权")
-    static let notGranted = L10n.text("未授权")
-    static let grant = L10n.text("去授权")
-    static let permissionExplanation = L10n.text("允许轻径 读取当前窗口并响应双击 ⌘。授权后会自动启用，无需重启。")
-    static let inputMonitoring = L10n.text("输入监控")
-    static let inputMonitoringExplanation = L10n.text("快捷键使用辅助功能权限，无需另行开启输入监控。")
 }

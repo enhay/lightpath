@@ -50,9 +50,9 @@ final class AppWindows: NSObject, NSWindowDelegate {
         }
     }
 
-    init(configuration: ConfigurationStore, index: ApplicationIndex, executor: ItemExecutor) {
+    init(configuration: ConfigurationStore, index: ApplicationIndex, executor: ItemExecutor, onboarding: OnboardingState) {
         self.configuration = configuration
-        launcherModel = LauncherModel(configuration: configuration, index: index, executor: executor)
+        launcherModel = LauncherModel(configuration: configuration, index: index, executor: executor, onboarding: onboarding)
         super.init()
         launcherModel.onDismiss = { [weak self] in _ = self?.dismissLauncher() }
         launcherModel.onFileSearch = { [weak self] in self?.showFileSearch() }
@@ -250,8 +250,10 @@ final class AppWindows: NSObject, NSWindowDelegate {
     }
 
     func showFileSearch(using source: LauncherModel? = nil) {
-        guard let results = (source ?? launcherModel).makeFileResultsModel() else { return }
-        (source ?? launcherModel).detachSearchForTransfer()
+        let origin = source ?? launcherModel
+        if origin.searchContext == .launcher { origin.dismissLauncherTip() }
+        guard let results = origin.makeFileResultsModel() else { return }
+        origin.detachSearchForTransfer()
         _ = dismissLauncher()
         let id = UUID()
         let controller = FileSearchWindowController(model: results, theme: theme)
@@ -272,29 +274,52 @@ final class PermissionState: ObservableObject {
 @MainActor
 final class PermissionWindow {
     let state = PermissionState()
-    var appearance: NSAppearance? = AppTheme.light.appearance { didSet { window?.appearance = appearance } }
-    private var window: NSWindow?
+    var appearance: NSAppearance? = AppTheme.light.appearance { didSet { panel?.appearance = appearance } }
+    var isVisible: Bool { panel?.isVisible == true }
+    private var panel: FloatingCardPanel?
+    private var hostingView: NSHostingView<PermissionContent>?
+    private var stateSubscription: AnyCancellable?
 
     func show() {
-        if window == nil {
-            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 480, height: 230),
-                                  styleMask: [.titled, .closable], backing: .buffered, defer: false)
-            window.title = L10n.permissions
-            window.isReleasedWhenClosed = false
-            window.appearance = appearance
-            window.contentView = NSHostingView(rootView: PermissionContent(state: state))
-            window.center()
-            self.window = window
+        if panel == nil {
+            let panel = FloatingCardPanel.make()
+            panel.onCancel = { [weak self] in self?.hide() }
+            let view = NSHostingView(rootView: PermissionContent(state: state, dismiss: { [weak self] in self?.hide() }))
+            panel.contentView = view
+            panel.appearance = appearance
+            self.panel = panel
+            self.hostingView = view
+            stateSubscription = state.objectWillChange.sink { [weak self] in
+                DispatchQueue.main.async { [weak self] in self?.resize(recenter: false) }
+            }
+            resize(recenter: true)
+        } else {
+            panel?.appearance = appearance
+            resize(recenter: false)
         }
-        NSApp.activate(ignoringOtherApps: true)
-        window?.makeKeyAndOrderFront(nil)
+        panel?.orderFrontRegardless()
     }
 
     func closeWhenReady() {
-        if state.accessibility && state.eventTapRunning { window?.close() }
+        if state.accessibility && state.eventTapRunning { hide() }
     }
 
-    func hide() { window?.orderOut(nil) }
+    func hide() { panel?.orderOut(nil) }
+
+    private func resize(recenter: Bool) {
+        guard let panel, let view = hostingView else { return }
+        view.layoutSubtreeIfNeeded()
+        let size = view.fittingSize
+        guard size.width > 0, size.height > 0 else { return }
+        let previous = panel.frame
+        panel.setContentSize(size)
+        if recenter || previous.width == 0 {
+            panel.setFrameOrigin(FloatingCardPanel.upperCenterOrigin(for: size, on: FloatingCardPanel.activeScreen()))
+        } else {
+            let area = (panel.screen ?? FloatingCardPanel.activeScreen())?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+            panel.setFrameOrigin(FloatingCardPanel.clampedOrigin(NSPoint(x: previous.minX, y: previous.maxY - size.height), size: size, in: area))
+        }
+    }
 
     static func requestAccessibility() {
         let prompt = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
@@ -312,30 +337,51 @@ final class PermissionWindow {
 
 private struct PermissionContent: View {
     @ObservedObject var state: PermissionState
+    let dismiss: () -> Void
+
+    private var needsRetoggle: Bool { state.accessibility && !state.eventTapRunning }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            Text(L10n.permissionExplanation)
-                .foregroundColor(ThemeToken.foregroundPrimary.color)
-            HStack {
-                Text(L10n.accessibility)
-                Spacer()
-                Text(state.accessibility ? L10n.granted : L10n.notGranted)
-                    .foregroundColor(ThemeToken.foregroundSecondary.color)
-                Button(L10n.grant) { PermissionWindow.requestAccessibility() }
-                    .disabled(state.accessibility)
-            }
-            VStack(alignment: .leading, spacing: 4) {
-                Text("\(L10n.inputMonitoring)：\(state.inputMonitoring ? L10n.granted : L10n.notGranted)")
-                Text(L10n.inputMonitoringExplanation).font(.system(size: 12))
-                if state.accessibility && !state.eventTapRunning {
-                    Text(L10n.text("快捷键暂不可用，请在系统设置中重新开启 LessFinder 的辅助功能权限。")).font(.system(size: 12))
+        FloatingCardSurface(width: 380) {
+            VStack(alignment: .leading, spacing: 14) {
+                HStack(spacing: 8) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.system(size: 14))
+                        .foregroundStyle(Color(nsColor: .systemRed))
+                    Text(needsRetoggle ? L10n.text("快捷键暂不可用") : L10n.text("需要辅助功能权限"))
+                        .font(.system(size: 15, weight: .semibold))
+                    Spacer()
+                    FloatingCardCloseButton(label: L10n.text("稍后处理"), action: dismiss)
+                }
+
+                Text(needsRetoggle
+                     ? L10n.text("系统显示已授权，但监听未生效（常见于应用更新后）。请在「辅助功能」中先关闭 LessFinder 再重新开启。")
+                     : L10n.text("用于全局呼出快捷键与文件窗口集成，普通搜索完全在本机完成。"))
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(ThemeToken.foregroundSecondary.color)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                Button {
+                    PermissionWindow.requestAccessibility()
+                } label: {
+                    Text(L10n.text("打开辅助功能设置…"))
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
+
+                HStack {
+                    Button(L10n.text("在 Finder 中显示")) {
+                        FloatingCardPanel.revealAppInFinder()
+                    }
+                    .buttonStyle(.link)
+                    .font(.system(size: 11.5, weight: .medium))
+                    Spacer()
+                    Text(L10n.text("恢复后自动关闭"))
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(ThemeToken.foregroundSecondary.color)
                 }
             }
-            .foregroundColor(ThemeToken.foregroundSecondary.color)
         }
-        .padding(24)
-        .frame(width: 480, height: 230)
-        .background(ThemeToken.solidBackground.color)
     }
 }

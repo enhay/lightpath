@@ -19,6 +19,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let focusTracker = FocusTracker()
     private lazy var eventMonitor = GlobalEventMonitor(focusTracker: focusTracker)
     private let configuration = ConfigurationStore()
+    private let onboarding = OnboardingState()
     private let applicationIndex = ApplicationIndex()
     private lazy var itemExecutor = ItemExecutor(
         configuration: configuration,
@@ -30,7 +31,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             try index.rebuild()
         })
     private lazy var windows: AppWindows = {
-        let windows = AppWindows(configuration: configuration, index: applicationIndex, executor: itemExecutor)
+        let windows = AppWindows(configuration: configuration, index: applicationIndex, executor: itemExecutor, onboarding: onboarding)
         windows.executionContextProvider = { [weak self] in
             guard let self else { return ExecutionContext() }
             return await self.executionContext()
@@ -54,7 +55,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }()
     private let permissionWindow = PermissionWindow()
     private let settingsWindow = SettingsWindow()
-    private let welcomeWindow = WelcomeWindow()
+    private lazy var welcomeWindow: WelcomeWindow = {
+        let welcome = WelcomeWindow(onboarding: onboarding, configuration: configuration)
+        welcome.onPracticeStateChange = { [weak self] active in
+            self?.eventMonitor.bypassFullScreen = active
+        }
+        welcome.onDismissLauncher = { [weak self] in
+            _ = self?.windows.dismissLauncher()
+        }
+        welcome.onOpenSettings = { [weak self] in
+            self?.openSettings()
+        }
+        return welcome
+    }()
     private var statusItem: NSStatusItem?
     private var statusAppearance: (warning: Bool, toolTip: String)?
     private var permissionTimer: Timer?
@@ -89,13 +102,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         focusTracker.start()
         dialogs?.start()
         finder?.start()
-        finder?.onGuideMenu = { [weak self] folder, open in self?.welcomeWindow.finderMenu(folder: folder, open: open) }
-        finder?.onFolderNavigation = { [weak self] origin, path in self?.welcomeWindow.navigated(from: origin, to: path) }
-        windows.launcherModel.onOpenedFolder = { [weak self] in self?.welcomeWindow.openedFolder($0) }
         windows.onLauncherVisibilityChange = { [weak self] in self?.refreshGuide() }
         eventMonitor.dialogInterceptor = { [weak self] type, event in
             guard let self else { return false }
-            return self.welcomeWindow.intercept(type, event: event) || (self.dialogs?.intercept(type, event: event) ?? false) || (self.finder?.intercept(type, event: event) ?? false)
+            return (self.dialogs?.intercept(type, event: event) ?? false) || (self.finder?.intercept(type, event: event) ?? false)
         }
         eventMonitor.onDoubleCommand = { [weak self] in self?.windows.showLauncher() }
         eventMonitor.onEscape = { [weak self] in
@@ -124,9 +134,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                           selector: #selector(refreshPermissions), userInfo: nil, repeats: true)
         RunLoop.main.add(timer, forMode: .common)
         permissionTimer = timer
-        if !UserDefaults.standard.bool(forKey: "didShowWelcome") {
-            showWelcome()
-            UserDefaults.standard.set(true, forKey: "didShowWelcome")
+        if !onboarding.hasCompletedOnboarding {
+            showOnboarding()
         } else if !AXIsProcessTrusted() || !eventMonitor.snapshot.isRunning {
             permissionWindow.show()
         }
@@ -177,7 +186,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        if welcomeWindow.isVisible { refreshGuide() }
+        if welcomeWindow.isVisible { welcomeWindow.bringToFront() }
+        else if permissionWindow.isVisible { permissionWindow.show() }
         else { openSettings() }
         return true
     }
@@ -197,7 +207,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             if trusted && eventMonitor.snapshot.isRunning { permissionWindow.closeWhenReady() }
             else if wasInitialized {
                 _ = windows.dismissLauncher()
-                if !welcomeWindow.isVisible { permissionWindow.show() }
+                if onboarding.hasCompletedOnboarding && !welcomeWindow.isVisible { permissionWindow.show() }
             }
         }
         permissionWindow.state.eventTapRunning = eventMonitor.snapshot.isRunning
@@ -268,17 +278,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func showWelcome() {
         permissionWindow.hide()
         _ = windows.dismissLauncher()
-        welcomeWindow.start(model: windows.launcherModel) { [weak self] in self?.refreshGuide() }
+        welcomeWindow.showGuide(launcherModel: windows.launcherModel, permissions: permissionWindow.state)
+    }
+
+    private func showOnboarding() {
+        permissionWindow.hide()
+        _ = windows.dismissLauncher()
+        welcomeWindow.showOnboarding(launcherModel: windows.launcherModel, permissions: permissionWindow.state)
     }
 
     private func refreshGuide() {
         guard welcomeWindow.isVisible else { return }
-        let statusAnchor = statusItem?.button.flatMap { button in
-            button.window?.convertToScreen(button.convert(button.bounds, to: nil))
-        }
-        welcomeWindow.update(configuration: configuration, permissions: permissionWindow.state,
-                             statusAnchor: statusAnchor, launcher: windows.launcher,
-                             finderLocation: finder?.location, finderAutomationDenied: finder?.automationDenied == true)
+        welcomeWindow.update(permissions: permissionWindow.state, launcher: windows.launcher)
     }
 
     @objc private func showIndexPermission() { folderIndex?.showPermission() }

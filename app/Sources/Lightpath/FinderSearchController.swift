@@ -23,8 +23,6 @@ final class FinderSearchController: NSObject, NSWindowDelegate {
     private var generation: UInt64 = 0
     private var cachedListFocused = false
     private var running = false
-    var onGuideMenu: ((String?, Bool) -> Void)?
-    var onFolderNavigation: ((String?, String) -> Void)?
     private var menuTracking = false
     private var executionTarget: FinderAdapter?
     private var updateScheduled = false
@@ -156,11 +154,9 @@ final class FinderSearchController: NSObject, NSWindowDelegate {
             if isFolder { try await adapter.openFolder(path) }
             else { try await adapter.openFile(path) }
         }
-        let origin = location?.folder
         navigationTask = operation
         defer { navigationTask = nil; refresh() }
         try await withTaskCancellationHandler(operation: { try await operation.value }, onCancel: { operation.cancel() })
-        if isFolder { onFolderNavigation?(origin, path) }
     }
 
     // The shared tap only consults cached focus and copies event scalars. Hit testing is deferred.
@@ -430,8 +426,6 @@ final class FinderSearchController: NSObject, NSWindowDelegate {
             self.add(L10n.text("设置…"), to: menu, action: self.openSettings)
             let screenTop = NSScreen.screens.first?.frame.maxY ?? 0
             let position = point.map { NSPoint(x: $0.x, y: screenTop - $0.y) } ?? NSEvent.mouseLocation
-            self.onGuideMenu?(currentFolder, true)
-            defer { self.onGuideMenu?(currentFolder, false) }
             menu.popUp(positioning: nil, at: position, in: nil)
         }
     }

@@ -24,6 +24,7 @@ final class GlobalEventMonitor {
             }
         }
     }
+    var bypassFullScreen = false
     private let focusTracker: FocusTracker
     private var tap: CFMachPort?
     private var source: CFRunLoopSource?
@@ -55,7 +56,7 @@ final class GlobalEventMonitor {
     }
 
     private var canInvokeLauncher: Bool {
-        !isSecureInputEnabled && (!ignoreFullScreen || !focusTracker.snapshot.isFullScreen)
+        !isSecureInputEnabled && (bypassFullScreen || !ignoreFullScreen || !focusTracker.snapshot.isFullScreen)
     }
 
     private func invokeLauncher() {
