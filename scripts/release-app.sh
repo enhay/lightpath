@@ -14,7 +14,7 @@ fi
 export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}"
 PROFILE="${NOTARY_PROFILE:-Lightpath-Notary}"
 "$ROOT/scripts/build-app.sh" --build-only
-APP="$ROOT/build/LessFinder.app"
+APP="$ROOT/build/.staging.noindex/LessFinder.app"
 VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Contents/Info.plist")"
 OUTPUT="$ROOT/build/releases/$VERSION"
 mkdir -p "$OUTPUT"
@@ -29,7 +29,7 @@ codesign --verify --strict --verbose=2 "$APP"
 spctl --assess --type execute --verbose=2 "$APP"
 ditto -c -k --keepParent "$APP" "$OUTPUT/LessFinder-$VERSION-arm64.zip"
 
-STAGING="$(mktemp -d "$ROOT/build/lightpath-dmg.XXXXXX")"
+STAGING="$(mktemp -d "${APP%/*}/lightpath-dmg.XXXXXX")"
 trap 'rm -rf "$STAGING"' EXIT
 ditto "$APP" "$STAGING/LessFinder.app"
 ln -s /Applications "$STAGING/Applications"

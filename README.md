@@ -30,7 +30,7 @@
 
 安装 Xcode 和 Rust stable，并添加 `aarch64-apple-darwin` 目标。若没有 Developer ID Application 或现有的本地签名证书，先运行一次 `./scripts/create-signing-certificate.sh`。有多个 Developer ID 时，用 `SIGNING_IDENTITY` 指定完整证书名称。
 
-退出正在运行的轻径，在仓库根目录运行 `./scripts/build-app.sh`，然后通过 `open "$HOME/Applications/LessFinder.app"` 启动。仅构建可使用 `./scripts/build-app.sh --build-only`。
+退出正在运行的轻径，在仓库根目录运行 `./scripts/build-app.sh`，按输出的命令启动。脚本在原位置更新 `/Applications` 或 `~/Applications` 中的 LessFinder，首次安装到 `~/Applications`。只想构建或保留已安装的官方版时，运行 `./scripts/build-app.sh --build-only`。
 
 ## 开源与反馈
 

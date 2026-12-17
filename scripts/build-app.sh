@@ -46,7 +46,8 @@ cd "$ROOT/app"
 swift build -c release --arch arm64 \
     -Xswiftc -Xclang-linker -Xswiftc -isysroot -Xswiftc -Xclang-linker -Xswiftc "$(xcrun --show-sdk-path)"
 BIN_DIR="$(swift build -c release --arch arm64 --show-bin-path)"
-APP="$ROOT/build/LessFinder.app"
+# Keep intermediate app bundles out of Spotlight.
+APP="$ROOT/build/.staging.noindex/LessFinder.app"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 rm -rf "$APP/Contents/Resources/Lightpath_Lightpath.bundle" "$APP/Contents/Resources/Lightpath_LightpathAI.bundle"
 cp "$BIN_DIR/LessFinder" "$APP/Contents/MacOS/LessFinder"
@@ -106,14 +107,38 @@ if pgrep -x LessFinder >/dev/null || pgrep -x Lightpath >/dev/null; then
     echo "请先从菜单栏退出轻径（LessFinder 或旧版 Lightpath），再运行安装。构建结果：$APP" >&2
     exit 1
 fi
-INSTALL_PATH="$HOME/Applications/LessFinder.app"
-mkdir -p "$HOME/Applications"
-# ditto merges directories, so remove bundles retired by a build-variant switch.
-rm -rf "$INSTALL_PATH/Contents/Resources/Lightpath_Lightpath.bundle" "$INSTALL_PATH/Contents/Resources/Lightpath_LightpathAI.bundle"
-ditto "$APP" "$INSTALL_PATH"
-codesign --verify --strict --verbose=2 "$INSTALL_PATH"
+INSTALL_DIR="$HOME/Applications"
+if [[ -d /Applications/LessFinder.app ]]; then
+    if [[ -d "$INSTALL_DIR/LessFinder.app" ]]; then
+        echo "发现两份轻径，请先选定保留的版本：/Applications/LessFinder.app 和 $INSTALL_DIR/LessFinder.app" >&2
+        exit 1
+    fi
+    INSTALL_DIR=/Applications
+fi
+INSTALL_PATH="$INSTALL_DIR/LessFinder.app"
+mkdir -p "$INSTALL_DIR"
+# Swap the whole bundle so a failed copy leaves the installed app intact and
+# switching editions never mixes resources or notarization tickets.
+STAGING="$(mktemp -d "$INSTALL_DIR/.LessFinder.XXXXXX")"
+trap 'rm -rf "$STAGING"' EXIT
+NEXT="$STAGING/LessFinder.app"
+ditto "$APP" "$NEXT"
+codesign --verify --strict --verbose=2 "$NEXT"
+if [[ -e "$INSTALL_PATH" ]]; then
+    if [[ "$(plutil -extract CFBundleIdentifier raw "$INSTALL_PATH/Contents/Info.plist")" != dev.zhaohua.lightpath ]]; then
+        echo "安装位置已被其他应用占用：$INSTALL_PATH" >&2
+        exit 1
+    fi
+    xcrun swift -e 'import Darwin
+        if renamex_np(CommandLine.arguments[1], CommandLine.arguments[2], UInt32(RENAME_SWAP)) != 0 {
+            perror("renamex_np")
+            exit(1)
+        }' "$NEXT" "$INSTALL_PATH"
+else
+    mv "$NEXT" "$INSTALL_PATH"
+fi
 # ditto keeps the bundle's old mtime, so LaunchServices would keep serving a cached (possibly blank) icon.
 touch "$INSTALL_PATH"
 /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$INSTALL_PATH"
 echo "已安装：$INSTALL_PATH"
-echo '请通过 open "$HOME/Applications/LessFinder.app" 启动，使系统权限归属 LessFinder。'
+echo "启动：open \"$INSTALL_PATH\""
