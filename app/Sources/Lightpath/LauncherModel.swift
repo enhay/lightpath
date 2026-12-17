@@ -31,6 +31,15 @@ final class LauncherModel: ObservableObject {
     }
     @Published var inputFocused = false
     @Published var fileWindowFolder: String?
+    @Published var finderFolder: SearchItem?
+
+    var finderRecommendation: SearchItem? {
+        guard searchContext == .dialog, query.isEmpty, !isComposing, items.isEmpty,
+              !isFeatureMode, actionTarget == nil, webMode == nil, errorMessage == nil, statusMessage == nil,
+              let finderFolder, finderFolder.target != fileWindowFolder else { return nil }
+        return finderFolder
+    }
+
     @Published private(set) var isSearching = false
     @Published private(set) var isExecuting = false
     @Published private(set) var errorMessage: String?

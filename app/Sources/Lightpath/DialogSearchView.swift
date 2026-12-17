@@ -29,6 +29,7 @@ struct DialogSearchView: View {
 
     static func height(_ model: LauncherModel) -> CGFloat {
         36 + model.listHeight + (model.errorMessage == nil ? 0 : 48) + (model.statusMessage == nil ? 0 : 36)
+            + (model.finderRecommendation == nil ? 0 : model.rowHeight)
             + (model.showsNoResults ? 28 : 0)
             + (model.showsDialogTip ? LauncherModel.tipRowHeight : 0)
             + model.featureStatusHeight
@@ -62,6 +63,13 @@ struct DialogSearchView: View {
                     .background(GeometryReader { geometry in ThemeToken.clear.color.preference(key: DialogInfoHeight.self, value: geometry.size.height) })
             }
             if !model.items.isEmpty { results }
+            else if let folder = model.finderRecommendation {
+                Button { model.executeMenuItem(folder) } label: {
+                    DialogResultRow(item: folder, index: 0, selected: false, hint: "⌘G", isAction: false,
+                        subtitle: (folder.target as NSString).deletingLastPathComponent, decoration: nil, source: "Finder")
+                        .contentShape(Rectangle())
+                }.buttonStyle(.plain)
+            }
             else if model.showsNoResults {
                 if let suggestion = model.emptyResultsSuggestion {
                     Button(action: model.activateEmptyResultsSuggestion) {
@@ -158,7 +166,7 @@ struct DialogSearchView: View {
             }.frame(height: 36)
                 .overlay(alignment: inputAtBottom ? .top : .bottom) {
                     if model.isFeatureSubmode { Rectangle().fill(ThemeToken.primaryAccent.color).frame(height: 2) }
-                    else if !model.items.isEmpty { Rectangle().fill(ThemeToken.divider.color).frame(height: 1) }
+                    else if !model.items.isEmpty || model.finderRecommendation != nil { Rectangle().fill(ThemeToken.divider.color).frame(height: 1) }
                 }
     }
 
@@ -226,6 +234,7 @@ private struct DialogResultRow: View {
     let isAction: Bool
     let subtitle: String
     let decoration: SearchResultDecoration?
+    var source: String? = nil
     @State private var hovered = false
 
     var body: some View {
@@ -236,6 +245,10 @@ private struct DialogResultRow: View {
                 } else { Image(systemName: item.kind == .command ? "terminal" : "magnifyingglass").resizable().scaledToFit() }
             }.foregroundColor(ThemeToken.foregroundPrimary.color).frame(width: 16, height: 16).padding(.leading, 12).padding(.trailing, 8)
             Text(highlightedTitle).font(.system(size: 15)).lineLimit(1).layoutPriority(1)
+            if let source {
+                Text(" (\(source))").font(.system(size: 13)).foregroundColor(ThemeToken.foregroundSecondary.color)
+                    .fixedSize()
+            }
             if !isAction {
                 Text(subtitle).font(.system(size: 13)).foregroundColor(ThemeToken.foregroundSecondary.color)
                     .lineLimit(1).truncationMode(.tail).frame(maxWidth: .infinity, alignment: .trailing).padding(.leading, 30)

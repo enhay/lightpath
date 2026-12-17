@@ -217,6 +217,7 @@ final class DialogSearchController: NSObject, NSWindowDelegate, NSMenuDelegate {
         lastActiveIdentity = next.identity
         hideTask?.cancel()
         recordObservedVisits(next, location: location)
+        if returned { model.finderFolder = nil }
         if returned, !isNew, pendingQuickSwitch {
             pendingQuickSwitch = false
             if configuration.value.general.autoQuickSwitch {
@@ -224,6 +225,7 @@ final class DialogSearchController: NSObject, NSWindowDelegate, NSMenuDelegate {
                 return
             }
         }
+        if returned { refreshFinder() }
         if suppressedIdentity != next.identity { show(focus: false) }
     }
 
@@ -236,9 +238,9 @@ final class DialogSearchController: NSObject, NSWindowDelegate, NSMenuDelegate {
             guard !Task.isCancelled, self.running else { return }
             let refreshAgain = self.needsFinderRefresh
             self.needsFinderRefresh = false
-            guard NSWorkspace.shared.frontmostApplication?.bundleIdentifier == "com.apple.finder" else { return }
+            if refreshAgain { self.refreshFinder(); return }
             self.finderWindowID = result?.id
-            if refreshAgain { self.refreshFinder() }
+            self.model.finderFolder = result?.target.folderItem
         }
     }
 
@@ -284,6 +286,10 @@ final class DialogSearchController: NSObject, NSWindowDelegate, NSMenuDelegate {
 
     func quickSwitch(automatically: Bool = false) {
         guard !navigating, !automaticSwitchPending else { return }
+        if !automatically, panel?.isVisible == true, let item = model.finderRecommendation {
+            model.executeMenuItem(item)
+            return
+        }
         automaticSwitchPending = automatically
         suppressedIdentity = nil
         let identity = adapter?.identity
@@ -299,6 +305,7 @@ final class DialogSearchController: NSObject, NSWindowDelegate, NSMenuDelegate {
             guard let latest else { self.model.reportError(L10n.text("最近的 Finder 窗口没有可用的文件夹")); return }
             self.finderWindowID = latest.id
             let target = latest.target
+            self.model.finderFolder = target.folderItem
             if automatically {
                 // Returning from Finder updates the dialog without dismissing its search bar.
                 do { try await self.navigate(target.path, isFolder: !target.isFile) }
@@ -333,6 +340,7 @@ final class DialogSearchController: NSObject, NSWindowDelegate, NSMenuDelegate {
         try Task.checkCancellation()
         if let fresh = await Task.detached(operation: { adapter.readLocation() }).value {
             location = fresh
+            model.fileWindowFolder = fresh.folder
             // Focus changes during the jump cleared these, and the skipped reread is what would have restored them.
             cachedDialogActive = true
             cachedListFocused = fresh.listFocused
@@ -748,6 +756,7 @@ extension ConfigurationStore {
 }
 
 struct FinderJumpTarget: Sendable {
+    var folderItem: SearchItem? { isFile ? nil : .pathItem(path, isFolder: true) }
     let path: String
     let isFile: Bool
 }
