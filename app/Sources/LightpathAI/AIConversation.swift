@@ -8,12 +8,24 @@ struct AISearchCandidate: Sendable {
     var judgment: AIFileJudgment?
     var sourceTerms: Set<String>
     var isNew: Bool
-    var unjudgedReason: String?
+    enum UnjudgedReason: Sendable { case unsafeDirectory, metadataTooLong }
+    var unjudgedReason: UnjudgedReason?
     /// Position in the engine's ranking for the latest query that returned this file.
     var rank = Int.max
 }
 
 enum AIConversationPhase { case idle, running, completed, failed, cancelled }
+
+enum AIStatusAction { case retry, findMore, applyClues, submitSubmode }
+
+struct AISearchRun {
+    enum Kind { case initial, revised, findMore, updateClues }
+    enum Stage { case preparing, searching, evaluating, waiting }
+    let kind: Kind
+    let stage: Stage
+    let addedCount: Int
+    let judgmentsChanged: Bool
+}
 
 /// Implemented in source alongside the UI. Only the implementation owns prompts and turn policy.
 @MainActor
@@ -24,7 +36,6 @@ protocol AIConversation: ObservableObject where ObjectWillChangePublisher == Obs
     var service: AIService { get }
     var phase: AIConversationPhase { get }
     var description: String { get }
-    var draft: String { get }
     var activeDraft: String { get }
     var isEdited: Bool { get }
     var isSubmodeActive: Bool { get }
@@ -37,17 +48,14 @@ protocol AIConversation: ObservableObject where ObjectWillChangePublisher == Obs
     var selectedIDs: Set<String> { get }
     var selectedID: String? { get }
     var previewEnabled: Bool { get set }
-    var status: String { get }
-    var statusAction: String? { get }
-    var accessibilityStatus: String { get }
-    var errorMessage: String? { get }
+    var run: AISearchRun { get }
+    var statusActionKind: AIStatusAction? { get }
+    var failure: (any Error)? { get }
     var shouldSubmit: Bool { get }
-    var canContinue: Bool { get }
 
     func edit(_ value: String)
     func submit()
     func continueSearching(clue: String?)
-    func applyClueChanges()
     func enterSubmode()
     func exitSubmode()
     func removeClue(at index: Int)
@@ -59,5 +67,5 @@ extension AIConversation {
     var isLocalService: Bool { service.isLocal }
     var serviceAddress: String? { try? service.keychainAccount }
     var isRunning: Bool { phase == .running }
-    var hasContextStrip: Bool { isSubmodeActive || !clues.isEmpty }
+    var highMatchCount: Int { candidates.count { $0.judgment?.level == .high } }
 }

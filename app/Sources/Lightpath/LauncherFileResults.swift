@@ -5,17 +5,18 @@ import LightpathCore
 @MainActor
 final class LauncherFileResultsModel: ObservableObject {
     @Published private(set) var searchSession: (any FeatureSearchSession)?
+    private(set) var featureState: FeatureSearchState?
     private var featureSubscription: AnyCancellable?
     var isFeatureMode: Bool { searchSession != nil }
-    var isFeatureSubmode: Bool { searchSession?.isSubmodeActive == true }
-    var featureStatusHeight: CGFloat { searchSession?.statusHeight ?? 0 }
+    var isFeatureSubmode: Bool { featureState?.isSubmodeActive == true }
+    var featureStatusHeight: CGFloat { searchSession?.presentation.statusHeight ?? 0 }
     var tableRows: [Int?] {
         var values = rows.indices.map { Optional($0) }
-        for section in (searchSession?.sections ?? []).reversed() { values.insert(nil, at: section.startIndex) }
+        for section in (featureState?.sections ?? []).reversed() { values.insert(nil, at: section.startIndex) }
         return values
     }
     func sectionTitle(at tableRow: Int) -> String? {
-        (searchSession?.sections ?? []).enumerated().first { $0.element.startIndex + $0.offset == tableRow }?.element.title
+        (featureState?.sections ?? []).enumerated().first { $0.element.startIndex + $0.offset == tableRow }?.element.title
     }
     @Published private(set) var query: String
     @Published private(set) var rows: [FileSearchRow] = []
@@ -29,7 +30,7 @@ final class LauncherFileResultsModel: ObservableObject {
     @Published private(set) var sort: FileSearchSort = .relevance
     @Published private(set) var ascending = true
     @Published var previewEnabled = false { didSet {
-        if let searchSession, searchSession.previewEnabled != previewEnabled { searchSession.previewEnabled = previewEnabled }
+        searchSession?.setPreviewEnabled(previewEnabled)
         updatePreview()
     } }
     @Published private(set) var selectedIDs = Set<String>()
@@ -221,7 +222,7 @@ final class LauncherFileResultsModel: ObservableObject {
     private func updatePreview() {
         if previewEnabled {
             preview.load(selectedItem)
-            preview.featureDetails = searchSession?.detailsView(for: selectedItem)
+            preview.featureDetails = searchSession?.presentation.detailsView(for: selectedItem)
         }
         else { preview.clear() }
     }
@@ -234,66 +235,51 @@ final class LauncherFileResultsModel: ObservableObject {
     }
     private func attachSearch(_ session: any FeatureSearchSession) {
         searchSession = session
-        featureSubscription = session.changes.sink { [weak self] in
-            DispatchQueue.main.async { [weak self] in self?.syncFeatureSearch() }
-        }
+        featureSubscription = session.changes.sink { [weak self] in self?.syncFeatureSearch() }
         syncFeatureSearch()
     }
     private func syncFeatureSearch() {
         guard let searchSession else { return }
-        query = searchSession.draft
-        rows = searchSession.rows; total = UInt64(rows.count)
-        selectedIDs = searchSession.selectedIDs; selectedID = searchSession.selectedID
-        isSearching = searchSession.isSearching; previewEnabled = searchSession.previewEnabled
+        let state = searchSession.state
+        featureState = state
+        query = state.draft
+        rows = state.rows; total = UInt64(rows.count)
+        selectedIDs = state.selectedIDs; selectedID = state.selectedID
+        isSearching = state.isSearching
         resultsQueryID = queryID
-        updatePreview(); objectWillChange.send()
+        if previewEnabled != state.previewEnabled { previewEnabled = state.previewEnabled }
+        else { updatePreview() }
+        objectWillChange.send()
     }
     func exitSearchFeature() {
-        searchSession?.cancel(); featureSubscription?.cancel(); featureSubscription = nil; searchSession = nil
+        searchSession?.cancel(); featureSubscription?.cancel(); featureSubscription = nil; searchSession = nil; featureState = nil
         query = ""; rows = []; total = 0; selectedIDs = []; selectedID = nil; preview.clear()
         if session == nil { startRegularSession() } else { reload() }
         focusInput?()
     }
     func exitSearchSubmode() {
-        guard let searchSession, searchSession.isSubmodeActive else { return }
-        searchSession.exitSubmode()
-        query = searchSession.draft
-        focusInput?()
-    }
-    func submitFeatureSearch() {
-        guard let searchSession, searchSession.shouldSubmit else { return }
-        do {
-            errorMessage = nil
-            try searchSession.submit()
-            query = searchSession.draft
-        } catch { errorMessage = error.localizedDescription }
+        if isFeatureSubmode { performFeatureAction(.exitSubmode) }
     }
 
-    func performSearchStatusAction() {
-        guard let searchSession else { return }
-        if searchSession.isSubmodeActive { submitFeatureSearch(); return }
-        if searchSession.statusActionEditsQuery { focusInput?(); return }
-        errorMessage = nil
-        searchSession.continueSearching()
-        query = searchSession.draft
-        if searchSession.isSubmodeActive { focusInput?() }
-    }
-    func handleSearchContinue() -> Bool {
+    @discardableResult
+    func performFeatureAction(_ action: FeatureSearchAction) -> Bool {
         guard let searchSession else { return false }
-        if searchSession.isSubmodeActive { submitFeatureSearch(); return true }
-        if searchSession.canContinue {
-            errorMessage = nil
-            searchSession.continueSearching()
-            query = searchSession.draft
-            if searchSession.isSubmodeActive { focusInput?() }
-        }
+        do {
+            return try searchSession.handle(action, focusInput: focusInput) {
+                errorMessage = nil
+                syncFeatureSearch()
+            }
+        } catch { errorMessage = error.localizedDescription }
         return true
     }
+
+    func handleSearchContinue() -> Bool { performFeatureAction(.continueSearching) }
+
     func inputReturn() {
-        if let searchSession, searchSession.shouldSubmit { submitFeatureSearch(); return }
+        if performFeatureAction(.submit) { return }
         if let selectedID, let index = rows.firstIndex(where: { $0.item.id == selectedID }) { open(index) }
     }
-    func resultDecoration(for item: SearchItem) -> SearchResultDecoration? { searchSession?.decoration(for: item) }
+    func resultDecoration(for item: SearchItem) -> SearchResultDecoration? { featureState?.decorations[item.id] }
 
     func openSettings(page: SettingsPage? = nil) { executor.openSettings(page: page) }
     func availableActions(for targets: [SearchItem]? = nil) -> [CommandDefinition] { executor.availableActions(for: targets ?? selectedItems, contextProvider: nil) }

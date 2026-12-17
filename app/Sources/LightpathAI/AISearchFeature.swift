@@ -5,11 +5,11 @@ import LightpathKit
 
 @MainActor
 public final class AISearchFeature: SearchFeature {
-    private let makeSession: (AIService, SearchEngine, Bool) -> AISearchSession
+    private let makeSession: (AIService, SearchEngine, Bool) -> any AIConversation
     private let loadKey: (AIService) throws -> String?
 
     public convenience init() { self.init(makeSession: AISearchSession.live) }
-    init(makeSession: @escaping (AIService, SearchEngine, Bool) -> AISearchSession, loadKey: @escaping (AIService) throws -> String? = AIKeychain.load) {
+    init(makeSession: @escaping (AIService, SearchEngine, Bool) -> any AIConversation, loadKey: @escaping (AIService) throws -> String? = AIKeychain.load) {
         self.makeSession = makeSession; self.loadKey = loadKey
     }
 
@@ -122,47 +122,80 @@ public final class AISearchFeature: SearchFeature {
 
 @MainActor
 final class AISearchFeatureSession: FeatureSearchSession {
-    let session: AISearchSession
+    let session: any AIConversation
     private let configuration: ConfigurationStore
     private let contentMatching: Bool
     var configurationIsCurrent: Bool {
         guard let current = try? AISearchFeature.currentConfiguration(configuration) else { return false }
         return current.enabled && current.contentMatching == contentMatching && current.service == session.service
     }
-    init(session: AISearchSession, configuration: ConfigurationStore, contentMatching: Bool = false) {
+    init(session: any AIConversation, configuration: ConfigurationStore, contentMatching: Bool = false) {
         self.contentMatching = contentMatching
         self.session = session; self.configuration = configuration
     }
-    var changes: AnyPublisher<Void, Never> { session.objectWillChange.eraseToAnyPublisher() }
-    var draft: String { session.activeDraft }
-    var rows: [FileSearchRow] { session.visibleCandidates.map(\.row) }
-    var selectedIDs: Set<String> { session.selectedIDs }
-    var selectedID: String? { session.selectedID }
-    var previewEnabled: Bool { get { session.previewEnabled } set { session.previewEnabled = newValue } }
-    var isSearching: Bool { session.isRunning && !session.isEdited }
-    var shouldSubmit: Bool { session.shouldSubmit }
-    var canContinue: Bool { session.canContinue }
-    var isSubmodeActive: Bool { session.isSubmodeActive }
-    var statusHeight: CGFloat { session.hasContextStrip ? 56 : 26 }
-    var statusActionEditsQuery: Bool { false }
-    var title: String { session.isSubmodeActive ? L10n.text("补充线索") : L10n.text("AI 搜索") }
-    var placeholder: String { session.isSubmodeActive ? L10n.text("输入新线索，留空回车让 AI 换思路再找…") : L10n.text("描述你要找的文件") }
-    var exitLabel: String { L10n.text("退出 AI 搜索") }
-    var emptyMessage: String { session.phase == .idle ? L10n.text("描述要找的文件，按回车开始寻找") : session.status }
-    var sections: [SearchResultSection] {
-        var values = [SearchResultSection]()
-        if let index = session.visibleCandidates.firstIndex(where: { $0.judgment == nil }) {
-            values.append(.init(startIndex: index, title: L10n.text("尚未判断")))
-        }
-        if let index = session.visibleCandidates.firstIndex(where: { $0.judgment?.level == .low }) {
-            values.append(.init(startIndex: index, title: L10n.text("低匹配")))
-        }
-        return values
+    // @Published signals before assignment. Collapse the mutations of a single turn
+    // and let the host read rows, sections and selection after the last write.
+    var changes: AnyPublisher<Void, Never> {
+        session.objectWillChange.debounce(for: .zero, scheduler: DispatchQueue.main).eraseToAnyPublisher()
     }
+    var presentation: any FeatureSearchPresentation { self }
+    var state: FeatureSearchState {
+        let candidates = session.visibleCandidates
+        var sections = [SearchResultSection]()
+        var decorations = [String: SearchResultDecoration]()
+        decorations.reserveCapacity(candidates.count)
+        var hasUnjudged = false, hasLow = false
+        for (index, candidate) in candidates.enumerated() {
+            let level = candidate.judgment?.level
+            if level == nil && !hasUnjudged {
+                sections.append(.init(startIndex: index, title: L10n.text("尚未判断")))
+                hasUnjudged = true
+            } else if level == .low && !hasLow {
+                sections.append(.init(startIndex: index, title: AIFileJudgment.Level.low.title))
+                hasLow = true
+            }
+            var labels = [String]()
+            if let level { labels.append(level.title) }
+            if candidate.isNew { labels.append(L10n.text("新")) }
+            decorations[candidate.row.item.id] = .init(labels: labels)
+        }
+        return .init(draft: session.activeDraft, rows: candidates.map(\.row), sections: sections,
+                     decorations: decorations, selectedIDs: session.selectedIDs, selectedID: session.selectedID,
+                     previewEnabled: session.previewEnabled, isSearching: session.isRunning && !session.isEdited,
+                     isSubmodeActive: session.isSubmodeActive)
+    }
+
     func edit(_ value: String) { session.edit(value) }
+    func cancel() { session.cancel() }
+    func select(ids: Set<String>, primary: String?) { session.select(ids: ids, primary: primary) }
+    func setPreviewEnabled(_ enabled: Bool) {
+        if session.previewEnabled != enabled { session.previewEnabled = enabled }
+    }
+
+    func perform(_ action: FeatureSearchAction) throws -> FeatureSearchEffect {
+        switch action {
+        case .submit:
+            guard session.shouldSubmit else { return .openSelection }
+            try submit()
+        case .continueSearching:
+            switch session.statusActionKind {
+            case .submitSubmode: try submit()
+            case .applyClues, .retry: session.continueSearching(clue: nil)
+            case .findMore:
+                session.enterSubmode()
+                return .focusInput
+            case nil: return .ignored
+            }
+        case .exitSubmode:
+            session.exitSubmode()
+            return .focusInput
+        }
+        return .handled
+    }
+
     private func disclosureKey(_ address: String) -> String { (contentMatching ? "content-v1:" : "metadata-v1:") + address }
-    func submit() throws {
-        guard session.isSubmodeActive || session.cluesDirty || !session.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+    private func submit() throws {
+        guard session.isSubmodeActive || session.cluesDirty || !session.activeDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         guard let account = session.serviceAddress else { throw AISearchError.invalidService }
         let previous = try AISearchFeature.currentConfiguration(configuration).informedServiceAddresses
         if !session.isLocalService && !previous.contains(disclosureKey(account)) {
@@ -170,35 +203,44 @@ final class AISearchFeatureSession: FeatureSearchSession {
         }
         session.submit()
     }
-    func continueSearching() {
-        if session.cluesDirty { session.applyClueChanges() }
-        else if session.phase == .failed { session.continueSearching(clue: nil) }
-        else { session.enterSubmode() }
+}
+
+extension AISearchFeatureSession: FeatureSearchPresentation {
+    private var showsContext: Bool { session.isSubmodeActive || !session.clues.isEmpty }
+    var statusHeight: CGFloat { AIStatusState.lineHeight + (showsContext ? AIStatusState.contextHeight : 0) }
+    var title: String { session.isSubmodeActive ? L10n.status(.followUpTitle) : L10n.text("AI 搜索") }
+    var placeholder: String { L10n.status(session.isSubmodeActive ? .followUpPlaceholder : .placeholder) }
+    var exitLabel: String { L10n.status(.exit) }
+    var emptyMessage: String { session.phase == .idle ? L10n.status(.empty) : statusMessage }
+
+    func statusView(error: String?, perform: @escaping (FeatureSearchAction) -> Void) -> AnyView {
+        let editing = session.isEdited || session.isSubmodeActive
+        let message = editing ? statusMessage : error ?? initialPrompt ?? statusMessage
+        let running = session.isRunning && !session.isEdited
+        let state = AIStatusState(message: message,
+                                  accessibilityMessage: running && !editing && error == nil ? L10n.status(.searching) : message,
+                                  actionTitle: session.statusActionKind?.title, isRunning: session.isRunning,
+                                  showsProgress: running, showsContext: showsContext, isSubmodeActive: session.isSubmodeActive,
+                                  description: session.description, clues: session.clues)
+        return AnyView(AIStatusView(state: state, action: { perform(.continueSearching) },
+                                    onCancel: { perform(.exitSubmode) },
+                                    onRemoveClue: { [weak self] index in self?.session.removeClue(at: index) }))
     }
-    func exitSubmode() { session.exitSubmode() }
-    func cancel() { session.cancel() }
-    func select(ids: Set<String>, primary: String?) { session.select(ids: ids, primary: primary) }
-    func decoration(for item: SearchItem) -> SearchResultDecoration? {
-        guard let candidate = session.visibleCandidates.first(where: { $0.row.item.id == item.id }) else { return nil }
-        return .init(labels: [candidate.judgment?.level.title, candidate.isNew ? L10n.text("新") : nil].compactMap { $0 })
-    }
-    func statusView(error: String?, action: @escaping () -> Void, onFocusInput: @escaping () -> Void) -> AnyView {
-        AnyView(AIStatusView(session: session, initialPrompt: initialPrompt, error: error, action: action, onFocusInput: onFocusInput))
-    }
+
     private var initialPrompt: String? {
         guard session.phase == .idle, let address = session.serviceAddress,
               let current = try? AISearchFeature.currentConfiguration(configuration),
               session.isLocalService || !current.informedServiceAddresses.contains(disclosureKey(address)) else { return nil }
         let recipient = (try? session.service.endpoint.host) ?? session.service.baseURL
-        return L10n.text(contentMatching ? "按回车搜索 · 文件信息和内容摘录会发送至 %1$@" : "按回车搜索 · 文件信息会发送至 %1$@", recipient)
+        return L10n.status(contentMatching ? .contentDisclosure : .metadataDisclosure, recipient)
     }
     func detailsView(for item: SearchItem?) -> AnyView? {
-        let details = item.flatMap { item in session.visibleCandidates.first { $0.row.item.id == item.id } }
-            .map { AICandidateDetails(candidate: $0, session: session) } ?? AICandidateDetails(session: session)
+        let candidate = item.flatMap { item in session.visibleCandidates.first { $0.row.item.id == item.id } }
+        let details = AICandidateDetails(candidate: candidate, error: session.failure?.localizedDescription, clues: session.clues,
+                                         requirements: session.unappliedConditions, constraints: session.hardConstraints) { id in
+            session.candidates.first { $0.id == id }?.row.item.title
+        }
         return AnyView(AIFileDetailsView(details: details))
-    }
-    func scrollAnchor(ids: [String], selectedID: String?, rowHeight: CGFloat) -> AnyView {
-        AnyView(AIListScrollAnchor(ids: ids, selectedID: selectedID, sectionIndices: sections.map(\.startIndex), rowHeight: rowHeight))
     }
 }
 

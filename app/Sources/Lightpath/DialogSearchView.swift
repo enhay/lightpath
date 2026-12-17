@@ -31,15 +31,15 @@ struct DialogSearchView: View {
         36 + model.listHeight + (model.errorMessage == nil ? 0 : 48) + (model.statusMessage == nil ? 0 : 36)
             + (model.showsNoResults ? 28 : 0)
             + (model.showsDialogTip ? LauncherModel.tipRowHeight : 0)
-            + (model.isFeatureMode && model.actionTarget == nil ? (model.searchSession?.statusHeight ?? 26) : 0)
+            + model.featureStatusHeight
     }
 
     var body: some View {
         // Keep inputRow at a fixed structural position so flipping direction preserves NSTextField focus and IME state.
         DialogBarLayout(inputAtBottom: inputAtBottom) {
             inputRow
-            if let session = model.searchSession, model.actionTarget == nil {
-                session.statusView(error: model.errorMessage, action: model.performSearchStatusAction, onFocusInput: { model.focusInput?() })
+            if let presentation = model.searchSession?.presentation, model.actionTarget == nil {
+                presentation.statusView(error: model.errorMessage) { model.performFeatureAction($0) }
                     .padding(.horizontal, 12)
             }
             bodySection
@@ -168,7 +168,7 @@ struct DialogSearchView: View {
             ScrollView {
                 LazyVStack(spacing: 0) {
                     ForEach(model.items.indices, id: \.self) { index in
-                        if let section = model.searchSession?.sections.first(where: { $0.startIndex == index }), model.actionTarget == nil {
+                        if let section = model.featureState?.sections.first(where: { $0.startIndex == index }), model.actionTarget == nil {
                             Text(section.title).font(.system(size: 11)).foregroundStyle(ThemeToken.foregroundSecondary.color)
                                 .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 12).frame(height: 24)
                         }
@@ -187,8 +187,9 @@ struct DialogSearchView: View {
                     }
                 }
                 .background {
-                    if let session = model.searchSession {
-                        session.scrollAnchor(ids: model.items.map(\.id), selectedID: model.selectedItem?.id, rowHeight: model.rowHeight)
+                    if let state = model.featureState, model.actionTarget == nil {
+                        SearchListScrollAnchor(ids: model.items.map(\.id), selectedID: model.selectedItem?.id,
+                                               sectionIndices: state.sections.map(\.startIndex), rowHeight: model.rowHeight)
                             .frame(width: 0, height: 0)
                     }
                 }

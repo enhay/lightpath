@@ -10,8 +10,8 @@ struct LauncherView: View {
     var body: some View {
         VStack(spacing: 0) {
             searchRow
-            if let session = model.searchSession, model.actionTarget == nil {
-                session.statusView(error: model.errorMessage, action: model.performSearchStatusAction, onFocusInput: { model.focusInput?() })
+            if let presentation = model.searchSession?.presentation, model.actionTarget == nil {
+                presentation.statusView(error: model.errorMessage) { model.performFeatureAction($0) }
                     .padding(.horizontal, 20)
             }
             if !model.items.isEmpty {
@@ -148,7 +148,7 @@ struct LauncherView: View {
             ScrollView(.vertical) {
                 LazyVStack(spacing: 0) {
                     ForEach(model.items.indices, id: \.self) { index in
-                        if let section = model.searchSession?.sections.first(where: { $0.startIndex == index }), model.actionTarget == nil {
+                        if let section = model.featureState?.sections.first(where: { $0.startIndex == index }), model.actionTarget == nil {
                             Text(section.title).font(.system(size: 11)).foregroundStyle(ThemeToken.foregroundSecondary.color)
                                 .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 20).frame(height: 24)
                         }
@@ -166,8 +166,9 @@ struct LauncherView: View {
                     }
                 }
                 .background {
-                    if let session = model.searchSession {
-                        session.scrollAnchor(ids: model.items.map(\.id), selectedID: model.selectedItem?.id, rowHeight: model.rowHeight)
+                    if let state = model.featureState, model.actionTarget == nil {
+                        SearchListScrollAnchor(ids: model.items.map(\.id), selectedID: model.selectedItem?.id,
+                                               sectionIndices: state.sections.map(\.startIndex), rowHeight: model.rowHeight)
                             .frame(width: 0, height: 0)
                     }
                 }
@@ -372,4 +373,31 @@ private struct LauncherLogoRing: Shape {
         path.addArc(center: center, radius: radius, startAngle: .degrees(-22.5), endAngle: .degrees(112.5), clockwise: false)
         return path
     }
+}
+
+// The existing SwiftUI list scrolls on selection changes. A reorder keeps the selected file
+// at the same viewport offset instead, including every section header.
+struct SearchListScrollAnchor: NSViewRepresentable {
+    let ids: [String]
+    let selectedID: String?
+    let sectionIndices: [Int]
+    let rowHeight: CGFloat
+    func makeCoordinator() -> Coordinator { Coordinator() }
+    func makeNSView(context: Context) -> NSView { NSView() }
+    func updateNSView(_ view: NSView, context: Context) {
+        let coordinator = context.coordinator
+        let previous = coordinator.ids, previousID = coordinator.selectedID, oldGroups = coordinator.sectionIndices
+        coordinator.ids = ids; coordinator.selectedID = selectedID; coordinator.sectionIndices = sectionIndices
+        guard previousID == selectedID, let selectedID, let old = previous.firstIndex(of: selectedID),
+              let new = ids.firstIndex(of: selectedID), (previous != ids || oldGroups != sectionIndices) else { return }
+        let header = CGFloat(sectionIndices.filter { $0 <= new }.count - oldGroups.filter { $0 <= old }.count) * 24
+        let delta = CGFloat(new - old) * rowHeight + header
+        DispatchQueue.main.async { [weak view] in
+            guard let scroll = view?.enclosingScrollView, let document = scroll.documentView else { return }
+            var point = scroll.contentView.bounds.origin
+            point.y = min(max(0, point.y + delta), max(0, document.bounds.height - scroll.contentView.bounds.height))
+            scroll.contentView.scroll(to: point); scroll.reflectScrolledClipView(scroll.contentView)
+        }
+    }
+    final class Coordinator { var ids = [String](); var selectedID: String?; var sectionIndices = [Int]() }
 }

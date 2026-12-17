@@ -1,0 +1,57 @@
+/* Input */
+"followUpTitle" = "Add clue";
+"followUpPlaceholder" = "Add a clue, or press Return to try another angle…";
+"placeholder" = "Describe the file you want to find";
+"exit" = "Exit AI Search";
+"empty" = "Describe a file and press Return to search";
+
+/* Disclosure */
+"metadataDisclosure" = "Press Return to send file details to %1$@";
+"contentDisclosure" = "Press Return to send file details and excerpts to %1$@";
+
+/* Draft */
+"idle" = "Press Return to search";
+"edited" = "Description changed. Press Return to search again.";
+"addClue" = "Type a clue and press Return, or press Return to try another angle";
+"submitClue" = "Press Return to search with this clue";
+"cluesChanged" = "Clues changed. Click Update to search again.";
+
+/* Progress */
+"understanding" = "Understanding your description…";
+"revised" = "Searching with your new description…";
+"more" = "Looking for more…";
+"newClues" = "Searching with your new clue…";
+"searching" = "Looking for related files…";
+"searchingMore" = "Looking for other related files…";
+"evaluating" = "Reviewing the most relevant files…";
+"evaluatingMore" = "Checking for better matches…";
+"waiting" = "Still searching…";
+"waitingWithResults" = "Still searching. You can browse files already found.";
+"waitingForMore" = "Still searching. You can keep browsing results.";
+
+/* Results */
+"noMatches" = "No matches yet. Add a clue or edit the description.";
+"highMatches" = "Found %1$@ high matches";
+"similarMatches" = "No clear match; found %1$@ similar files";
+"added" = "Found %1$@ more files";
+"updated" = "Match results updated";
+"noMore" = "No more results yet. Add a clue or try another description.";
+"unsupported" = "Some requirements are not supported. See preview for details.";
+"failed" = "Search failed. Please retry.";
+"failedWithResults" = "Search failed. Your existing results are still available.";
+
+/* Actions */
+"retry" = "Retry";
+"findMore" = "Find more";
+"applyClues" = "Update";
+"submitSubmode" = "Continue";
+
+/* Context */
+"context" = "Context";
+"clues" = "Clues";
+"original" = "Query";
+"removeClue" = "Remove clue: %1$@";
+
+/* Evaluation */
+"unsafeDirectory" = "Directory cannot be safely sent; not evaluated.";
+"metadataTooLong" = "File information exceeds the request limit; not evaluated.";

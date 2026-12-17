@@ -61,7 +61,7 @@ final class FileSearchWindowController: NSWindowController, NSWindowDelegate {
             status.bottomAnchor.constraint(equalTo: root.view.bottomAnchor), status.heightAnchor.constraint(equalToConstant: 34)
         ])
         modeSubscription = model.$searchSession.sink { session in
-            headerHeight.constant = session.map { 68 + $0.statusHeight } ?? 68
+            headerHeight.constant = session.map { 68 + $0.presentation.statusHeight } ?? 68
             sidebar.isCollapsed = session != nil
         }
         headerSubscription = model.objectWillChange.sink { [weak model] in
@@ -130,26 +130,26 @@ private struct FileSearchHeader: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 12) {
-                if let session = model.searchSession {
+                if let presentation = model.searchSession?.presentation {
                     if model.isFeatureSubmode {
-                        Text(session.title).font(.system(size: 12, weight: .semibold)).foregroundStyle(ThemeToken.primaryAccent.color)
+                        Text(presentation.title).font(.system(size: 12, weight: .semibold)).foregroundStyle(ThemeToken.primaryAccent.color)
                             .padding(.horizontal, 8).padding(.vertical, 3)
                             .background(ThemeToken.primaryAccent.color.opacity(0.12), in: RoundedRectangle(cornerRadius: 4))
                     } else {
-                        Text(session.title).font(.system(size: 14)).foregroundStyle(ThemeToken.foregroundSecondary.color)
+                        Text(presentation.title).font(.system(size: 14)).foregroundStyle(ThemeToken.foregroundSecondary.color)
                     }
                 }
                 FileSearchInput(model: model)
-                if let session = model.searchSession {
+                if let presentation = model.searchSession?.presentation {
                     Button { model.exitSearchFeature() } label: { Image(systemName: "xmark.circle.fill") }
-                        .buttonStyle(.plain).help(session.exitLabel).accessibilityLabel(session.exitLabel)
+                        .buttonStyle(.plain).help(presentation.exitLabel).accessibilityLabel(presentation.exitLabel)
                 }
                 SearchLogo(searching: model.isSearching).frame(width: 24, height: 24).accessibilityHidden(true)
             }.padding(.horizontal, 16).frame(height: 44)
                 .background(ThemeToken.standaloneSearchBackground.color)
                 .overlay(RoundedRectangle(cornerRadius: 4).stroke(model.isFeatureSubmode ? ThemeToken.primaryAccent.color : ThemeToken.standaloneBorder.color, lineWidth: 1))
-            if let session = model.searchSession {
-                session.statusView(error: model.errorMessage, action: model.performSearchStatusAction, onFocusInput: { model.focusInput?() })
+            if let presentation = model.searchSession?.presentation {
+                presentation.statusView(error: model.errorMessage) { model.performFeatureAction($0) }
             }
         }.padding(.horizontal, 16).padding(.vertical, 12)
             .background(ThemeToken.standaloneBackground.color)
@@ -266,7 +266,7 @@ private struct FileSearchResults: View {
                 Image(systemName: "magnifyingglass").font(.system(size: 60, weight: .light)).foregroundColor(ThemeToken.primaryAccent.color).offset(x: 46, y: 27)
             }.frame(width: 200, height: 150)
             VStack(spacing: 10) {
-                Text(model.searchSession?.emptyMessage ?? (model.query.isEmpty ? L10n.text("输入关键词开始搜索吧～") : L10n.text("没有找到相关结果。换个关键词再试试？")))
+                Text(model.searchSession?.presentation.emptyMessage ?? (model.query.isEmpty ? L10n.text("输入关键词开始搜索吧～") : L10n.text("没有找到相关结果。换个关键词再试试？")))
                     .font(.system(size: 13)).multilineTextAlignment(.center)
                 if !model.isFeatureMode && !model.query.isEmpty && !model.includeUncommon {
                     Button(L10n.text("包含不常用文件")) { model.setIncludeUncommon(true) }.buttonStyle(.link)
@@ -392,7 +392,7 @@ private struct FileSearchInput: NSViewRepresentable {
         // The header already has a search logo; leave the placeholder's leading edge clear.
         (field.cell as? NSSearchFieldCell)?.searchButtonCell = nil
         field.font = .systemFont(ofSize: 14); field.textColor = ThemeToken.standaloneForeground.nsColor
-        field.placeholderString = model.searchSession?.placeholder ?? L10n.text("搜索文件"); field.delegate = context.coordinator
+        field.placeholderString = model.searchSession?.presentation.placeholder ?? L10n.text("搜索文件"); field.delegate = context.coordinator
         field.stringValue = model.query
         model.focusInput = { [weak field] in
             guard let field else { return }
@@ -404,7 +404,7 @@ private struct FileSearchInput: NSViewRepresentable {
         return field
     }
     func updateNSView(_ field: NSSearchField, context: Context) {
-        field.placeholderString = model.searchSession?.placeholder ?? L10n.text("搜索文件")
+        field.placeholderString = model.searchSession?.presentation.placeholder ?? L10n.text("搜索文件")
         let editor = field.currentEditor() as? NSTextView
         if editor?.hasMarkedText() != true, field.stringValue != model.query {
             field.stringValue = model.query

@@ -1,0 +1,57 @@
+/* Input */
+"followUpTitle" = "补充线索";
+"followUpPlaceholder" = "输入新线索，留空回车让 AI 换思路再找…";
+"placeholder" = "描述你要找的文件";
+"exit" = "退出 AI 搜索";
+"empty" = "描述要找的文件，按回车开始寻找";
+
+/* Disclosure */
+"metadataDisclosure" = "按回车搜索 · 文件信息会发送至 %1$@";
+"contentDisclosure" = "按回车搜索 · 文件信息和内容摘录会发送至 %1$@";
+
+/* Draft */
+"idle" = "按回车搜索";
+"edited" = "描述已修改，按回车重新寻找";
+"addClue" = "输入新线索按回车，或留空回车让 AI 换思路再找";
+"submitClue" = "按回车带着新线索再找找";
+"cluesChanged" = "线索已调整，点「更新结果」重新寻找";
+
+/* Progress */
+"understanding" = "正在理解你的描述…";
+"revised" = "按新的描述找找…";
+"more" = "再帮你找找…";
+"newClues" = "按新线索再帮你找找…";
+"searching" = "正在寻找相关文件…";
+"searchingMore" = "正在寻找其他相关文件…";
+"evaluating" = "正在挑选更相关的文件…";
+"evaluatingMore" = "正在看看有没有更合适的…";
+"waiting" = "还在寻找…";
+"waitingWithResults" = "还在寻找，找到的文件可以先看";
+"waitingForMore" = "还在寻找，你可以继续查看结果";
+
+/* Results */
+"noMatches" = "没找到，试试补充线索或改描述";
+"highMatches" = "找到 %1$@ 个高匹配文件";
+"similarMatches" = "没有明确匹配，找到 %1$@ 个相近的文件";
+"added" = "又找到 %1$@ 个文件";
+"updated" = "已更新匹配结果";
+"noMore" = "暂时没有更多结果，试试补充线索或换个描述";
+"unsupported" = "部分要求暂不支持，详情见预览";
+"failed" = "搜索暂时失败，请重试";
+"failedWithResults" = "搜索暂时失败，已有结果仍可查看";
+
+/* Actions */
+"retry" = "重试";
+"findMore" = "再找找";
+"applyClues" = "更新结果";
+"submitSubmode" = "继续找";
+
+/* Context */
+"context" = "上下文";
+"clues" = "线索";
+"original" = "原描述";
+"removeClue" = "移除线索：%1$@";
+
+/* Evaluation */
+"unsafeDirectory" = "目录无法安全发送，尚未判断";
+"metadataTooLong" = "文件信息过长，尚未判断";

@@ -556,7 +556,7 @@ final class DialogSearchController: NSObject, NSWindowDelegate, NSMenuDelegate {
         }
         let item = model.previewItem
         previewModel.load(item)
-        previewModel.featureDetails = model.searchSession?.detailsView(for: item)
+        previewModel.featureDetails = model.searchSession?.presentation.detailsView(for: item)
         let height = max(400, panel.frame.height)
         let screenMinY = panel.screen?.visibleFrame.minY ?? 0
         let y = layoutState.inputAtBottom ? panel.frame.minY : max(screenMinY, panel.frame.maxY - height)

@@ -1,0 +1,57 @@
+/* Input */
+"followUpTitle" = "補充線索";
+"followUpPlaceholder" = "輸入新線索，留空按 Return 讓 AI 換思路再找…";
+"placeholder" = "描述你要找的檔案";
+"exit" = "退出 AI 搜尋";
+"empty" = "描述要找的檔案，按 Return 開始尋找";
+
+/* Disclosure */
+"metadataDisclosure" = "按 Return 搜尋 · 檔案資訊會傳送至 %1$@";
+"contentDisclosure" = "按 Return 搜尋 · 檔案資訊和內容摘錄會傳送至 %1$@";
+
+/* Draft */
+"idle" = "按 Return 搜尋";
+"edited" = "描述已修改，按 Return 重新尋找";
+"addClue" = "輸入新線索按 Return，或留空按 Return 讓 AI 換思路再找";
+"submitClue" = "按 Return 帶著新線索再找找";
+"cluesChanged" = "線索已調整，點「更新結果」重新尋找";
+
+/* Progress */
+"understanding" = "正在理解你的描述…";
+"revised" = "按新的描述找找…";
+"more" = "再幫你找找…";
+"newClues" = "按新線索再幫你找找…";
+"searching" = "正在尋找相關檔案…";
+"searchingMore" = "正在尋找其他相關檔案…";
+"evaluating" = "正在挑選更相關的檔案…";
+"evaluatingMore" = "正在看看有沒有更合適的…";
+"waiting" = "還在尋找…";
+"waitingWithResults" = "還在尋找，找到的檔案可以先看";
+"waitingForMore" = "還在尋找，你可以繼續查看結果";
+
+/* Results */
+"noMatches" = "沒找到，試試補充線索或改描述";
+"highMatches" = "找到 %1$@ 個高匹配檔案";
+"similarMatches" = "沒有明確匹配，找到 %1$@ 個相近的檔案";
+"added" = "又找到 %1$@ 個檔案";
+"updated" = "已更新匹配結果";
+"noMore" = "暫時沒有更多結果，試試補充線索或換個描述";
+"unsupported" = "部分要求暫不支援，詳情見預覽";
+"failed" = "搜尋暫時失敗，請重試";
+"failedWithResults" = "搜尋暫時失敗，既有結果仍可查看";
+
+/* Actions */
+"retry" = "重試";
+"findMore" = "再找找";
+"applyClues" = "更新結果";
+"submitSubmode" = "繼續找";
+
+/* Context */
+"context" = "上下文";
+"clues" = "線索";
+"original" = "原描述";
+"removeClue" = "移除線索：%1$@";
+
+/* Evaluation */
+"unsafeDirectory" = "目錄無法安全傳送，尚未判斷";
+"metadataTooLong" = "檔案資訊過長，尚未判斷";

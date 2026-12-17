@@ -326,7 +326,7 @@ final class FinderSearchController: NSObject, NSWindowDelegate {
         }
         let item = model.previewItem
         previewModel.load(item)
-        previewModel.featureDetails = model.searchSession?.detailsView(for: item)
+        previewModel.featureDetails = model.searchSession?.presentation.detailsView(for: item)
         let frame = NSRect(x: panel.frame.minX - 300, y: panel.frame.minY, width: 300, height: max(400, panel.frame.height))
         if previewPanel?.frame != frame { previewPanel?.setFrame(frame, display: true) }
         if previewPanel?.isVisible != true { previewPanel?.orderFrontRegardless() }

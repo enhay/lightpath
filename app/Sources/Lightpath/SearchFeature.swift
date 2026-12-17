@@ -2,38 +2,66 @@ import Combine
 import SwiftUI
 import LightpathCore
 
-// Optional search implementations own their behavior and presentation. The host
-// retains the same session when moving between launcher and file search windows.
+// A single read keeps section offsets, labels and selection aligned with the ranked rows.
+public struct FeatureSearchState {
+    public let draft: String
+    public let rows: [FileSearchRow]
+    public let sections: [SearchResultSection]
+    public let decorations: [String: SearchResultDecoration]
+    public let selectedIDs: Set<String>
+    public let selectedID: String?
+    public let previewEnabled: Bool
+    public let isSearching: Bool
+    public let isSubmodeActive: Bool
+
+    public init(draft: String, rows: [FileSearchRow], sections: [SearchResultSection],
+                decorations: [String: SearchResultDecoration], selectedIDs: Set<String>, selectedID: String?,
+                previewEnabled: Bool, isSearching: Bool, isSubmodeActive: Bool) {
+        self.draft = draft; self.rows = rows; self.sections = sections; self.decorations = decorations
+        self.selectedIDs = selectedIDs; self.selectedID = selectedID; self.previewEnabled = previewEnabled
+        self.isSearching = isSearching; self.isSubmodeActive = isSubmodeActive
+    }
+}
+
+public enum FeatureSearchAction { case submit, continueSearching, exitSubmode }
+public enum FeatureSearchEffect { case openSelection, ignored, handled, focusInput }
+
+// The host transfers the same session between windows. Changes arrive after the state has settled.
 @MainActor
 public protocol FeatureSearchSession: AnyObject {
     var configurationIsCurrent: Bool { get }
     var changes: AnyPublisher<Void, Never> { get }
-    var draft: String { get }
-    var rows: [FileSearchRow] { get }
-    var selectedIDs: Set<String> { get }
-    var selectedID: String? { get }
-    var previewEnabled: Bool { get set }
-    var isSearching: Bool { get }
-    var shouldSubmit: Bool { get }
-    var canContinue: Bool { get }
-    var isSubmodeActive: Bool { get }
+    var state: FeatureSearchState { get }
+    var presentation: any FeatureSearchPresentation { get }
+    func edit(_ value: String)
+    func perform(_ action: FeatureSearchAction) throws -> FeatureSearchEffect
+    func select(ids: Set<String>, primary: String?)
+    func setPreviewEnabled(_ enabled: Bool)
+    func cancel()
+}
+
+extension FeatureSearchSession {
+    // Reflect the new draft before returning focus to the input field.
+    func handle(_ action: FeatureSearchAction, focusInput: (() -> Void)?, refresh: () -> Void) throws -> Bool {
+        switch try perform(action) {
+        case .openSelection: return false
+        case .ignored: return true
+        case .handled: refresh()
+        case .focusInput: refresh(); focusInput?()
+        }
+        return true
+    }
+}
+
+@MainActor
+public protocol FeatureSearchPresentation {
     var statusHeight: CGFloat { get }
-    var statusActionEditsQuery: Bool { get }
     var title: String { get }
     var placeholder: String { get }
     var exitLabel: String { get }
     var emptyMessage: String { get }
-    var sections: [SearchResultSection] { get }
-    func edit(_ value: String)
-    func submit() throws
-    func continueSearching()
-    func exitSubmode()
-    func cancel()
-    func select(ids: Set<String>, primary: String?)
-    func decoration(for item: SearchItem) -> SearchResultDecoration?
-    func statusView(error: String?, action: @escaping () -> Void, onFocusInput: @escaping () -> Void) -> AnyView
+    func statusView(error: String?, perform: @escaping (FeatureSearchAction) -> Void) -> AnyView
     func detailsView(for item: SearchItem?) -> AnyView?
-    func scrollAnchor(ids: [String], selectedID: String?, rowHeight: CGFloat) -> AnyView
 }
 
 public struct SearchResultSection: Equatable {

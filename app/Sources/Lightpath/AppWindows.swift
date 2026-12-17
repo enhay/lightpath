@@ -237,7 +237,7 @@ final class AppWindows: NSObject, NSWindowDelegate {
         }
         let item = launcherModel.previewItem
         previewModel.load(item)
-        previewModel.featureDetails = launcherModel.searchSession?.detailsView(for: item)
+        previewModel.featureDetails = launcherModel.searchSession?.presentation.detailsView(for: item)
         let height = max(400, launcherModel.contentHeight)
         let frame = NSRect(x: launcher.frame.maxX, y: launcher.frame.maxY - 6 - height,
                            width: 300, height: height)

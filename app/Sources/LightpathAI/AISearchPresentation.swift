@@ -1,5 +1,4 @@
 import LightpathKit
-import AppKit
 import SwiftUI
 
 struct AICandidateDetails: Equatable {
@@ -12,11 +11,17 @@ struct AICandidateDetails: Equatable {
     let inference: String?
     let requirements: [String]
     let unjudgedReason: String?
-    @MainActor init(candidate: AISearchCandidate, session: (any AIConversation)?) {
-        error = session?.errorMessage
-        hasCandidate = true
-        clues = session?.clues ?? []
-        conditions = Self.conditions(session)
+    init(candidate: AISearchCandidate?, error: String?, clues: [String], requirements: [String],
+         constraints: AISearchConditions?, directoryTitle: (String) -> String?) {
+        self.error = error
+        self.clues = clues
+        self.requirements = requirements
+        conditions = Self.conditions(constraints, directoryTitle: directoryTitle)
+        hasCandidate = candidate != nil
+        guard let candidate else {
+            grade = nil; facts = []; inference = nil; unjudgedReason = nil
+            return
+        }
         grade = candidate.judgment?.level.title
         facts = candidate.judgment?.matches.map { match in
             switch match {
@@ -32,16 +37,15 @@ struct AICandidateDetails: Equatable {
             }
         } ?? []
         inference = candidate.judgment?.inference
-        requirements = session?.unappliedConditions ?? []
-        unjudgedReason = candidate.unjudgedReason
+        switch candidate.unjudgedReason {
+        case .unsafeDirectory: unjudgedReason = L10n.status(.unsafeDirectory)
+        case .metadataTooLong: unjudgedReason = L10n.status(.metadataTooLong)
+        case nil: unjudgedReason = nil
+        }
     }
-    @MainActor init(session: any AIConversation) {
-        error = session.errorMessage
-        hasCandidate = false; grade = nil; clues = session.clues; facts = []; inference = nil
-        requirements = session.unappliedConditions; conditions = Self.conditions(session); unjudgedReason = nil
-    }
-    @MainActor private static func conditions(_ session: (any AIConversation)?) -> [String] {
-        guard let hard = session?.hardConstraints else { return [] }
+
+    private static func conditions(_ hard: AISearchConditions?, directoryTitle: (String) -> String?) -> [String] {
+        guard let hard else { return [] }
         var values = [String]()
         if let name = hard.exactFilename { values.append(L10n.text("准确文件名：%1$@", name)) }
         if !hard.filenameGroups.isEmpty { values.append(L10n.text("名称：%1$@", hard.filenameGroups.map { $0.joined(separator: " ") }.joined(separator: " / "))) }
@@ -50,7 +54,7 @@ struct AICandidateDetails: Equatable {
         if !hard.pathFragments.isEmpty { values.append(L10n.text("目录：%1$@", hard.pathFragments.joined(separator: " / "))) }
         for root in hard.roots {
             let location: String
-            if root.kind == .candidateID { location = session?.candidates.first { $0.id == root.value }?.row.item.title ?? L10n.text("文件夹") }
+            if root.kind == .candidateID { location = directoryTitle(root.value) ?? L10n.text("文件夹") }
             else if root.kind == .location {
                 switch root.value { case "home": location = L10n.text("个人目录"); case "documents": location = L10n.text("文稿"); case "downloads": location = L10n.text("下载"); case "desktop": location = L10n.text("桌面"); default: location = root.value }
             } else { location = root.value }
@@ -75,60 +79,115 @@ extension AIFileJudgment.Level {
     }
 }
 
-struct AIStatusView<Session: AIConversation>: View {
-    @ObservedObject var session: Session
-    var initialPrompt: String?
-    var error: String?
-    let action: () -> Void
-    let onFocusInput: () -> Void
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    private var status: String {
-        if session.isEdited || session.isSubmodeActive { return session.status }
-        return error ?? initialPrompt ?? session.status
+extension AIStatusAction {
+    var title: String {
+        switch self {
+        case .retry: L10n.status(.retry)
+        case .findMore: L10n.status(.findMore)
+        case .applyClues: L10n.status(.applyClues)
+        case .submitSubmode: L10n.status(.submitSubmode)
+        }
     }
+}
+
+extension AISearchFeatureSession {
+    var statusMessage: String {
+        if session.isEdited { return L10n.status(.edited) }
+        if session.isSubmodeActive {
+            return L10n.status(session.activeDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? .addClue : .submitClue)
+        }
+        if session.cluesDirty { return L10n.status(.cluesChanged) }
+        if session.failure != nil { return L10n.status(session.visibleCandidates.isEmpty ? .failed : .failedWithResults) }
+        if !session.unappliedConditions.isEmpty { return L10n.status(.unsupported) }
+        if session.phase == .idle { return L10n.status(.idle) }
+        let run = session.run
+        let continuing = run.kind == .findMore || run.kind == .updateClues
+        if session.isRunning {
+            switch run.stage {
+            case .preparing:
+                switch run.kind {
+                case .initial: return L10n.status(.understanding)
+                case .revised: return L10n.status(.revised)
+                case .findMore: return L10n.status(.more)
+                case .updateClues: return L10n.status(.newClues)
+                }
+            case .searching: return L10n.status(continuing ? .searchingMore : .searching)
+            case .evaluating: return L10n.status(continuing ? .evaluatingMore : .evaluating)
+            case .waiting:
+                if session.visibleCandidates.isEmpty { return L10n.status(.waiting) }
+                return L10n.status(continuing ? .waitingForMore : .waitingWithResults)
+            }
+        }
+        if session.candidates.isEmpty { return L10n.status(.noMatches) }
+        if continuing {
+            if run.addedCount > 0 { return L10n.status(.added, String(run.addedCount)) }
+            return L10n.status(run.judgmentsChanged ? .updated : .noMore)
+        }
+        let high = session.highMatchCount
+        return high > 0 ? L10n.status(.highMatches, String(high)) : L10n.status(.similarMatches, String(session.candidates.count))
+    }
+}
+
+struct AIStatusState {
+    let message: String
+    let accessibilityMessage: String
+    let actionTitle: String?
+    let isRunning: Bool
+    let showsProgress: Bool
+    let showsContext: Bool
+    let isSubmodeActive: Bool
+    let description: String
+    let clues: [String]
+    static let lineHeight: CGFloat = 26
+    static let contextHeight: CGFloat = 30
+}
+
+struct AIStatusView: View {
+    let state: AIStatusState
+    let action: () -> Void
+    let onCancel: () -> Void
+    let onRemoveClue: (Int) -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var body: some View {
         VStack(spacing: 0) {
-            if session.hasContextStrip {
+            if state.showsContext {
                 contextStrip
             }
             HStack(spacing: 8) {
                 ZStack(alignment: .leading) {
-                    Text(status).id(status).lineLimit(1).truncationMode(.tail)
+                    Text(state.message).id(state.message).lineLimit(1).truncationMode(.tail)
                         .transition(.asymmetric(insertion: .move(edge: .bottom).combined(with: .opacity), removal: .move(edge: .top).combined(with: .opacity)))
                 }.frame(maxWidth: .infinity, alignment: .leading).clipped()
-                    .animation(reduceMotion || session.phase != .running || session.isEdited ? nil : .easeInOut(duration: 0.18), value: status)
-                    .accessibilityLabel(session.phase == .idle || session.isEdited || session.isSubmodeActive ? status : error ?? session.accessibilityStatus)
-                if session.isRunning && !session.isEdited { ProgressView().controlSize(.mini).accessibilityHidden(true) }
-                if let label = session.statusAction {
+                    .animation(reduceMotion || !state.showsProgress ? nil : .easeInOut(duration: 0.18), value: state.message)
+                    .accessibilityLabel(state.accessibilityMessage)
+                if state.showsProgress { ProgressView().controlSize(.mini).accessibilityHidden(true) }
+                if let label = state.actionTitle {
                     Button(label, action: action).buttonStyle(.plain).foregroundStyle(ThemeToken.primaryAccent.color)
                         .padding(.horizontal, 4).frame(minHeight: 24).contentShape(Rectangle())
                         .accessibilityLabel(label)
                 }
-                if session.isSubmodeActive {
-                    Button(L10n.text("取消")) {
-                        session.exitSubmode()
-                        DispatchQueue.main.async { onFocusInput() }
-                    }.buttonStyle(.plain).foregroundStyle(ThemeToken.foregroundSecondary.color)
+                if state.isSubmodeActive {
+                    Button(L10n.text("取消"), action: onCancel).buttonStyle(.plain).foregroundStyle(ThemeToken.foregroundSecondary.color)
                         .padding(.horizontal, 4).frame(minHeight: 24).contentShape(Rectangle())
                         .accessibilityLabel(L10n.text("取消"))
                 }
             }.font(.system(size: 12)).foregroundStyle(ThemeToken.foregroundSecondary.color)
-                .frame(height: 26)
+                .frame(height: AIStatusState.lineHeight)
         }
     }
 
     private var contextStrip: some View {
         HStack(spacing: 6) {
-            Text(session.isSubmodeActive ? L10n.text("上下文") : L10n.text("线索"))
+            Text(L10n.status(state.isSubmodeActive ? .context : .clues))
                 .font(.system(size: 11))
                 .foregroundStyle(ThemeToken.foregroundSecondary.color)
                 .fixedSize(horizontal: true, vertical: false)
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 6) {
-                    if session.isSubmodeActive {
+                    if state.isSubmodeActive {
                         HStack(spacing: 4) {
-                            Text(L10n.text("原描述")).foregroundStyle(ThemeToken.foregroundSecondary.color)
-                            Text(session.description).fontWeight(.medium).foregroundStyle(ThemeToken.foregroundPrimary.color)
+                            Text(L10n.status(.original)).foregroundStyle(ThemeToken.foregroundSecondary.color)
+                            Text(state.description).fontWeight(.medium).foregroundStyle(ThemeToken.foregroundPrimary.color)
                                 .lineLimit(1).truncationMode(.tail)
                         }
                         .font(.system(size: 11))
@@ -136,14 +195,14 @@ struct AIStatusView<Session: AIConversation>: View {
                         .frame(maxWidth: 220)
                         .background(ThemeToken.hoverBackground.color, in: RoundedRectangle(cornerRadius: 4))
                         .overlay(RoundedRectangle(cornerRadius: 4).stroke(ThemeToken.border.color, style: StrokeStyle(lineWidth: 1, dash: [3, 2])))
-                        .help(session.description)
+                        .help(state.description)
                     }
-                    ForEach(Array(session.clues.enumerated()), id: \.offset) { index, clue in
+                    ForEach(Array(state.clues.enumerated()), id: \.offset) { index, clue in
                         HStack(spacing: 4) {
                             Text(clue).lineLimit(1).truncationMode(.tail).frame(maxWidth: 180)
                                 .foregroundStyle(ThemeToken.foregroundPrimary.color)
                             Button {
-                                session.removeClue(at: index)
+                                onRemoveClue(index)
                             } label: {
                                 Image(systemName: "xmark")
                                     .font(.system(size: 9, weight: .semibold))
@@ -152,8 +211,8 @@ struct AIStatusView<Session: AIConversation>: View {
                                     .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
-                            .disabled(session.isRunning)
-                            .accessibilityLabel(L10n.text("移除线索：%1$@", clue))
+                            .disabled(state.isRunning)
+                            .accessibilityLabel(L10n.status(.removeClue, clue))
                         }
                         .font(.system(size: 11))
                         .padding(.leading, 8).padding(.trailing, 4).frame(height: 22)
@@ -164,7 +223,7 @@ struct AIStatusView<Session: AIConversation>: View {
                 }
             }
         }
-        .frame(height: 30)
+        .frame(height: AIStatusState.contextHeight)
     }
 }
 
@@ -182,31 +241,4 @@ struct AIFileDetailsView: View {
             if !details.requirements.isEmpty { Text(L10n.text("未应用条件：%1$@", details.requirements.joined(separator: "、"))).font(.system(size: 12)).textSelection(.enabled) }
         }.frame(maxWidth: .infinity, alignment: .leading)
     }
-}
-
-// The existing SwiftUI list scrolls on selection changes. A reorder keeps the selected file
-// at the same viewport offset instead, including every section header.
-struct AIListScrollAnchor: NSViewRepresentable {
-    let ids: [String]
-    let selectedID: String?
-    let sectionIndices: [Int]
-    let rowHeight: CGFloat
-    func makeCoordinator() -> Coordinator { Coordinator() }
-    func makeNSView(context: Context) -> NSView { NSView() }
-    func updateNSView(_ view: NSView, context: Context) {
-        let coordinator = context.coordinator
-        let previous = coordinator.ids, previousID = coordinator.selectedID, oldGroups = coordinator.sectionIndices
-        coordinator.ids = ids; coordinator.selectedID = selectedID; coordinator.sectionIndices = sectionIndices
-        guard previousID == selectedID, let selectedID, let old = previous.firstIndex(of: selectedID),
-              let new = ids.firstIndex(of: selectedID), (previous != ids || oldGroups != sectionIndices) else { return }
-        let header = CGFloat(sectionIndices.filter { $0 <= new }.count - oldGroups.filter { $0 <= old }.count) * 24
-        let delta = CGFloat(new - old) * rowHeight + header
-        DispatchQueue.main.async { [weak view] in
-            guard let scroll = view?.enclosingScrollView, let document = scroll.documentView else { return }
-            var point = scroll.contentView.bounds.origin
-            point.y = min(max(0, point.y + delta), max(0, document.bounds.height - scroll.contentView.bounds.height))
-            scroll.contentView.scroll(to: point); scroll.reflectScrolledClipView(scroll.contentView)
-        }
-    }
-    final class Coordinator { var ids = [String](); var selectedID: String?; var sectionIndices = [Int]() }
 }
