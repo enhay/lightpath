@@ -44,6 +44,13 @@ final class FinderSearchController: NSObject, NSWindowDelegate {
                 try await self.navigate(item.target, isFolder: item.kind != .file, in: adapter)
             } else { try await self.executor.execute(item: item) }
         }
+        model.onClipboardItem = { [weak self] item in
+            guard let self, let adapter = self.executionTarget else { return }
+            self.model.executeMenuItem(item) { [weak self] target in
+                guard let self else { throw ItemExecutionError(message: L10n.text("文件窗口已关闭")) }
+                try await self.navigate(target.target, isFolder: target.kind == .folder, in: adapter, selectFile: true)
+            }
+        }
         model.contextProvider = { [weak self] in await self?.executionContext() ?? ExecutionContext() }
         model.onDismiss = { [weak self] in self?.dismiss() }
         model.onPresentError = { [weak self] in self?.show() }
@@ -147,11 +154,12 @@ final class FinderSearchController: NSObject, NSWindowDelegate {
         })
     }
 
-    private func navigate(_ path: String, isFolder: Bool, in adapter: FinderAdapter) async throws {
+    private func navigate(_ path: String, isFolder: Bool, in adapter: FinderAdapter, selectFile: Bool = false) async throws {
         guard running, navigationTask == nil else { throw ItemExecutionError(message: L10n.text("文件窗口正在跳转")) }
         let operation = Task {
             try Task.checkCancellation()
             if isFolder { try await adapter.openFolder(path) }
+            else if selectFile { try await adapter.openFolderAndSelectFile(path) }
             else { try await adapter.openFile(path) }
         }
         navigationTask = operation
@@ -268,6 +276,7 @@ final class FinderSearchController: NSObject, NSWindowDelegate {
             }))
             self.panel = panel
         }
+        if panel?.isVisible != true { model.refreshClipboard() }
         positionPanel()
         model.setPresented(true)
         if panel?.isVisible != true { panel?.orderFrontRegardless() }
@@ -294,6 +303,11 @@ final class FinderSearchController: NSObject, NSWindowDelegate {
         guard !model.isComposing else { return false }
         let flags = event.modifierFlags.intersection([.command, .option, .control, .shift])
         let key = event.charactersIgnoringModifiers?.lowercased()
+        if flags == .command, key == "v", model.query.isEmpty, model.modeTitle == nil,
+           let item = NSPasteboard.general.singleItem?.fileOrPath {
+            model.onClipboardItem?(item)
+            return true
+        }
         if flags == .command, key == "c" || key == "x", let editor = panel?.firstResponder as? NSTextView, editor.selectedRange().length > 0 { return false }
         if flags == .command, key == "r", model.handleSearchContinue() { return true }
         if flags == .command, key == "o" { return model.enterActionMode() }

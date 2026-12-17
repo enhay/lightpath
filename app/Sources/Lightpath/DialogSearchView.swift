@@ -30,6 +30,7 @@ struct DialogSearchView: View {
     static func height(_ model: LauncherModel) -> CGFloat {
         36 + model.listHeight + (model.errorMessage == nil ? 0 : 48) + (model.statusMessage == nil ? 0 : 36)
             + (model.finderRecommendation == nil ? 0 : model.rowHeight)
+            + (model.clipboardRecommendation == nil ? 0 : model.rowHeight)
             + (model.showsNoResults ? 28 : 0)
             + (model.showsDialogTip ? LauncherModel.tipRowHeight : 0)
             + model.featureStatusHeight
@@ -62,14 +63,15 @@ struct DialogSearchView: View {
                     .background(ThemeToken.solidBackground.color)
                     .background(GeometryReader { geometry in ThemeToken.clear.color.preference(key: DialogInfoHeight.self, value: geometry.size.height) })
             }
-            if !model.items.isEmpty { results }
-            else if let folder = model.finderRecommendation {
-                Button { model.executeMenuItem(folder) } label: {
-                    DialogResultRow(item: folder, index: 0, selected: false, hint: "⌘G", isAction: false,
-                        subtitle: (folder.target as NSString).deletingLastPathComponent, decoration: nil, source: "Finder")
-                        .contentShape(Rectangle())
-                }.buttonStyle(.plain)
+            if let folder = model.finderRecommendation {
+                recommendation(folder, symbol: "finder", hint: "⌘G") { model.executeMenuItem(folder) }
             }
+            if let item = model.clipboardRecommendation {
+                recommendation(item, symbol: "clipboard", hint: model.inputFocused ? "⌘V" : "") {
+                    model.onClipboardItem?(item)
+                }
+            }
+            if !model.items.isEmpty { results }
             else if model.showsNoResults {
                 if let suggestion = model.emptyResultsSuggestion {
                     Button(action: model.activateEmptyResultsSuggestion) {
@@ -94,6 +96,14 @@ struct DialogSearchView: View {
             }
             if model.showsDialogTip && !inputAtBottom { dialogTipRow }
         }
+    }
+
+    private func recommendation(_ item: SearchItem, symbol: String, hint: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            DialogResultRow(item: item, index: nil, selected: false, hint: hint, isAction: false,
+                subtitle: (item.target as NSString).deletingLastPathComponent, decoration: nil, source: symbol)
+                .contentShape(Rectangle())
+        }.buttonStyle(.plain)
     }
 
     private var dialogTipRow: some View {
@@ -166,7 +176,7 @@ struct DialogSearchView: View {
             }.frame(height: 36)
                 .overlay(alignment: inputAtBottom ? .top : .bottom) {
                     if model.isFeatureSubmode { Rectangle().fill(ThemeToken.primaryAccent.color).frame(height: 2) }
-                    else if !model.items.isEmpty || model.finderRecommendation != nil { Rectangle().fill(ThemeToken.divider.color).frame(height: 1) }
+                    else if !model.items.isEmpty || model.finderRecommendation != nil || model.clipboardRecommendation != nil { Rectangle().fill(ThemeToken.divider.color).frame(height: 1) }
                 }
     }
 
@@ -228,7 +238,7 @@ struct DialogSearchView: View {
 
 private struct DialogResultRow: View {
     let item: SearchItem
-    let index: Int
+    let index: Int?
     let selected: Bool
     let hint: String
     let isAction: Bool
@@ -246,15 +256,17 @@ private struct DialogResultRow: View {
             }.foregroundColor(ThemeToken.foregroundPrimary.color).frame(width: 16, height: 16).padding(.leading, 12).padding(.trailing, 8)
             Text(highlightedTitle).font(.system(size: 15)).lineLimit(1).layoutPriority(1)
             if let source {
-                Text(" (\(source))").font(.system(size: 13)).foregroundColor(ThemeToken.foregroundSecondary.color)
-                    .fixedSize()
+                Image(systemName: source).font(.system(size: 12)).foregroundColor(ThemeToken.foregroundSecondary.color)
+                    .fixedSize().padding(.leading, 6)
             }
             if !isAction {
                 Text(subtitle).font(.system(size: 13)).foregroundColor(ThemeToken.foregroundSecondary.color)
                     .lineLimit(1).truncationMode(.tail).frame(maxWidth: .infinity, alignment: .trailing).padding(.leading, 30)
                     .background(GeometryReader { geometry in
-                        ThemeToken.clear.color.preference(key: DialogClippedRows.self,
-                            value: [index: (subtitle as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 13)]).width > max(0, geometry.size.width - 30)])
+                        if let index {
+                            ThemeToken.clear.color.preference(key: DialogClippedRows.self,
+                                value: [index: (subtitle as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 13)]).width > max(0, geometry.size.width - 30)])
+                        }
                     })
             } else { Spacer(minLength: 0) }
             if let decoration {

@@ -33,11 +33,27 @@ final class LauncherModel: ObservableObject {
     @Published var fileWindowFolder: String?
     @Published var finderFolder: SearchItem?
 
+    @Published private var clipboardItem: SearchItem?
+    var onClipboardItem: ((SearchItem) -> Void)?
+
+    private var showsRecommendations: Bool {
+        query.isEmpty && !isComposing && !isFeatureMode && actionTarget == nil && webMode == nil
+            && errorMessage == nil && statusMessage == nil
+    }
+
     var finderRecommendation: SearchItem? {
-        guard searchContext == .dialog, query.isEmpty, !isComposing, items.isEmpty,
-              !isFeatureMode, actionTarget == nil, webMode == nil, errorMessage == nil, statusMessage == nil,
-              let finderFolder, finderFolder.target != fileWindowFolder else { return nil }
+        guard showsRecommendations, let finderFolder, finderFolder.target != fileWindowFolder else { return nil }
         return finderFolder
+    }
+
+    var clipboardRecommendation: SearchItem? {
+        guard showsRecommendations, let clipboardItem, clipboardItem.target != finderRecommendation?.target,
+              clipboardItem.target != fileWindowFolder else { return nil }
+        return clipboardItem
+    }
+
+    func refreshClipboard() {
+        clipboardItem = NSPasteboard.general.singleItem?.fileOrPath
     }
 
     @Published private(set) var isSearching = false
@@ -353,7 +369,9 @@ final class LauncherModel: ObservableObject {
     }
 
     func refreshResults() { search() }
-    func executeMenuItem(_ item: SearchItem) { execute(item) }
+    func executeMenuItem(_ item: SearchItem, navigate: ((SearchItem) async throws -> Void)? = nil) {
+        execute(item, navigate: navigate)
+    }
     func reset() {
         exitSearchFeature()
         actionTarget = nil
@@ -584,7 +602,7 @@ final class LauncherModel: ObservableObject {
                    highlightPositions: [], hotkey: nil, historyKey: mode.historyKey)
     }
 
-    private func execute(_ item: SearchItem) {
+    private func execute(_ item: SearchItem, navigate: ((SearchItem) async throws -> Void)? = nil) {
         guard !isExecuting, !isComposing else { return }
         if let target = actionTarget, let action = actions.first(where: { $0.id == item.id }) {
             performAction(action, target: target)
@@ -605,7 +623,7 @@ final class LauncherModel: ObservableObject {
             guard let self else { return }
             do {
                 try await self.executor.executeSelection(item, query: usedQuery, engine: self.engine,
-                                                         contextProvider: self.contextProvider, navigate: self.pathExecutor)
+                                                         contextProvider: self.contextProvider, navigate: navigate ?? self.pathExecutor)
                 self.webMode = nil
                 self.actionTarget = nil
                 self.actionReturnState = nil
@@ -654,5 +672,20 @@ final class LauncherModel: ObservableObject {
 enum LauncherHotkey {
     static func matches(_ text: String, event: NSEvent) -> Bool {
         ShortcutBinding.parse(text)?.matches(event) == true
+    }
+}
+
+extension NSPasteboard {
+    var singleItem: NSPasteboardItem? {
+        guard let items = pasteboardItems, items.count == 1 else { return nil }
+        return items.first
+    }
+}
+
+extension NSPasteboardItem {
+    var fileOrPath: SearchItem? {
+        if let raw = string(forType: .fileURL), let url = URL(string: raw), url.isFileURL,
+           let result = SearchItem.existingPathItem(url.path) { return result }
+        return string(forType: .string).flatMap(SearchItem.existingPathItem)
     }
 }

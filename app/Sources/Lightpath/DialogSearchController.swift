@@ -57,6 +57,13 @@ final class DialogSearchController: NSObject, NSWindowDelegate, NSMenuDelegate {
             try await self.navigate(item.target, isFolder: item.kind != .file)
             self.model.dismissDialogTip()
         }
+        model.onClipboardItem = { [weak self] item in
+            guard let self, let adapter = self.adapter else { return }
+            if adapter.isSavePanel, item.kind == .file {
+                // Passing the file itself to a save panel can replace the proposed name.
+                self.model.executeMenuItem(.pathItem((item.target as NSString).deletingLastPathComponent, isFolder: true))
+            } else { self.model.executeMenuItem(item) }
+        }
         model.contextProvider = { [weak self] in
             ExecutionContext(currentFolder: self?.location?.folder, selectedFile: self?.location?.selectedFiles.first,
                 navigateFolder: { [weak self] path in
@@ -226,7 +233,7 @@ final class DialogSearchController: NSObject, NSWindowDelegate, NSMenuDelegate {
             }
         }
         if returned { refreshFinder() }
-        if suppressedIdentity != next.identity { show(focus: false) }
+        if suppressedIdentity != next.identity { show(focus: false, refreshClipboard: returned) }
     }
 
     private func refreshFinder() {
@@ -432,7 +439,7 @@ final class DialogSearchController: NSObject, NSWindowDelegate, NSMenuDelegate {
         return true
     }
 
-    private func show(focus: Bool) {
+    private func show(focus: Bool, refreshClipboard: Bool = false) {
         guard running, let adapter, NSWorkspace.shared.frontmostApplication?.processIdentifier == adapter.pid,
               !navigating, !automaticSwitchPending, !model.isExecuting else { return }
         if panel == nil {
@@ -455,6 +462,7 @@ final class DialogSearchController: NSObject, NSWindowDelegate, NSMenuDelegate {
             }))
             self.panel = panel
         }
+        if refreshClipboard || panel?.isVisible != true { model.refreshClipboard() }
         positionPanel()
         if panel?.isVisible != true { model.setPresented(true); panel?.orderFrontRegardless() }
         if focus { panel?.makeKey(); model.focusInput?() }
@@ -577,11 +585,9 @@ final class DialogSearchController: NSObject, NSWindowDelegate, NSMenuDelegate {
     func windowDidResignKey(_ notification: Notification) { model.inputFocused = false; refresh() }
 
     static func pastedItem(from pasteboard: NSPasteboard) throws -> SearchItem? {
-        guard let items = pasteboard.pasteboardItems, items.count == 1, let item = items.first else { return nil }
+        guard let item = pasteboard.singleItem else { return nil }
+        if let path = item.fileOrPath { return path }
         let files = FileManager.default
-        if let raw = item.string(forType: .fileURL), let url = URL(string: raw), url.isFileURL,
-           let result = SearchItem.existingPathItem(url.path) { return result }
-        if let text = item.string(forType: .string), let result = SearchItem.existingPathItem(text) { return result }
         guard let data = item.data(forType: .png) ?? item.data(forType: .tiff) ?? item.data(forType: .init("public.jpeg")),
               let bitmap = NSBitmapImageRep(data: data) else { return nil }
         guard let png = bitmap.representation(using: .png, properties: [:]) else {
@@ -608,6 +614,11 @@ final class DialogSearchController: NSObject, NSWindowDelegate, NSMenuDelegate {
         if let binding = ShortcutBinding.parse(configuration.value.hotkeys.menu), binding.matches(event) { showMenu(); return true }
         let flags = event.modifierFlags.intersection([.command, .option, .control, .shift])
         let key = event.charactersIgnoringModifiers?.lowercased()
+        if flags == .command, key == "v", model.query.isEmpty, model.modeTitle == nil,
+           adapter?.isSavePanel == true, let item = NSPasteboard.general.singleItem?.fileOrPath {
+            model.onClipboardItem?(item)
+            return true
+        }
         if flags == .command, key == "v", adapter?.isSavePanel == false, model.modeTitle == nil,
            panel?.firstResponder is NSTextView {
             do {
