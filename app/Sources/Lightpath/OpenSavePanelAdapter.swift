@@ -24,9 +24,10 @@ struct DialogLocation: Sendable {
     let selectedFiles: [String]
     let selectedNames: [String]
     let listFocused: Bool
+    let prefersFolders: Bool
 
     func moved(to frame: CGRect) -> DialogLocation {
-        DialogLocation(frame: frame, folder: folder, selectedFiles: selectedFiles, selectedNames: selectedNames, listFocused: listFocused)
+        DialogLocation(frame: frame, folder: folder, selectedFiles: selectedFiles, selectedNames: selectedNames, listFocused: listFocused, prefersFolders: prefersFolders)
     }
 }
 
@@ -116,6 +117,7 @@ final class OpenSavePanelAdapter: FileWindowAdapter, @unchecked Sendable {
         let fileList = controls.fileList
         let locationControl = controls.locationControl
         var folder = ([element, locationControl, fileList].compactMap { $0 }).compactMap(Self.path).first
+        var prefersFolders = isSavePanel
         var selectedFiles: [String] = []
         var selectedNames: [String] = []
         if let fileList {
@@ -125,9 +127,14 @@ final class OpenSavePanelAdapter: FileWindowAdapter, @unchecked Sendable {
             } else { lists = [fileList] }
             for (index, list) in lists.enumerated() {
                 let selections = (Self.value(list, kAXSelectedChildrenAttribute) as? [AXUIElement])
-                    ?? (Self.value(list, kAXSelectedRowsAttribute) as? [AXUIElement]) ?? []
-                let selectedPaths = selections.flatMap { Self.nodes($0, limit: 24, descendIntoFiles: true) }.compactMap(Self.path)
+                    ?? (Self.value(list, kAXSelectedRowsAttribute) as? [AXUIElement])
+                let selectedPaths = (selections ?? []).flatMap { Self.nodes($0, limit: 24, descendIntoFiles: true) }.compactMap(Self.path)
                 if index == lists.count - 1 {
+                    // NSOpenPanel can confirm the current directory without a selected child.
+                    if !isSavePanel, selections?.isEmpty == true,
+                       let button = PlatformProbeSupport.element(element, kAXDefaultButtonAttribute) {
+                        prefersFolders = Self.value(button, kAXEnabledAttribute) as? Bool == true
+                    }
                     let children = PlatformProbeSupport.children(list)
                     let samplePaths = children.prefix(12).flatMap { Self.nodes($0, limit: 16, descendIntoFiles: true) }.compactMap(Self.path)
                     let parents = Set(samplePaths.map { URL(fileURLWithPath: $0).deletingLastPathComponent().path })
@@ -150,7 +157,7 @@ final class OpenSavePanelAdapter: FileWindowAdapter, @unchecked Sendable {
         let inPanel = focus.map { Self.hasAncestor($0, element) } ?? false
         let listFocused = inPanel && (focus.map { FocusTracker.hasFileListAncestor($0) } ?? false)
         return DialogLocation(frame: frame, folder: folder, selectedFiles: Array(Set(selectedFiles)).sorted(),
-                              selectedNames: selectedNames, listFocused: listFocused)
+                              selectedNames: selectedNames, listFocused: listFocused, prefersFolders: prefersFolders)
     }
 
     func getCurrentFolder() async throws -> String? {

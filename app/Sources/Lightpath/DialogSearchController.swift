@@ -41,6 +41,7 @@ final class DialogSearchController: NSObject, NSWindowDelegate, NSMenuDelegate {
     private var observedElements: [AXUIElement] = []
     private var menuFolders: [ObjectIdentifier: String] = [:]
     private var menuTracking = false
+    private var menuTask: Task<Void, Never>?
     private var windowUpdateScheduled = false
     private var extraInfoHeight: CGFloat = 0
     private let layoutState = DialogBarLayoutState()
@@ -55,7 +56,6 @@ final class DialogSearchController: NSObject, NSWindowDelegate, NSMenuDelegate {
         model.pathExecutor = { [weak self] item in
             guard let self else { throw ItemExecutionError(message: L10n.text("目标对话框已关闭")) }
             try await self.navigate(item.target, isFolder: item.kind != .file)
-            self.model.dismissDialogTip()
         }
         model.onClipboardItem = { [weak self] item in
             guard let self, let adapter = self.adapter else { return }
@@ -107,6 +107,7 @@ final class DialogSearchController: NSObject, NSWindowDelegate, NSMenuDelegate {
         refreshTask?.cancel()
         hideTask?.cancel()
         finderTask?.cancel()
+        menuTask?.cancel()
         removeObserver()
         panel?.orderOut(nil)
         previewModel.clear()
@@ -210,6 +211,7 @@ final class DialogSearchController: NSObject, NSWindowDelegate, NSMenuDelegate {
         }
         if adapter?.identity != next.identity {
             suppressedIdentity = nil
+            model.dialogPrefersFolders = location.prefersFolders
             model.reset()
         }
         if adapter !== next {
@@ -315,11 +317,12 @@ final class DialogSearchController: NSObject, NSWindowDelegate, NSMenuDelegate {
             self.model.finderFolder = target.folderItem
             if automatically {
                 // Returning from Finder updates the dialog without dismissing its search bar.
-                do { try await self.navigate(target.path, isFolder: !target.isFile) }
-                catch is CancellationError { }
+                do {
+                    try await self.navigate(target.path, isFolder: !target.isFile)
+                    self.model.reset()
+                } catch is CancellationError { }
                 catch { self.model.reportError(error.localizedDescription) }
             } else {
-                self.model.dismissDialogTip()
                 self.model.executeMenuItem(SearchItem.pathItem(target.path, isFolder: !target.isFile))
             }
         }
@@ -345,6 +348,7 @@ final class DialogSearchController: NSObject, NSWindowDelegate, NSMenuDelegate {
         navigationTask = operation
         try await withTaskCancellationHandler(operation: { try await operation.value }, onCancel: { operation.cancel() })
         try Task.checkCancellation()
+        model.dismissDialogTip()
         if let fresh = await Task.detached(operation: { adapter.readLocation() }).value {
             location = fresh
             model.fileWindowFolder = fresh.folder
@@ -419,7 +423,7 @@ final class DialogSearchController: NSObject, NSWindowDelegate, NSMenuDelegate {
             return true
         }
         if panel?.isKeyWindow != true,
-           !flags.isEmpty || [36, 48, 53, 76, 123, 124, 125, 126].contains(event.getIntegerValueField(.keyboardEventKeycode)) {
+           !flags.isEmpty || ShortcutBinding.isFileListKey(event) {
             invalidateCachedFocus()
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in self?.refresh() }
             return false
@@ -455,7 +459,7 @@ final class DialogSearchController: NSObject, NSWindowDelegate, NSMenuDelegate {
             panel.delegate = self
             panel.onCancel = { [weak self] in _ = self?.model.escape() }
             panel.onKeyEquivalent = { [weak self] in self?.handleKey($0) ?? false }
-            panel.contentView = NSHostingView(rootView: DialogSearchView(model: model, layoutState: layoutState, showMenu: { [weak self] in self?.showMenu() }, infoChanged: { [weak self] height in
+            panel.contentView = NSHostingView(rootView: DialogSearchView(model: model, layoutState: layoutState, showMenu: { [weak self] menu in self?.showMenu(menu) }, infoChanged: { [weak self] height in
                 guard let self, abs(self.extraInfoHeight - height) > 0.5 else { return }
                 self.extraInfoHeight = height
                 self.positionPanel()
@@ -686,20 +690,88 @@ final class DialogSearchController: NSObject, NSWindowDelegate, NSMenuDelegate {
         observedElements = []
     }
 
-    private func showMenu() {
+    private func showMenu(_ section: DialogMenu = .all) {
+        menuTask?.cancel()
+        menuTask = Task { [weak self] in
+            guard let self, let adapter = self.adapter else { return }
+            let folder = self.location?.folder
+            var recent: [String] = []
+            var opened: [String]?
+            if section == .history || section == .all {
+                let history = self.model.pathHistory(sourceApp: nil, limit: 2000).filter { $0.sourceApp != adapter.sourceApp }
+                let paths = Task.detached { FinderRecentDirectories.paths(history: history, excluding: folder) }
+                do { opened = FinderAdapter.openedPaths(try await FinderAdapter.openedFolders(), excluding: folder) }
+                catch { opened = nil }
+                recent = await paths.value
+            }
+            guard !Task.isCancelled, self.adapter?.identity == adapter.identity, self.panel?.isVisible == true,
+                  NSWorkspace.shared.frontmostApplication?.processIdentifier == adapter.pid else { return }
+            self.presentMenu(section, app: adapter.sourceApp, recent: recent, opened: opened)
+        }
+    }
+
+    private func presentMenu(_ section: DialogMenu, app: String, recent: [String], opened: [String]?) {
+        guard let view = panel?.contentView else { return }
         let menu = NSMenu()
         menu.font = .systemFont(ofSize: 13)
         menu.appearance = configuration.themeAppearance
-        let favorites = submenu(L10n.text("收藏夹"), in: menu)
+        if section == .all || section == .favorites {
+            addFavorites(to: section == .all ? submenu(L10n.text("收藏夹"), in: menu) : menu)
+        }
+        if section == .all || section == .history {
+            let history = section == .all ? submenu(L10n.text("历史"), in: menu) : menu
+            addDirectories(recent, to: submenu(L10n.text("最近访问"), in: history))
+            let windows = submenu(L10n.text("其他已打开的目录"), in: history)
+            if let opened { addDirectories(opened, to: windows) }
+            else { windows.addItem(withTitle: L10n.text("无法读取已打开的目录"), action: nil, keyEquivalent: "") }
+            addHistory(for: app, to: history)
+        }
+        if section == .all || section == .commands {
+            addCommands(to: section == .all ? submenu(L10n.text("命令"), in: menu) : menu)
+        }
+        if menu.items.isEmpty { menu.addItem(withTitle: L10n.text("暂无数据"), action: nil, keyEquivalent: "") }
+        menuTracking = true
+        let menuY: CGFloat = layoutState.inputAtBottom ? view.bounds.height : 36
+        let offset: CGFloat = section == .favorites ? 90 : section == .history ? 60 : 30
+        menu.popUp(positioning: nil, at: NSPoint(x: view.bounds.width - offset, y: menuY), in: view)
+        menuTracking = false
+        menuFolders.removeAll()
+        refresh()
+    }
+
+    private func addFavorites(to menu: NSMenu) {
+        if let folder = location?.folder {
+            let favorite = configuration.isFavorite(folder)
+            add(favorite ? L10n.text("取消收藏当前目录") : L10n.text("收藏当前目录"), to: menu) { [weak self] in
+                guard let self else { return }
+                do { try self.configuration.setFavorite(path: folder, enabled: !favorite) }
+                catch { self.model.reportError(L10n.text("无法更新收藏：%1$@", error.localizedDescription)) }
+            }
+            if !configuration.value.favorites.isEmpty { menu.addItem(.separator()) }
+        }
         for favorite in configuration.value.favorites {
-            addFolder((favorite.path as NSString).expandingTildeInPath, title: favorite.displayTitle, to: favorites)
+            addFolder(favorite.resolvedPath, title: favorite.displayTitle, to: menu)
         }
-        let history = submenu(L10n.text("历史"), in: menu)
-        for item in model.pathHistory(sourceApp: adapter?.sourceApp) {
-            if item.isFolder { addFolder(item.path, title: URL(fileURLWithPath: item.path).lastPathComponent, to: history) }
-            else { addPath(item.path, isFolder: false, title: URL(fileURLWithPath: item.path).lastPathComponent, to: history) }
+    }
+
+    private func addHistory(for app: String, to menu: NSMenu) {
+        let local = model.pathHistory(sourceApp: app)
+        if !local.isEmpty { menu.addItem(.separator()); menu.addItem(.sectionHeader(title: app)) }
+        for item in local {
+            let title = URL(fileURLWithPath: item.path).lastPathComponent
+            if item.isFolder { addFolder(item.path, title: title, to: menu) }
+            else { addPath(item.path, isFolder: false, title: title, to: menu) }
         }
-        let commands = submenu(L10n.text("命令"), in: menu)
+    }
+
+    private func addDirectories(_ paths: [String], to menu: NSMenu) {
+        if paths.isEmpty { menu.addItem(withTitle: L10n.text("暂无数据"), action: nil, keyEquivalent: "") }
+        for path in paths {
+            addPath(path, isFolder: true, title: URL(fileURLWithPath: path).lastPathComponent, to: menu)
+        }
+    }
+
+    private func addCommands(to commands: NSMenu) {
         for command in configuration.value.commands where command.enabled {
             add(command.displayTitle, to: commands) { [weak self] in
                 let item = SearchItem(kind: .command, id: command.id, title: command.displayTitle, subtitle: "", target: command.builtin ?? command.programPath ?? "",
@@ -708,13 +780,6 @@ final class DialogSearchController: NSObject, NSWindowDelegate, NSMenuDelegate {
                 self?.model.executeMenuItem(item)
             }
         }
-        guard let view = panel?.contentView else { return }
-        menuTracking = true
-        let menuY: CGFloat = layoutState.inputAtBottom ? view.bounds.height : 36
-        menu.popUp(positioning: nil, at: NSPoint(x: 470, y: menuY), in: view)
-        menuTracking = false
-        menuFolders.removeAll()
-        refresh()
     }
 
     private func submenu(_ title: String, in parent: NSMenu) -> NSMenu {

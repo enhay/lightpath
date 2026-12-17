@@ -702,6 +702,12 @@ fn effective_query(request: &Session) -> String {
 
 fn update_results(state: &SearchSources, request: &mut Session) {
     let mut ordered = merge(collect_ranked(state, request));
+    // Keep relevance within each type, including after a later source supplies more matches.
+    match request.context {
+        SearchContext::Dialog => ordered.sort_by_key(|item| item.kind != SearchItemKind::File),
+        SearchContext::FolderDialog => ordered.sort_by_key(|item| item.kind != SearchItemKind::Folder),
+        _ => {}
+    }
     let explicit_sort = request.file_options.as_ref().filter(|options| options.sort != FileSearchSort::Relevance);
     if let Some(options) = explicit_sort {
         ordered.sort_by(|left, right| {
@@ -862,6 +868,27 @@ fn url_target(query: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // A later index batch must bring the preferred type onto the first page.
+    #[test]
+    fn dialog_ranks_by_purpose_before_paging() {
+        let root = std::env::temp_dir().join(format!("lightpath-dialog-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let engine = SearchEngine::new(root.to_string_lossy().into_owned()).unwrap();
+        let session = engine.open_session();
+        let candidate = |name: &str, is_folder| Candidate {
+            path: format!("/Users/test/{name}"), name: name.into(), is_folder, ..Default::default()
+        };
+        for (id, context, folders_first) in [(1, SearchContext::Dialog, false), (2, SearchContext::FolderDialog, true)] {
+            engine.search(session, id, "report".into(), context);
+            engine.ingest_candidates(session, id, vec![candidate("report", !folders_first)]);
+            engine.ingest_candidates(session, id, vec![candidate("annual-report", folders_first)]);
+            let first = engine.get_search_results(session, id, 0, 1);
+            assert_eq!(first.items[0].target, "/Users/test/annual-report");
+            assert_eq!(engine.get_search_results(session, id, 1, 1).items[0].target, "/Users/test/report");
+        }
+        std::fs::remove_dir_all(root).unwrap();
+    }
 
     // A later source can reorder existing files and supply metadata without changing their paths.
     #[test]

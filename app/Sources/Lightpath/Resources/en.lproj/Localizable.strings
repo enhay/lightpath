@@ -54,6 +54,9 @@
 "关键词" = "Keyword";
 "关闭" = "Close";
 "其他已打开的目录" = "Other Open Folders";
+"取消收藏当前目录" = "Remove Current Folder from Favorites";
+"无法更新收藏：%1$@" = "Could not update favorites: %1$@";
+"暂无数据" = "No data";
 "这是内置功能，可调整名称、启用状态和快捷键。" = "This is a built-in feature. You can change its name, enabled state, and shortcut.";
 "再次按启动热键" = "Pressing the launcher hotkey again";
 "准备移动（Finder ⌥⌘V）" = "Prepare to Move (Finder ⌥⌘V)";
@@ -210,7 +213,6 @@
 "无法将文件放入剪贴板" = "Could not copy the file to the clipboard";
 "无法展开保存对话框，未发送路径" = "Could not expand the save dialog. The path was not sent.";
 "无法应用搜索配置：%1$@" = "Could not apply search configuration: %1$@";
-"无法收藏目录：%1$@" = "Could not add folder to favorites: %1$@";
 "无法查询文件：%1$@" = "Could not search files: %1$@";
 "无法编码搜索内容" = "Could not encode search terms";
 "无法读取已打开的目录" = "Could not read open folders";

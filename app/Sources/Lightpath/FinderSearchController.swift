@@ -218,7 +218,7 @@ final class FinderSearchController: NSObject, NSWindowDelegate {
             return true
         }
         let flags = event.flags.intersection([.maskCommand, .maskControl, .maskAlternate, .maskShift, .maskSecondaryFn])
-        guard flags.isEmpty, ![36, 48, 53, 76, 123, 124, 125, 126].contains(event.getIntegerValueField(.keyboardEventKeycode)) else {
+        guard flags.isEmpty, !ShortcutBinding.isFileListKey(event) else {
             invalidateFocus()
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in self?.refresh() }
             return false
@@ -270,7 +270,7 @@ final class FinderSearchController: NSObject, NSWindowDelegate {
             panel.delegate = self
             panel.onCancel = { [weak self] in _ = self?.model.escape() }
             panel.onKeyEquivalent = { [weak self] in self?.handleKey($0) ?? false }
-            panel.contentView = NSHostingView(rootView: DialogSearchView(model: model, showMenu: { [weak self] in self?.showMenu() }, infoChanged: { [weak self] height in
+            panel.contentView = NSHostingView(rootView: DialogSearchView(model: model, showMenu: { [weak self] _ in self?.showMenu() }, infoChanged: { [weak self] height in
                 guard let self, abs(self.infoHeight - height) > 0.5 else { return }
                 self.infoHeight = height; self.positionPanel()
             }))
@@ -388,9 +388,7 @@ final class FinderSearchController: NSObject, NSWindowDelegate {
                     for path in recent.dropFirst(3) { self.addFolder(path, among: recent, to: more) }
                 }
             }
-            var seen = Set<String>()
-            let openedPaths = tabs.map { URL(fileURLWithPath: $0.path).standardizedFileURL.path }
-                .filter { $0 != currentFolder && seen.insert($0).inserted }
+            let openedPaths = FinderAdapter.openedPaths(tabs, excluding: currentFolder)
             if !openedPaths.isEmpty || tabsIssue != nil {
                 let opened = self.submenu(L10n.text("其他已打开的目录"), in: menu)
                 for path in openedPaths { self.addFolder(path, among: openedPaths, to: opened) }
@@ -414,15 +412,11 @@ final class FinderSearchController: NSObject, NSWindowDelegate {
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(currentFolder, forType: .string)
                 }
-                let isFavorite = self.configuration.value.favorites.contains {
-                    URL(fileURLWithPath: ($0.path as NSString).expandingTildeInPath).standardizedFileURL.path == currentFolder
-                }
-                if !isFavorite {
-                    self.add(L10n.text("收藏当前目录"), to: menu) { [weak self] in
-                        guard let self else { return }
-                        do { try self.configuration.addFavorite(path: currentFolder) }
-                        catch { self.model.reportError(L10n.text("无法收藏目录：%1$@", String(describing: error.localizedDescription))) }
-                    }
+                let favorite = self.configuration.isFavorite(currentFolder)
+                self.add(favorite ? L10n.text("取消收藏当前目录") : L10n.text("收藏当前目录"), to: menu) { [weak self] in
+                    guard let self else { return }
+                    do { try self.configuration.setFavorite(path: currentFolder, enabled: !favorite) }
+                    catch { self.model.reportError(L10n.text("无法更新收藏：%1$@", error.localizedDescription)) }
                 }
             }
             // Keep configured commands available, without repeating the direct navigation actions.

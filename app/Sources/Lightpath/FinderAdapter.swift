@@ -190,6 +190,12 @@ final class FinderAdapter: FileWindowAdapter, @unchecked Sendable {
         try await Self.openedFolders()
     }
 
+    static func openedPaths(_ tabs: [FileWindowTab], excluding currentFolder: String?) -> [String] {
+        var seen = Set<String>()
+        return tabs.map { URL(fileURLWithPath: $0.path).standardizedFileURL.path }
+            .filter { $0 != currentFolder && seen.insert($0).inserted }
+    }
+
     static func openedFolders() async throws -> [FileWindowTab] {
         try await Task.detached {
             let report = try await Self.runScript("""

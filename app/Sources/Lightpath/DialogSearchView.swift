@@ -9,16 +9,20 @@ final class DialogBarLayoutState: ObservableObject {
     init(inputAtBottom: Bool = false) { self.inputAtBottom = inputAtBottom }
 }
 
+enum DialogMenu {
+    case all, favorites, history, commands
+}
+
 struct DialogSearchView: View {
     @ObservedObject var model: LauncherModel
     @ObservedObject var layoutState: DialogBarLayoutState
-    let showMenu: () -> Void
+    let showMenu: (DialogMenu) -> Void
     let infoChanged: (CGFloat) -> Void
     @State private var clippedRows: [Int: Bool] = [:]
 
     @MainActor
     init(model: LauncherModel, layoutState: DialogBarLayoutState = DialogBarLayoutState(),
-         showMenu: @escaping () -> Void, infoChanged: @escaping (CGFloat) -> Void) {
+         showMenu: @escaping (DialogMenu) -> Void, infoChanged: @escaping (CGFloat) -> Void) {
         self.model = model
         self.layoutState = layoutState
         self.showMenu = showMenu
@@ -169,15 +173,26 @@ struct DialogSearchView: View {
                             .foregroundColor(ThemeToken.foregroundSecondary.color).frame(width: 26, height: 30)
                     }.buttonStyle(.plain).accessibilityLabel(L10n.text("清空搜索"))
                 }
-                Button(action: showMenu) {
-                    Image(systemName: "line.3.horizontal").font(.system(size: 13))
-                        .foregroundColor(ThemeToken.foregroundSecondary.color).frame(width: 30, height: 30)
-                }.buttonStyle(.plain).help(L10n.text("收藏夹、历史和命令"))
+                if model.searchContext == .dialog {
+                    menuButton(.favorites, "star", L10n.text("收藏夹"))
+                    menuButton(.history, "clock", L10n.text("历史"))
+                    menuButton(.commands, "ellipsis", L10n.text("命令"))
+                } else {
+                    menuButton(.all, "line.3.horizontal", L10n.text("收藏夹、历史和命令"))
+                }
             }.frame(height: 36)
                 .overlay(alignment: inputAtBottom ? .top : .bottom) {
                     if model.isFeatureSubmode { Rectangle().fill(ThemeToken.primaryAccent.color).frame(height: 2) }
                     else if !model.items.isEmpty || model.finderRecommendation != nil || model.clipboardRecommendation != nil { Rectangle().fill(ThemeToken.divider.color).frame(height: 1) }
                 }
+    }
+
+    private func menuButton(_ menu: DialogMenu, _ symbol: String, _ title: String) -> some View {
+        Button { showMenu(menu) } label: {
+            Image(systemName: symbol).font(.system(size: 13))
+                .foregroundColor(ThemeToken.foregroundSecondary.color).frame(width: 30, height: 30)
+                .contentShape(Rectangle())
+        }.buttonStyle(.plain).accessibilityLabel(title)
     }
 
     private var results: some View {

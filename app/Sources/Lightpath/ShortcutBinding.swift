@@ -5,6 +5,15 @@ import Carbon
 struct ShortcutBinding: Equatable, Sendable {
     let keyCode: UInt16
     private let modifierBits: UInt64
+    // Keep navigation and Quick Look in the native file list before type-to-search begins.
+    static func isFileListKey(_ event: CGEvent) -> Bool {
+        switch Int(event.getIntegerValueField(.keyboardEventKeycode)) {
+        case kVK_Return, kVK_Tab, kVK_Space, kVK_Escape, kVK_ANSI_KeypadEnter,
+             kVK_LeftArrow, kVK_RightArrow, kVK_DownArrow, kVK_UpArrow: return true
+        default: return false
+        }
+    }
+
     static let finderJump = ShortcutBinding(keyCode: UInt16(kVK_ANSI_G), modifierBits: CGEventFlags.maskCommand.rawValue)
 
     static func isFinderJump(_ event: CGEvent) -> Bool {

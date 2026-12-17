@@ -66,6 +66,8 @@ final class LauncherModel: ObservableObject {
     private var launcherTipActiveForPresentation = false
     static let tipRowHeight: CGFloat = 30
     let searchContext: SearchContext
+    var dialogPrefersFolders = false
+    private var movedDialogSelection = false
     var currentApplicationPath: () -> String? = { nil }
     private var recentApplications: RecentApplications?
     private var recentApplicationsError: String?
@@ -175,6 +177,7 @@ final class LauncherModel: ObservableObject {
 
     func setQuery(_ text: String, composing: Bool = false) {
         restoredSelection = nil
+        movedDialogSelection = false
         if text != query || composing { hasCompletedEmptySearch = false }
         query = text
         isComposing = composing
@@ -244,6 +247,7 @@ final class LauncherModel: ObservableObject {
 
     func moveSelection(_ delta: Int) {
         guard !items.isEmpty else { return }
+        if searchContext == .dialog { movedDialogSelection = true }
         selectedIndex = min(max(selectedIndex + delta, 0), items.count - 1)
     }
 
@@ -504,6 +508,7 @@ final class LauncherModel: ObservableObject {
             return
         }
         let generation = queryID, text = query, context = searchContext
+        let rankingContext: SearchContext = dialogPrefersFolders ? .folderDialog : context
         isRefreshingIndex = refreshingIndex
         if refreshingIndex { resultsQueryID = generation }
         else { isSearching = true }
@@ -512,13 +517,13 @@ final class LauncherModel: ObservableObject {
             if (context == .fileManager || context == .dialog), let item = SearchItem.existingPathItem(text) {
                 return [item]
             }
-            engine.search(session: session, queryId: generation, query: text, context: context)
+            engine.search(session: session, queryId: generation, query: text, context: rankingContext)
             return nil
         }, read: { limit in
             engine.getSearchResults(session: session, queryId: generation, offset: 0, limit: limit).items
         }, update: { [weak self] items, final in
             guard let self else { return }
-            let preserve = self.resultsQueryID == generation
+            let preserve = self.resultsQueryID == generation && (context != .dialog || self.movedDialogSelection)
             self.resultsQueryID = generation
             self.replaceItems(items, preservingSelection: preserve)
             if final { self.finishSearch() }
@@ -629,7 +634,7 @@ final class LauncherModel: ObservableObject {
                 self.actionReturnState = nil
                 self.setQuery("")
                 self.isExecuting = false
-                self.onDismiss?()
+                if self.searchContext != .dialog { self.onDismiss?() }
             } catch is CancellationError {
                 self.isExecuting = false
             } catch {
@@ -660,7 +665,7 @@ final class LauncherModel: ObservableObject {
                     self.replaceItems([])
                     self.statusMessage = L10n.movePrepared
                     self.focusInput?()
-                } else { self.onDismiss?() }
+                } else if self.searchContext != .dialog { self.onDismiss?() }
             } catch {
                 self.isExecuting = false
                 self.reportError(error.localizedDescription)

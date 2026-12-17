@@ -86,6 +86,7 @@ struct FileSearchConfiguration: Codable, Sendable {
 }
 
 struct FavoriteDefinition: Codable, Sendable {
+    var resolvedPath: String { URL(fileURLWithPath: (path as NSString).expandingTildeInPath).standardizedFileURL.path }
     var displayTitle: String { ConfigurationDefaults.favoriteTitle(title, path: path) }
     var title: String
     var path: String
@@ -355,19 +356,27 @@ public final class ConfigurationStore: ObservableObject {
         reload()
     }
 
-    func addFavorite(path: String) throws {
+    func isFavorite(_ path: String) -> Bool {
+        let path = URL(fileURLWithPath: path).standardizedFileURL.path
+        return value.favorites.contains { $0.resolvedPath == path }
+    }
+
+    func setFavorite(path: String, enabled: Bool) throws {
         let data = try Data(contentsOf: url)
         let current = try Self.decode(data)
         let path = URL(fileURLWithPath: path).standardizedFileURL.path
-        guard !current.favorites.contains(where: {
-            URL(fileURLWithPath: ($0.path as NSString).expandingTildeInPath).standardizedFileURL.path == path
-        }) else { return }
+        let matches = current.favorites.indices.filter { current.favorites[$0].resolvedPath == path }
+        guard matches.isEmpty == enabled else { return }
         guard var root = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             throw ConfigurationIssue(line: 1, message: L10n.text("配置最外层必须是 JSON 对象"))
         }
         var favorites = try (root["favorites"] as? [[String: Any]])
             ?? current.favorites.map { try Self.dictionary($0) }
-        favorites.append(["title": URL(fileURLWithPath: path).lastPathComponent, "path": path])
+        if enabled {
+            favorites.append(["title": URL(fileURLWithPath: path).lastPathComponent, "path": path])
+        } else {
+            for index in matches.reversed() { favorites.remove(at: index) }
+        }
         root["favorites"] = favorites
         let updated = try JSONSerialization.data(withJSONObject: root, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
         _ = try Self.decode(updated)

@@ -31,6 +31,7 @@ pub enum SearchContext {
     Dialog,
     FileManager,
     FileSearch,
+    FolderDialog,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize, uniffi::Record)]
