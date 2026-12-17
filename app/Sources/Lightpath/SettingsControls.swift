@@ -41,18 +41,18 @@ public struct SettingsSection<Content: View>: View {
     }
 }
 
-struct SettingsCard<Content: View>: View {
+public struct SettingsCard<Content: View>: View {
     let title: String?
     let subtitle: String?
     private let content: Content
 
-    init(_ title: String? = nil, subtitle: String? = nil, @ViewBuilder content: () -> Content) {
+    public init(_ title: String? = nil, subtitle: String? = nil, @ViewBuilder content: () -> Content) {
         self.title = title
         self.subtitle = subtitle
         self.content = content()
     }
 
-    var body: some View {
+    public var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             if title != nil || subtitle != nil {
                 VStack(alignment: .leading, spacing: 2) {
@@ -78,18 +78,18 @@ struct SettingsCard<Content: View>: View {
     }
 }
 
-struct SettingsRow<Trailing: View>: View {
+public struct SettingsRow<Trailing: View>: View {
     let title: String
     let subtitle: String?
     private let trailing: Trailing
 
-    init(_ title: String, subtitle: String? = nil, @ViewBuilder trailing: () -> Trailing) {
+    public init(_ title: String, subtitle: String? = nil, @ViewBuilder trailing: () -> Trailing) {
         self.title = title
         self.subtitle = subtitle
         self.trailing = trailing()
     }
 
-    var body: some View {
+    public var body: some View {
         HStack(alignment: .center, spacing: 16) {
             VStack(alignment: .leading, spacing: 3) {
                 Text(title)
@@ -111,18 +111,18 @@ struct SettingsRow<Trailing: View>: View {
     }
 }
 
-struct SettingsToggleRow: View {
+public struct SettingsToggleRow: View {
     let title: String
     let subtitle: String?
     @Binding var isOn: Bool
 
-    init(_ title: String, subtitle: String? = nil, isOn: Binding<Bool>) {
+    public init(_ title: String, subtitle: String? = nil, isOn: Binding<Bool>) {
         self.title = title
         self.subtitle = subtitle
         self._isOn = isOn
     }
 
-    var body: some View {
+    public var body: some View {
         SettingsRow(title, subtitle: subtitle) {
             Toggle(title, isOn: $isOn)
                 .labelsHidden()
@@ -132,9 +132,10 @@ struct SettingsToggleRow: View {
     }
 }
 
-struct SettingsCardDivider: View {
-    var inset: CGFloat = 16
-    var body: some View {
+public struct SettingsCardDivider: View {
+    let inset: CGFloat
+    public init(inset: CGFloat = 16) { self.inset = inset }
+    public var body: some View {
         Rectangle()
             .fill(ThemeToken.divider.color)
             .frame(height: 1)

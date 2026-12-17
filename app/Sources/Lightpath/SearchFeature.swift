@@ -6,6 +6,7 @@ import LightpathCore
 // retains the same session when moving between launcher and file search windows.
 @MainActor
 public protocol FeatureSearchSession: AnyObject {
+    var configurationIsCurrent: Bool { get }
     var changes: AnyPublisher<Void, Never> { get }
     var draft: String { get }
     var rows: [FileSearchRow] { get }
@@ -69,7 +70,8 @@ public protocol SearchFeature: AnyObject {
     func activate(query: String, configuration: ConfigurationStore, engine: SearchEngine)
         throws -> (session: any FeatureSearchSession, query: String)?
     func emptyResultsSuggestion(query: String, configuration: ConfigurationStore) -> SearchFeatureSuggestion?
-    func settingsView(configuration: ConfigurationStore) -> AnyView
+    func contentSettings(configuration: ConfigurationStore) -> (enabled: Bool, contentMatching: Bool)
+    func settingsView(configuration: ConfigurationStore, openIndex: @escaping () -> Void) -> AnyView
     func welcomeView(openSettings: @escaping () -> Void) -> AnyView
 }
 

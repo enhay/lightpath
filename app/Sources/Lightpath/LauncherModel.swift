@@ -92,6 +92,7 @@ final class LauncherModel: ObservableObject {
             errorMessage = L10n.text("无法读取搜索历史：%1$@", String(describing: error.localizedDescription))
         }
         configuration.$value.sink { [weak self] value in
+            if self?.searchSession?.configurationIsCurrent == false { self?.reset() }
             if sharedEngine == nil { self?.applyConfiguration(value) }
             else { self?.search() }
         }.store(in: &subscriptions)

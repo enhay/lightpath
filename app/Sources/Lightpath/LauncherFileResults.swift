@@ -72,6 +72,7 @@ final class LauncherFileResultsModel: ObservableObject {
 
         configuration.$value.dropFirst().sink { [weak self] value in
             guard let self else { return }
+            if self.searchSession?.configurationIsCurrent == false { self.exitSearchFeature() }
             self.filters = value.fileSearch.filters
             if let keyword = self.filterKeyword, !self.filters.contains(where: { $0.keyword == keyword }) { self.filterKeyword = nil }
             // The shared engine receives configuration through LauncherModel first.

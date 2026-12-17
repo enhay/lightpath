@@ -116,10 +116,11 @@ impl SearchEngine {
     }
 
     pub fn search_files_with_criteria(&self, session: u64, query_id: u64, criteria: crate::FileSearchCriteria) -> Result<(), SearchError> {
-        let criteria = criteria.validated()?;
-        self.search_request(session, query_id, String::new(), SearchContext::FileSearch,
-            Some(FileSearchOptions { criteria: Some(criteria), ..FileSearchOptions::default() }), true);
-        Ok(())
+        self.search_structured(session, query_id, criteria, true)
+    }
+
+    pub fn search_files_without_content(&self, session: u64, query_id: u64, criteria: crate::FileSearchCriteria) -> Result<(), SearchError> {
+        self.search_structured(session, query_id, criteria, false)
     }
 
     pub fn get_spotlight_directories(&self, session: u64, query_id: u64) -> Vec<String> {
@@ -268,9 +269,15 @@ impl SearchEngine {
         let files = self.state.lock().expect("search state").files.clone();
         let enabled = config.enabled;
         let status = self.folder_index.configure(config, files)?;
-        if !enabled { self.content_index.clear()?; }
+        if !enabled { self.reset_content_index(true)?; }
         Ok(status)
     }
+
+    pub fn reset_content_index(&self, remove_files: bool) -> Result<(), SearchError> {
+        self.content_index.reset(&self.folder_index, remove_files)
+    }
+
+    pub fn content_index_bytes(&self) -> i64 { self.content_index.bytes() }
 
     pub fn refresh_content_index(&self, generation: u64) -> Result<(), SearchError> {
         self.content_index.refresh(&self.folder_index, generation)
@@ -312,7 +319,8 @@ impl SearchEngine {
         roots.sort(); roots.dedup();
         roots.retain(|path| path != "/" && path != &home && path != "/private/tmp" && criteria.path_fragments.iter()
             .all(|f| path.to_lowercase().contains(&f.to_lowercase())));
-        self.content_index.directory_tasks(self.folder_index.generation(), roots, &self.folder_index.exclusions(), &files, criteria, &current.cancelled)
+        if roots.is_empty() && (!terms.is_empty() || !criteria.directories.is_empty()) { return vec![]; }
+        self.content_index.directory_tasks(&self.folder_index, roots, &files, criteria, &current.cancelled)
     }
 
     pub fn ingest_content(&self, session: u64, query_id: u64, tasks: Vec<ContentTask>) {
@@ -370,6 +378,13 @@ impl SearchEngine {
 }
 
 impl SearchEngine {
+    fn search_structured(&self, session: u64, query_id: u64, criteria: crate::FileSearchCriteria, include_content: bool) -> Result<(), SearchError> {
+        let criteria = criteria.validated()?;
+        self.search_request(session, query_id, String::new(), SearchContext::FileSearch,
+            Some(FileSearchOptions { criteria: Some(criteria), ..FileSearchOptions::default() }), include_content);
+        Ok(())
+    }
+
     fn search_request(&self, session: u64, query_id: u64, query: String, context: SearchContext, options: Option<FileSearchOptions>, include_content: bool) {
         let (mut request, sources, path_history, previous) = {
             let mut state = self.state.lock().expect("search state");

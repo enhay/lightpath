@@ -210,6 +210,10 @@ impl FolderIndex {
         FolderIndexStatus { generation: self.generation(), event_id: state.table.as_ref().map_or(0, |table| table.event_id()),
             entry_count: state.entry_count, ready: state.ready, needs_rebuild: state.needs_rebuild }
     }
+    pub fn reset_content_tracking(&self) {
+        self.state.lock().expect("index state").content_delta = None;
+    }
+
     pub fn content_changes(&self, generation: u64) -> Option<(Vec<String>, Option<Vec<String>>)> {
         let (table, mut delta, files) = {
             let mut state = self.state.lock().expect("index state");
@@ -228,6 +232,29 @@ impl FolderIndex {
             if crate::content_index::allowed(&path, &files) { paths.push(path); }
         }
         Some((paths, delta.map(|d| d.1)))
+    }
+
+    pub fn content_name_candidates(&self, generation: u64, matcher: &crate::content_index::NameHints, cancelled: &AtomicBool) -> Option<impl Iterator<Item = String>> {
+        let table = self.state.lock().expect("index state").table.clone()?;
+        // Scan the in-memory names, not the filesystem. Resolve paths only for likely files.
+        let chunks: Option<Vec<_>> = (0..table.len().div_ceil(QUERY_CHUNK)).into_par_iter().map(|chunk| {
+            let matcher = matcher.clone();
+            let mut hits = Vec::new();
+            for index in chunk * QUERY_CHUNK..((chunk + 1) * QUERY_CHUNK).min(table.len()) {
+                if index % 64 == 0 && (cancelled.load(Ordering::Acquire) || !self.current(generation)) { return None; }
+                let node = table.node(index);
+                if node.flags & (DIRECTORY | SYMLINK | DELETED) != 0 { continue; }
+                let name = table.name(&node);
+                let Some((stem, _)) = name.rsplit_once('.') else { continue; };
+                let score = matcher.score(stem);
+                if score == 0 || !crate::content_index::supported(name) { continue; }
+                hits.push((score, node.mtime, index));
+            }
+            Some(hits)
+        }).collect();
+        let mut hits: Vec<_> = chunks?.into_iter().flatten().collect();
+        hits.sort_unstable_by(|a, b| b.cmp(a));
+        Some(hits.into_iter().map(move |(_, _, i)| table.path(i)))
     }
 
     pub fn content_directories(&self, terms: &[String]) -> Vec<String> {

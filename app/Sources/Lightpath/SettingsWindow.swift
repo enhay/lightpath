@@ -282,7 +282,7 @@ private struct SettingsView: View {
         case .index:
             EnhancedIndexSettingsView(configuration: configuration, index: index, onError: { error = $0 })
         case .feature:
-            SearchFeatures.current?.settingsView(configuration: configuration)
+            SearchFeatures.current?.settingsView(configuration: configuration, openIndex: { navigation.page = .index })
         default:
             collection
         }

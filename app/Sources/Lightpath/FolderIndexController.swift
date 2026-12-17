@@ -43,8 +43,11 @@ final class FolderIndexController: ObservableObject {
     func start() {
         stopped = false
         subscription = configuration.$value.sink { [weak self] value in
-            // Configuration's publisher fires before its stored value changes.
-            DispatchQueue.main.async { self?.configure(value.fileSearch) }
+            guard let self else { return }
+            // Capture every privacy change before deferring index setup. A subsequent
+            // re-enable must not mask a request to delete the excerpts.
+            let contentSettings = SearchFeatures.current?.contentSettings(configuration: self.configuration)
+            DispatchQueue.main.async { [weak self] in self?.configure(value.fileSearch, contentSettings: contentSettings) }
         }
         chatLocationsSubscription = NotificationCenter.default.publisher(for: ChatFileLocationDiscovery.didChange)
             .receive(on: DispatchQueue.main).sink { [weak self] _ in
@@ -96,11 +99,17 @@ final class FolderIndexController: ObservableObject {
         configure(configuration.value.fileSearch, forceRebuild: true)
     }
 
-    private func configure(_ settings: FileSearchConfiguration, forceRebuild: Bool = false) {
+    private func configure(_ settings: FileSearchConfiguration, forceRebuild: Bool = false,
+                           contentSettings: (enabled: Bool, contentMatching: Bool)? = nil) {
         guard !stopped else { return }
         let settings = settings.includingChatFiles
         let key = (try? JSONEncoder().encode(settings)).map { String(decoding: $0, as: UTF8.self) } ?? ""
-        guard forceRebuild || key != configurationKey else { return }
+        let rebuild = forceRebuild || key != configurationKey
+        if rebuild { needsPermission = settings.enhancedIndexEnabled && !Self.hasFullDiskAccess() }
+        if let permissions = contentSettings ?? SearchFeatures.current?.contentSettings(configuration: configuration) {
+            content.configure(permissions, enhanced: settings.enhancedIndexEnabled && !needsPermission, preparing: rebuild || isPreparing)
+        }
+        guard rebuild else { return }
         configurationKey = key
         generation += 1
         let token = generation
@@ -110,7 +119,6 @@ final class FolderIndexController: ObservableObject {
         stopStream()
         pending.removeAll()
         permissionTimer?.invalidate(); permissionTimer = nil
-        needsPermission = settings.enhancedIndexEnabled && !Self.hasFullDiskAccess()
         let enabled = settings.enhancedIndexEnabled && !needsPermission
         isBusy = enabled
         isPreparing = enabled

@@ -3,7 +3,7 @@ use crate::{Candidate, FileSearchConceptScope, FileSearchCriteria, PriorityLevel
 use memmap2::Mmap;
 use rayon::prelude::*;
 use rkyv::{Archive, Deserialize, Serialize};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
@@ -161,10 +161,17 @@ impl ContentIndex {
         Self { path: Path::new(dir).join("index/content-v1.rkyv"), writer: Mutex::default(), view: Mutex::default() }
     }
 
-    pub fn clear(&self) -> Result<(), SearchError> {
+    pub fn bytes(&self) -> i64 {
+        fs::metadata(&self.path).map_or(0, |meta| meta.len() as i64)
+    }
+
+    pub fn reset(&self, index: &crate::folder_index::FolderIndex, remove_files: bool) -> Result<(), SearchError> {
         let mut writer = self.writer.lock().unwrap();
         *self.view.lock().unwrap() = Arc::default();
         *writer = Writer::default();
+        // A cancelled batch was already dequeued. Resume with a fresh file inventory.
+        index.reset_content_tracking();
+        if !remove_files { return Ok(()); }
         for path in [&self.path, &self.path.with_extension("pending")] {
             match fs::remove_file(path) {
                 Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(error(e)),
@@ -331,6 +338,55 @@ impl<'a> Query<'a> {
     }
 }
 
+// Fragments select files for extraction only. Query::hit still evaluates the original concepts.
+#[derive(Clone)]
+pub(crate) struct NameHints {
+    words: Vec<String>,
+    anchors: regex::Regex,
+}
+
+impl NameHints {
+    fn new(criteria: &FileSearchCriteria) -> Option<Self> {
+        let words: Vec<_> = criteria.concepts.iter().filter(|c| c.scope == FileSearchConceptScope::NameOrDirectory)
+            .flat_map(|c| &c.terms).flat_map(|term| term.split(|ch: char| !ch.is_alphanumeric()))
+            .filter(|word| crate::files::specific(word)).map(str::to_lowercase).collect();
+        // Use the same minimum specificity as search. Compile once for the whole index scan.
+        let mut anchors = BTreeSet::new();
+        for word in &words {
+            for (offset, _) in word.char_indices() {
+                let suffix = &word[offset..];
+                for (i, ch) in suffix.char_indices() {
+                    let prefix = &suffix[..i + ch.len_utf8()];
+                    if crate::files::specific(prefix) {
+                        anchors.insert(regex::escape(prefix));
+                        break;
+                    }
+                }
+            }
+        }
+        if anchors.is_empty() { return None; }
+        let anchors = regex::RegexBuilder::new(&anchors.into_iter().collect::<Vec<_>>().join("|")).case_insensitive(true).build().ok()?;
+        Some(Self { words, anchors })
+    }
+
+    // Longest contiguous overlap with one word. Separate concepts and repeated fragments
+    // must not combine into a stronger match.
+    pub fn score(&self, stem: &str) -> usize {
+        if !self.anchors.is_match(stem) { return 0; }
+        let name = stem.to_lowercase();
+        let mut longest = 0;
+        for (start, _) in name.char_indices() {
+            for (i, (end, ch)) in name[start..].char_indices().enumerate().skip(longest) {
+                let fragment = &name[start..start + end + ch.len_utf8()];
+                if !crate::files::specific(fragment) { continue; }
+                if !self.words.iter().any(|word| word.contains(fragment)) { break; }
+                longest = i + 1;
+            }
+        }
+        longest
+    }
+}
+
 impl ContentIndex {
     pub fn search(&self, generation: u64, criteria: &FileSearchCriteria, indexed: &[(Candidate, crate::files::IndexedMatch)], cancelled: &std::sync::atomic::AtomicBool) -> Vec<Hit> {
         let Some(view) = self.view(generation) else { return Vec::new(); };
@@ -375,38 +431,14 @@ impl ContentIndex {
         hits
     }
 
-    pub fn directory_tasks(&self, generation: u64, roots: Vec<String>, excluded: &[String], files: &FileConfig,
+    pub fn directory_tasks(&self, index: &crate::folder_index::FolderIndex, roots: Vec<String>, files: &FileConfig,
         criteria: &FileSearchCriteria, cancelled: &std::sync::atomic::AtomicBool) -> Vec<ContentTask> {
+        let generation = index.generation();
         let view = self.view(generation);
-        let mut tasks = Vec::new();
+        let matcher = NameHints::new(criteria);
         let mut limits = criteria.clone();
         limits.concepts.retain(|c| c.required && c.scope != FileSearchConceptScope::NameOrDirectory);
-        for root in roots {
-            if cancelled.load(std::sync::atomic::Ordering::Relaxed) { return Vec::new(); }
-            let dir = Path::new(&root);
-            if dir.components().any(|c| excluded.iter().any(|name| name.as_str() == c.as_os_str()))
-                || dir.ancestors().any(|p| {
-                    !fs::symlink_metadata(p).is_ok_and(|meta| meta.is_dir())
-                        || files.priority(&candidate(&p.to_string_lossy(), 0)) == PriorityLevel::NoIndex
-                }) { continue; }
-            let Ok(entries) = fs::read_dir(dir) else { continue; };
-            let start = tasks.len();
-            let mut count = 0;
-            for entry in entries.flatten() {
-                if cancelled.load(std::sync::atomic::Ordering::Relaxed) { return Vec::new(); }
-                let Some(path) = entry.path().to_str().and_then(crate::files::normalize_path) else { continue; };
-                if !supported(&path) || !allowed(&path, files) { continue; }
-                let Some(task) = ContentTask::new(path) else { continue; };
-                count += 1;
-                if limits.accepts_base(&candidate(&task.path, task.modified_ns)) { tasks.push(task); }
-            }
-            if count <= 20 {
-                for task in &mut tasks[start..] { task.fallback = true; }
-            }
-        }
-        tasks.sort_unstable_by(|a,b| b.modified_ns.cmp(&a.modified_ns).then_with(|| a.path.cmp(&b.path)));
-        // Check expensive attributes only in recency order, stopping once the extraction budget is full.
-        tasks.into_iter().filter_map(|mut task| {
+        let prepare = |mut task: ContentTask| {
             if let Some((_, _, text)) = view.as_ref().and_then(|v| v.lookup(&task.path))
                 .filter(|(modified, size, _)| (*modified, *size) == (task.modified_ns, task.size)) {
                 if !task.fallback || text.is_empty() { return None; }
@@ -418,7 +450,54 @@ impl ContentIndex {
                 if !limits.accepts(&item, None) { return None; }
             }
             Some(task)
-        }).take(30).collect()
+        };
+        let stopped = || cancelled.load(std::sync::atomic::Ordering::Relaxed) || index.generation() != generation;
+        const BUDGET: usize = 30;
+        if roots.is_empty() {
+            let Some(matcher) = &matcher else { return Vec::new(); };
+            let Some(paths) = index.content_name_candidates(generation, matcher, cancelled) else { return Vec::new(); };
+            // Only the index supplies paths here. Never expand a partial name into a directory scan.
+            return paths.take_while(|_| !stopped()).filter_map(|path| {
+                if !allowed(&path, files) { return None; }
+                let task = ContentTask::new(path)?;
+                let item = candidate(&task.path, task.modified_ns);
+                if files.priority(&item) == PriorityLevel::Low && !files.explicitly_includes_uncommon(&item, criteria) { return None; }
+                // Reserve the shared budget for files the metadata search cannot already return.
+                if !limits.accepts_base(&item) || criteria.accepts_base(&item) { return None; }
+                prepare(task)
+            }).take(BUDGET).collect();
+        }
+        let excluded = index.exclusions();
+        let mut tasks = Vec::new();
+        for root in roots {
+            if stopped() { return Vec::new(); }
+            let dir = Path::new(&root);
+            if dir.components().any(|c| excluded.iter().any(|name| name.as_str() == c.as_os_str()))
+                || dir.ancestors().any(|p| {
+                    !fs::symlink_metadata(p).is_ok_and(|meta| meta.is_dir())
+                        || files.priority(&candidate(&p.to_string_lossy(), 0)) == PriorityLevel::NoIndex
+                }) { continue; }
+            let Ok(entries) = fs::read_dir(dir) else { continue; };
+            let start = tasks.len();
+            let mut count = 0;
+            for entry in entries.flatten() {
+                if stopped() { return Vec::new(); }
+                let Some(path) = entry.path().to_str().and_then(crate::files::normalize_path) else { continue; };
+                if !supported(&path) || !allowed(&path, files) { continue; }
+                let Some(task) = ContentTask::new(path) else { continue; };
+                count += 1;
+                if limits.accepts_base(&candidate(&task.path, task.modified_ns)) { tasks.push(task); }
+            }
+            if count <= 20 {
+                for task in &mut tasks[start..] { task.fallback = true; }
+            }
+        }
+        tasks.sort_by_cached_key(|task| {
+            let stem = Path::new(&task.path).file_stem().and_then(|s| s.to_str()).unwrap_or("");
+            let score = matcher.as_ref().map_or(0, |m| m.score(stem));
+            std::cmp::Reverse((score, task.modified_ns))
+        });
+        tasks.into_iter().take_while(|_| !stopped()).filter_map(prepare).take(BUDGET).collect()
     }
 }
 
@@ -455,11 +534,47 @@ mod tests {
         assert_eq!(hits[0].content_snippet.as_deref(), Some("营业执照 甲公司"));
         assert!(hits[0].content_matched);
         assert!(search(2, FileSearchConceptScope::Name).is_empty());
+        let restricted = engine.open_session();
+        let concept = FileSearchConcept { terms: vec!["营业执照".into()], scope: FileSearchConceptScope::NameOrDirectory, required: true };
+        engine.search_files_without_content(restricted, 1, FileSearchCriteria { concepts: vec![concept], ..Default::default() }).unwrap();
+        engine.search_index(restricted, 1);
+        assert!(engine.get_file_search_results(restricted, 1, 0, 10).rows.is_empty());
         fs::write(&path, "收据").unwrap();
         engine.apply_fs_events(generation, vec![FolderIndexEvent { path: path.to_str().unwrap().into(), flags: 0, event_id: 2 }]).unwrap();
         engine.refresh_content_index(generation).unwrap();
         assert!(search(3, FileSearchConceptScope::NameOrDirectory).is_empty());
+        let stale = engine.content_tasks(generation);
+        assert_eq!(stale[0].path, path.to_str().unwrap());
+        engine.reset_content_index(true).unwrap();
+        engine.save_content(generation, stale).unwrap();
+        assert_eq!(engine.content_index_bytes(), 0);
+        engine.refresh_content_index(generation).unwrap();
         assert_eq!(engine.content_tasks(generation)[0].path, path.to_str().unwrap());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn incomplete_names_schedule_extraction_but_only_full_evidence_matches() {
+        let root = std::env::temp_dir().join(format!("partial-{}", SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()));
+        fs::create_dir_all(&root).unwrap();
+        let root = root.canonicalize().unwrap();
+        fs::write(root.join("acme采购.md"), "年度采购合同").unwrap();
+        fs::write(root.join("采购通知.md"), "本月采购单").unwrap();
+        fs::write(root.join("采购附件.txt"), "采购合同").unwrap();
+        let engine = SearchEngine::new(root.join("state").to_str().unwrap().into()).unwrap();
+        let generation = engine.configure_folder_index(FolderIndexConfig { enabled: true, roots: vec![FolderIndexRoot {
+            path: root.to_str().unwrap().into(), volume_id: "test".into() }], excluded_directory_names: vec![] }).unwrap().generation;
+        engine.rebuild_folder_index(generation, 1).unwrap();
+        let session = engine.open_session();
+        let criteria = FileSearchCriteria { extensions: vec!["md".into()], concepts: vec![FileSearchConcept {
+            terms: vec!["采购合同".into()], scope: FileSearchConceptScope::NameOrDirectory, required: false }], ..Default::default() };
+        engine.search_files_with_criteria(session, 1, criteria).unwrap();
+        let mut tasks = engine.directory_content_tasks(session, 1, String::new(), vec![]);
+        assert!(tasks.iter().all(|t| t.path.ends_with(".md") && !t.fallback));
+        for task in &mut tasks { task.excerpt = engine.extract_text(task.clone()); }
+        engine.ingest_content(session, 1, tasks);
+        let rows = engine.get_file_search_results(session, 1, 0, 10).rows;
+        assert_eq!(rows.iter().map(|r| (r.item.title.as_str(), r.content_matched)).collect::<Vec<_>>(), [("acme采购.md", true)]);
         fs::remove_dir_all(root).unwrap();
     }
 
