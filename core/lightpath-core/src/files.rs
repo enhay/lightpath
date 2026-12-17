@@ -131,14 +131,17 @@ impl crate::FileSearchCriteria {
     pub(crate) fn source_matches(&self, candidate: &Candidate) -> bool {
         source_matches(&self.source_terms, &candidate.where_froms) || source_matches(&self.preferred_source_terms, &candidate.where_froms)
     }
-    pub(crate) fn accepts(&self, candidate: &Candidate) -> bool {
-        self.accepts_base(candidate)
+    pub(crate) fn accepts(&self, candidate: &Candidate, content: Option<&crate::content_index::Evidence>) -> bool {
+        self.accepts_content(candidate, content)
             && date_accepts(candidate.added_at, self.added_after, self.added_before)
             && date_accepts(candidate.created_at, self.created_after, self.created_before)
             && (!(self.size_min.is_some() || self.size_max.is_some()) || (!candidate.is_folder && size_accepts(candidate.size_bytes, self.size_min, self.size_max)))
             && (self.source_terms.is_empty() || source_matches(&self.source_terms, &candidate.where_froms))
     }
     pub(crate) fn accepts_base(&self, candidate: &Candidate) -> bool {
+        self.accepts_content(candidate, None)
+    }
+    pub(crate) fn accepts_content(&self, candidate: &Candidate, content: Option<&crate::content_index::Evidence>) -> bool {
         if !self.directories.is_empty() && !self.directories.iter().any(|root| candidate.path != *root && within(&candidate.path, root)) { return false; }
         if matches!(self.item_type, crate::FileSearchItemType::File) && candidate.is_folder
             || matches!(self.item_type, crate::FileSearchItemType::Folder) && !candidate.is_folder { return false; }
@@ -154,18 +157,19 @@ impl crate::FileSearchCriteria {
             let name = concept.scope != FileSearchConceptScope::Directory && keyword_matches(&candidate.name, &format!("{term} "));
             let directory = concept.scope != FileSearchConceptScope::Name
                 && term.to_lowercase().split_whitespace().all(|word| parent.contains(word));
-            name || directory
+            name || directory || (concept.scope == FileSearchConceptScope::NameOrDirectory
+                && content.is_some_and(|hit| hit.terms.contains(term)))
         });
         if !self.concepts.iter().filter(|concept| concept.required).all(matches) { return false; }
         let mut optional = self.concepts.iter().filter(|concept| !concept.required).peekable();
-        if optional.peek().is_some() && !optional.any(matches) { return false; }
+        if optional.peek().is_some() && !optional.any(matches) && !content.is_some_and(|hit| hit.fallback) { return false; }
         self.filename_match(&candidate.name).is_some()
     }
 
     /// Relevance of an accepted candidate, added to the engine score: concept hits in the name outweigh hits in the
     /// parent directory, specific terms and the user's own words weigh more, then the remembered time, folders the
     /// user recently opened and recent modification.
-    pub(crate) fn relevance(&self, candidate: &Candidate, recent_folders: &[String], now: i64) -> i32 {
+    pub(crate) fn relevance(&self, candidate: &Candidate, recent_folders: &[String], now: i64, content: Option<&crate::content_index::Evidence>) -> i32 {
         let name = candidate.name.to_lowercase();
         let parent = Path::new(&candidate.path).parent().and_then(|value| value.to_str()).unwrap_or("/").to_lowercase();
         let text = self.query_text.as_deref().unwrap_or("").to_lowercase();
@@ -174,6 +178,8 @@ impl crate::FileSearchCriteria {
         for concept in &self.concepts {
             let mut best = (0, None);
             for term in &concept.terms {
+                let in_content = concept.scope == FileSearchConceptScope::NameOrDirectory
+                    && content.is_some_and(|hit| hit.terms.contains(term));
                 let term = term.to_lowercase();
                 // A term repeated across concepts must not satisfy two of them with one word.
                 if used.contains(&term) { continue; }
@@ -181,6 +187,7 @@ impl crate::FileSearchCriteria {
                 let weight = term.chars().map(|c| if c.is_ascii() { 1 } else { 2 }).sum::<i32>().min(8) + if own { 4 } else { 0 };
                 let words: Vec<_> = term.split_whitespace().collect();
                 let value = if concept.scope != FileSearchConceptScope::Directory && words.iter().all(|word| name.contains(word)) { 10 + weight }
+                    else if in_content { 7 + weight * 3 / 4 }
                     else if concept.scope != FileSearchConceptScope::Name && words.iter().all(|word| parent.contains(word)) { 4 + weight / 2 }
                     else { 0 };
                 if value > best.0 { best = (value, Some(term)); }

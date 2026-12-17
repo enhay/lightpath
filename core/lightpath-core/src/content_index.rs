@@ -1,0 +1,487 @@
+use crate::files::FileConfig;
+use crate::{Candidate, FileSearchConceptScope, FileSearchCriteria, PriorityLevel, SearchError};
+use memmap2::Mmap;
+use rayon::prelude::*;
+use rkyv::{Archive, Deserialize, Serialize};
+use std::collections::{BTreeMap, HashSet};
+use std::fs::{self, File, OpenOptions};
+use std::io::Write;
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use unicode_normalization::UnicodeNormalization;
+
+fn error(e: impl ToString) -> SearchError { SearchError::Index { message: e.to_string() } }
+
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct ContentTask {
+    pub path: String,
+    pub modified_ns: i64,
+    pub size: u64,
+    pub native: bool,
+    pub fallback: bool,
+    pub excerpt: Option<String>,
+}
+
+fn extension(path: &str) -> String {
+    Path::new(path).extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase()
+}
+
+fn image(ext: &str) -> bool {
+    matches!(ext, "jpg" | "jpeg" | "png" | "heic" | "webp" | "tiff" | "bmp")
+}
+
+fn text(ext: &str) -> bool { matches!(ext, "txt" | "md" | "csv" | "docx" | "xlsx" | "pptx") }
+
+pub(crate) fn supported(path: &str) -> bool {
+    let ext = extension(path);
+    text(&ext) || image(&ext) || matches!(ext.as_str(), "pdf" | "doc" | "xls" | "ppt" | "rtf" | "pages" | "numbers" | "key")
+}
+
+fn candidate(path: &str, modified_ns: i64) -> Candidate {
+    Candidate { path: path.into(), name: path.rsplit('/').next().unwrap_or("").into(),
+        modified_at: Some(modified_ns / 1_000_000_000), ..Default::default() }
+}
+
+pub(crate) fn allowed(path: &str, files: &FileConfig) -> bool {
+    if image(&extension(path)) && (path.contains("/Library/CloudStorage/") || path.contains("/Library/Mobile Documents/")) { return false; }
+    !matches!(files.priority(&candidate(path, 0)), PriorityLevel::Ignore | PriorityLevel::NoIndex)
+}
+
+fn stamp(meta: &fs::Metadata) -> Option<(i64, u64)> {
+    #[cfg(target_os = "macos")]
+    if std::os::macos::fs::MetadataExt::st_flags(meta) & 0x40000000 != 0 { return None; } // SF_DATALESS
+    if !meta.is_file() || !(1..=50_000_000).contains(&meta.len()) { return None; }
+    Some((meta.mtime().checked_mul(1_000_000_000)?.checked_add(meta.mtime_nsec())?, meta.len()))
+}
+
+fn current(path: &str) -> Option<(i64, u64)> { stamp(&fs::symlink_metadata(path).ok()?) }
+
+impl ContentTask {
+    pub(crate) fn new(path: String) -> Option<Self> {
+        let (modified_ns, size) = current(&path)?;
+        Some(Self { native: !text(&extension(&path)), path, modified_ns, size, fallback: false, excerpt: None })
+    }
+    fn valid(&self) -> bool { current(&self.path) == Some((self.modified_ns, self.size)) }
+
+    pub(crate) fn extract(&self) -> Option<String> {
+        let ext = extension(&self.path);
+        if !text(&ext) || !self.valid() { return None; }
+        // O_NOFOLLOW_ANY prevents an ancestor being replaced by a symlink after the residency check.
+        let file = OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK | 0x20000000).open(&self.path).ok()?;
+        if stamp(&file.metadata().ok()?) != Some((self.modified_ns, self.size)) { return None; }
+        crate::content_text::extract(&file, &ext).map(|s| clean(&s))
+    }
+}
+
+fn clean(value: &str) -> String {
+    value.split_whitespace().collect::<Vec<_>>().join(" ").nfc().filter(|c| !c.is_control()).take(1000).collect()
+}
+
+#[derive(Archive, Serialize, Deserialize)]
+struct Entry { modified_ns: i64, size: u64, start: u64, end: u64 }
+
+// Each entry addresses a UTF-8 slice. An empty slice is a terminal extraction failure.
+#[derive(Archive, Serialize, Deserialize, Default)]
+struct Snapshot { entries: BTreeMap<String, Entry>, pool: String }
+
+impl Snapshot {
+    fn push(&mut self, path: String, modified_ns: i64, size: u64, text: &str) {
+        let start = self.pool.len() as u64;
+        self.pool.push_str(text);
+        self.entries.insert(path, Entry { modified_ns, size, start, end: self.pool.len() as u64 });
+    }
+}
+
+struct View(Mmap);
+impl View {
+    fn load(path: &Path) -> Result<Self, SearchError> {
+        let file = File::open(path).map_err(error)?;
+        // Published inodes are immutable. Writers always replace by rename.
+        let bytes = unsafe { Mmap::map(&file) }.map_err(error)?;
+        let snapshot = rkyv::access::<ArchivedSnapshot, rkyv::rancor::Error>(&bytes).map_err(error)?;
+        for (_, e) in snapshot.entries.iter() {
+            if snapshot.pool.get(e.start.to_native() as usize..e.end.to_native() as usize).is_none() {
+                return Err(error("内容索引摘录范围无效"));
+            }
+        }
+        Ok(Self(bytes))
+    }
+    fn snapshot(&self) -> &ArchivedSnapshot {
+        // load validated this mapping before publishing it.
+        unsafe { rkyv::access_unchecked(&self.0) }
+    }
+    fn text(&self, entry: &ArchivedEntry) -> &str {
+        &self.snapshot().pool[entry.start.to_native() as usize..entry.end.to_native() as usize]
+    }
+}
+
+// A first build may contain hundreds of thousands of files. Publish every completed batch
+// to readers but amortize disk rewrites over progressively larger parts of the build.
+#[derive(Clone, Default)]
+struct Published {
+    generation: Option<u64>,
+    base: Option<Arc<View>>,
+    changes: BTreeMap<String, Option<Arc<ContentTask>>>,
+}
+
+impl Published {
+    fn lookup(&self, path: &str) -> Option<(i64, u64, &str)> {
+        if let Some(entry) = self.changes.get(path) {
+            let task = entry.as_ref()?;
+            return Some((task.modified_ns, task.size, task.excerpt.as_deref().unwrap_or("")));
+        }
+        let view = self.base.as_ref()?;
+        let e = view.snapshot().entries.get(path)?;
+        Some((e.modified_ns.to_native(), e.size.to_native(), view.text(e)))
+    }
+}
+
+#[derive(Default)]
+struct Writer {
+    pending: BTreeMap<String, i64>,
+    queue: std::collections::BTreeSet<(i64, String)>,
+    indexed: std::collections::BTreeSet<String>,
+}
+
+impl Writer {
+    fn dequeue(&mut self, path: &str) {
+        if let Some(time) = self.pending.remove(path) { self.queue.remove(&(time, path.into())); }
+    }
+}
+
+pub(crate) struct ContentIndex {
+    path: PathBuf,
+    writer: Mutex<Writer>,
+    view: Mutex<Arc<Published>>,
+}
+
+impl ContentIndex {
+    pub fn new(dir: &str) -> Self {
+        Self { path: Path::new(dir).join("index/content-v1.rkyv"), writer: Mutex::default(), view: Mutex::default() }
+    }
+
+    pub fn clear(&self) -> Result<(), SearchError> {
+        let mut writer = self.writer.lock().unwrap();
+        *self.view.lock().unwrap() = Arc::default();
+        *writer = Writer::default();
+        for path in [&self.path, &self.path.with_extension("pending")] {
+            match fs::remove_file(path) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(error(e)),
+                _ => (),
+            }
+        }
+        Ok(())
+    }
+
+    pub fn refresh(&self, index: &crate::folder_index::FolderIndex, generation: u64) -> Result<(), SearchError> {
+        let mut w = self.writer.lock().unwrap();
+        let Some((paths, changes)) = index.content_changes(generation) else { return Ok(()); };
+        if paths.is_empty() && changes.as_ref().is_some_and(Vec::is_empty) { return Ok(()); }
+        let mut published = self.view.lock().unwrap().clone();
+        if published.generation.is_none() {
+            if let Ok(view) = View::load(&self.path) {
+                w.indexed.extend(view.snapshot().entries.iter().map(|(path, _)| path.to_string()));
+                Arc::make_mut(&mut published).base = Some(Arc::new(view));
+            }
+        }
+        let view = Arc::make_mut(&mut published);
+        view.generation = Some(generation);
+        let incoming: HashSet<_> = paths.into_iter().collect();
+        let mut removed = Vec::new();
+        if let Some(roots) = changes {
+            for root in roots {
+                if w.indexed.contains(&root) && !incoming.contains(&root) { removed.push(root.clone()); }
+                let prefix = root + "/";
+                removed.extend(w.indexed.range(prefix.clone()..).take_while(|path| path.starts_with(&prefix))
+                    .filter(|path| !incoming.contains(*path)).cloned());
+            }
+        } else {
+            removed.extend(w.indexed.iter().filter(|path| !incoming.contains(*path)).cloned());
+        }
+        for path in removed {
+            w.indexed.remove(&path);
+            w.dequeue(&path);
+            if view.lookup(&path).is_some() { view.changes.insert(path, None); }
+        }
+        for path in incoming {
+            if index.generation() != generation { return Ok(()); }
+            let stamp = current(&path);
+            if let Some((modified, size, _)) = view.lookup(&path) {
+                if stamp == Some((modified, size)) { continue; }
+                view.changes.insert(path.clone(), None);
+            }
+            w.dequeue(&path);
+            if let Some((modified, _)) = stamp {
+                w.indexed.insert(path.clone());
+                w.pending.insert(path.clone(), modified);
+                w.queue.insert((modified, path));
+            } else { w.indexed.remove(&path); }
+        }
+        self.publish(&w, published)
+    }
+
+    pub fn tasks(&self, generation: u64) -> Vec<ContentTask> {
+        let mut w = self.writer.lock().unwrap();
+        if self.view.lock().unwrap().generation != Some(generation) { return vec![]; }
+        let mut batch = Vec::new();
+        while batch.len() < 128 {
+            let Some((_, path)) = w.queue.pop_last() else { break; };
+            w.pending.remove(&path);
+            if let Some(task) = ContentTask::new(path) { batch.push(task); }
+        }
+        batch
+    }
+
+    pub fn save(&self, generation: u64, tasks: Vec<ContentTask>) -> Result<(), SearchError> {
+        let w = self.writer.lock().unwrap();
+        let mut published = self.view.lock().unwrap().clone();
+        if published.generation != Some(generation) { return Ok(()); }
+        let view = Arc::make_mut(&mut published);
+        for mut task in tasks {
+            if !w.indexed.contains(&task.path) || !task.valid() { continue; }
+            task.excerpt = task.excerpt.map(|s| clean(&s));
+            view.changes.insert(task.path.clone(), Some(Arc::new(task)));
+        }
+        self.publish(&w, published)
+    }
+
+    fn publish(&self, w: &Writer, mut published: Arc<Published>) -> Result<(), SearchError> {
+        let view = Arc::make_mut(&mut published);
+        let batch = view.base.as_ref().map_or(128, |base| (base.snapshot().entries.len() / 8).max(128));
+        if !view.changes.is_empty() && (w.queue.is_empty() || view.changes.len() >= batch) {
+            let mut snapshot = Snapshot::default();
+            if let Some(base) = &view.base {
+                for (path, entry) in base.snapshot().entries.iter() {
+                    if !view.changes.contains_key(path.as_str()) {
+                        snapshot.push(path.to_string(), entry.modified_ns.to_native(), entry.size.to_native(), base.text(entry));
+                    }
+                }
+            }
+            for task in view.changes.values().flatten() {
+                snapshot.push(task.path.clone(), task.modified_ns, task.size, task.excerpt.as_deref().unwrap_or(""));
+            }
+            let bytes = rkyv::to_bytes::<rkyv::rancor::Error>(&snapshot).map_err(error)?;
+            drop(snapshot);
+            let temporary = self.path.with_extension("pending");
+            let _ = fs::remove_file(&temporary);
+            let mut file = OpenOptions::new().create_new(true).write(true).mode(0o600).open(&temporary).map_err(error)?;
+            file.write_all(&bytes).map_err(error)?;
+            file.sync_all().map_err(error)?;
+            drop(bytes);
+            let base = View::load(&temporary)?;
+            fs::rename(temporary, &self.path).map_err(error)?;
+            view.base = Some(Arc::new(base));
+            view.changes.clear();
+        }
+        *self.view.lock().unwrap() = published;
+        Ok(())
+    }
+
+    fn view(&self, generation: u64) -> Option<Arc<Published>> {
+        let view = self.view.lock().unwrap();
+        (view.generation == Some(generation)).then(|| view.clone())
+    }
+}
+
+#[derive(Clone)]
+pub(crate) struct Evidence {
+    pub terms: HashSet<String>,
+    pub snippet: String,
+    pub fallback: bool,
+}
+
+type Hit = (Candidate, Evidence);
+
+struct Query<'a> {
+    criteria: &'a FileSearchCriteria,
+    terms: Vec<(&'a String, String)>,
+    case_sensitive: bool,
+}
+
+impl<'a> Query<'a> {
+    fn new(criteria: &'a FileSearchCriteria) -> Self {
+        let terms: Vec<_> = criteria.concepts.iter().filter(|c| c.scope == FileSearchConceptScope::NameOrDirectory)
+            .flat_map(|c| c.terms.iter()).map(|s| (s, s.to_lowercase())).collect();
+        let case_sensitive = terms.iter().all(|(_, term)| term.chars().all(|c| !c.is_lowercase()));
+        Self { criteria, terms, case_sensitive }
+    }
+
+    fn hit(&self, path: &str, modified: i64, size: u64, excerpt: &str, fallback: bool, metadata_hit: bool) -> Option<Hit> {
+        if excerpt.is_empty() { return None; }
+        let lower;
+        let folded = if self.case_sensitive { excerpt } else { lower = excerpt.to_lowercase(); &lower };
+        let mut first = None;
+        let mut terms = HashSet::new();
+        for (original, term) in &self.terms {
+            if let Some(offset) = folded.find(term) {
+                first = Some(first.map_or(offset, |old: usize| old.min(offset)));
+                terms.insert((*original).clone());
+            }
+        }
+        if terms.is_empty() && !metadata_hit && !fallback { return None; }
+        let mut item = candidate(path, modified);
+        let mut evidence = Evidence { terms, snippet: String::new(), fallback };
+        if !self.criteria.accepts_content(&item, Some(&evidence)) || current(path) != Some((modified, size)) { return None; }
+        crate::file_metadata::enrich(&mut item, self.criteria);
+        if !self.criteria.accepts(&item, Some(&evidence)) { return None; }
+        let start = folded[..first.unwrap_or(0)].chars().count().saturating_sub(20);
+        evidence.snippet = excerpt.chars().skip(start).take(180).collect();
+        Some((item, evidence))
+    }
+}
+
+impl ContentIndex {
+    pub fn search(&self, generation: u64, criteria: &FileSearchCriteria, indexed: &[(Candidate, crate::files::IndexedMatch)], cancelled: &std::sync::atomic::AtomicBool) -> Vec<Hit> {
+        let Some(view) = self.view(generation) else { return Vec::new(); };
+        let query = Query::new(criteria);
+        let names: HashSet<_> = indexed.iter().map(|(item, _)| item.path.as_str()).collect();
+        if query.terms.is_empty() {
+            return names.into_par_iter().filter_map(|path| {
+                let (modified, size, text) = view.lookup(path)?;
+                query.hit(path, modified, size, text, false, true)
+            }).collect();
+        }
+        let mut rows = Vec::new();
+        if let Some(base) = &view.base {
+            rows.extend(base.snapshot().entries.iter().filter(|(path, _)| !view.changes.contains_key(path.as_str()))
+                .map(|(path, e)| (path.as_str(), e.modified_ns.to_native(), e.size.to_native(), base.text(e))));
+        }
+        rows.extend(view.changes.values().flatten().map(|t| (t.path.as_str(), t.modified_ns, t.size, t.excerpt.as_deref().unwrap_or(""))));
+        rows.into_par_iter().filter_map(|(path, modified, size, text)| {
+            if cancelled.load(std::sync::atomic::Ordering::Relaxed) { return None; }
+            query.hit(path, modified, size, text, false, names.contains(path))
+        }).collect()
+    }
+
+    pub fn immediate(&self, criteria: &FileSearchCriteria, tasks: Vec<ContentTask>) -> Vec<Hit> {
+        let query = Query::new(criteria);
+        let mut hits = Vec::new();
+        let mut fallback = Vec::new();
+        for task in tasks {
+            let Some(text) = task.excerpt else { continue; };
+            if let Some((item, mut evidence)) = query.hit(&task.path, task.modified_ns, task.size, &clean(&text), task.fallback, true) {
+                evidence.fallback = false;
+                if task.fallback && !criteria.accepts(&item, Some(&evidence)) {
+                    evidence.fallback = true;
+                    fallback.push((item, evidence));
+                } else {
+                    hits.push((item, evidence));
+                }
+            }
+        }
+        let parents: HashSet<_> = hits.iter().filter_map(|(item, _)| Path::new(&item.path).parent().map(Path::to_owned)).collect();
+        hits.extend(fallback.into_iter().filter(|(item, _)| !parents.contains(Path::new(&item.path).parent().unwrap())));
+        hits
+    }
+
+    pub fn directory_tasks(&self, generation: u64, roots: Vec<String>, excluded: &[String], files: &FileConfig,
+        criteria: &FileSearchCriteria, cancelled: &std::sync::atomic::AtomicBool) -> Vec<ContentTask> {
+        let view = self.view(generation);
+        let mut tasks = Vec::new();
+        let mut limits = criteria.clone();
+        limits.concepts.retain(|c| c.required && c.scope != FileSearchConceptScope::NameOrDirectory);
+        for root in roots {
+            if cancelled.load(std::sync::atomic::Ordering::Relaxed) { return Vec::new(); }
+            let dir = Path::new(&root);
+            if dir.components().any(|c| excluded.iter().any(|name| name.as_str() == c.as_os_str()))
+                || dir.ancestors().any(|p| {
+                    !fs::symlink_metadata(p).is_ok_and(|meta| meta.is_dir())
+                        || files.priority(&candidate(&p.to_string_lossy(), 0)) == PriorityLevel::NoIndex
+                }) { continue; }
+            let Ok(entries) = fs::read_dir(dir) else { continue; };
+            let start = tasks.len();
+            let mut count = 0;
+            for entry in entries.flatten() {
+                if cancelled.load(std::sync::atomic::Ordering::Relaxed) { return Vec::new(); }
+                let Some(path) = entry.path().to_str().and_then(crate::files::normalize_path) else { continue; };
+                if !supported(&path) || !allowed(&path, files) { continue; }
+                let Some(task) = ContentTask::new(path) else { continue; };
+                count += 1;
+                if limits.accepts_base(&candidate(&task.path, task.modified_ns)) { tasks.push(task); }
+            }
+            if count <= 20 {
+                for task in &mut tasks[start..] { task.fallback = true; }
+            }
+        }
+        tasks.sort_unstable_by(|a,b| b.modified_ns.cmp(&a.modified_ns).then_with(|| a.path.cmp(&b.path)));
+        // Check expensive attributes only in recency order, stopping once the extraction budget is full.
+        tasks.into_iter().filter_map(|mut task| {
+            if let Some((_, _, text)) = view.as_ref().and_then(|v| v.lookup(&task.path))
+                .filter(|(modified, size, _)| (*modified, *size) == (task.modified_ns, task.size)) {
+                if !task.fallback || text.is_empty() { return None; }
+                task.excerpt = Some(text.to_owned());
+            }
+            if limits.needs_metadata() {
+                let mut item = candidate(&task.path, task.modified_ns);
+                crate::file_metadata::enrich(&mut item, &limits);
+                if !limits.accepts(&item, None) { return None; }
+            }
+            Some(task)
+        }).take(30).collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{FileSearchConcept, FolderIndexConfig, FolderIndexEvent, FolderIndexRoot, SearchEngine};
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn structured_content_respects_name_scope_and_replacement() {
+        let root = std::env::temp_dir().join(format!("content-{}", SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()));
+        fs::create_dir_all(&root).unwrap();
+        let root = root.canonicalize().unwrap();
+        let path = root.join("aa098.md");
+        fs::write(&path, "营业执照 甲公司").unwrap();
+        let engine = SearchEngine::new(root.join("state").to_str().unwrap().into()).unwrap();
+        let config = FolderIndexConfig { enabled: true, roots: vec![FolderIndexRoot {
+            path: root.to_str().unwrap().into(), volume_id: "test".into() }], excluded_directory_names: vec![] };
+        let generation = engine.configure_folder_index(config).unwrap().generation;
+        engine.rebuild_folder_index(generation, 1).unwrap();
+        engine.refresh_content_index(generation).unwrap();
+        let mut tasks = engine.content_tasks(generation);
+        for task in &mut tasks { task.excerpt = engine.extract_text(task.clone()); }
+        engine.save_content(generation, tasks).unwrap();
+        let session = engine.open_session();
+        let search = |id, scope| {
+            let concept = FileSearchConcept { terms: vec!["营业执照".into()], scope, required: true };
+            engine.search_files_with_criteria(session, id, FileSearchCriteria { concepts: vec![concept], ..Default::default() }).unwrap();
+            engine.search_index(session, id);
+            engine.get_file_search_results(session, id, 0, 10).rows
+        };
+        let hits = search(1, FileSearchConceptScope::NameOrDirectory);
+        assert_eq!(hits[0].content_snippet.as_deref(), Some("营业执照 甲公司"));
+        assert!(hits[0].content_matched);
+        assert!(search(2, FileSearchConceptScope::Name).is_empty());
+        fs::write(&path, "收据").unwrap();
+        engine.apply_fs_events(generation, vec![FolderIndexEvent { path: path.to_str().unwrap().into(), flags: 0, event_id: 2 }]).unwrap();
+        engine.refresh_content_index(generation).unwrap();
+        assert!(search(3, FileSearchConceptScope::NameOrDirectory).is_empty());
+        assert_eq!(engine.content_tasks(generation)[0].path, path.to_str().unwrap());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn small_directory_relaxes_only_optional_concepts() {
+        let root = std::env::temp_dir().join(format!("handoff-{}", SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()));
+        fs::create_dir_all(&root).unwrap();
+        let root = root.canonicalize().unwrap();
+        fs::write(root.join("random.md"), "CoreML 讨论").unwrap();
+        fs::write(root.join("random.txt"), "另一份讨论").unwrap();
+        let engine = SearchEngine::new(root.join("state").to_str().unwrap().into()).unwrap();
+        let session = engine.open_session();
+        let criteria = FileSearchCriteria { directories: vec![root.to_str().unwrap().into()], extensions: vec!["md".into()],
+            concepts: vec![FileSearchConcept { terms: vec!["向量".into()], scope: FileSearchConceptScope::NameOrDirectory, required: false }],
+            ..Default::default() };
+        engine.search_files_with_criteria(session, 1, criteria).unwrap();
+        let mut tasks = engine.directory_content_tasks(session, 1, String::new(), vec![]);
+        for task in &mut tasks { task.excerpt = engine.extract_text(task.clone()); }
+        engine.ingest_content(session, 1, tasks);
+        let rows = engine.get_file_search_results(session, 1, 0, 10).rows;
+        assert_eq!(rows.iter().map(|row| row.item.title.as_str()).collect::<Vec<_>>(), ["random.md"]);
+        assert!(!rows[0].content_matched);
+        fs::remove_dir_all(root).unwrap();
+    }
+}

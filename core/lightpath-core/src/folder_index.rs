@@ -179,6 +179,8 @@ struct IndexState {
     needs_rebuild: bool,
     replaying: bool,
     entry_count: u64,
+    // Changes since the content worker last took a snapshot. None requires a full reconciliation.
+    content_delta: Option<(usize, Vec<String>)>,
 }
 
 pub(crate) struct FolderIndex {
@@ -195,7 +197,7 @@ impl FolderIndex {
         Self {
             directory: Path::new(history_dir).join("index"), generation: Arc::new(AtomicU64::new(0)),
             state: Mutex::new(IndexState { config: None, files: Arc::new(FileConfig::empty()), table: None,
-                directories: None, dirty: false, ready: false, needs_rebuild: false, replaying: true, entry_count: 0 }), writer: Mutex::new(()),
+                directories: None, dirty: false, ready: false, needs_rebuild: false, replaying: true, entry_count: 0, content_delta: None }), writer: Mutex::new(()),
         }
     }
     pub fn generation(&self) -> u64 { self.generation.load(Ordering::Acquire) }
@@ -208,6 +210,41 @@ impl FolderIndex {
         FolderIndexStatus { generation: self.generation(), event_id: state.table.as_ref().map_or(0, |table| table.event_id()),
             entry_count: state.entry_count, ready: state.ready, needs_rebuild: state.needs_rebuild }
     }
+    pub fn content_changes(&self, generation: u64) -> Option<(Vec<String>, Option<Vec<String>>)> {
+        let (table, mut delta, files) = {
+            let mut state = self.state.lock().expect("index state");
+            if !self.current(generation) || !state.ready { return None; }
+            let table = state.table.clone()?;
+            let delta = state.content_delta.replace((table.len(), Vec::new()));
+            (table, delta, state.files.clone())
+        };
+        if let Some((_, roots)) = &mut delta { roots.sort(); roots.dedup(); }
+        let mut paths = Vec::new();
+        for index in delta.as_ref().map_or(0, |d| d.0)..table.len() {
+            if index % 4096 == 0 && !self.current(generation) { return None; }
+            let node = table.node(index);
+            if node.flags & (DIRECTORY | DELETED | SYMLINK) != 0 || !crate::content_index::supported(table.name(&node)) { continue; }
+            let path = table.path(index);
+            if crate::content_index::allowed(&path, &files) { paths.push(path); }
+        }
+        Some((paths, delta.map(|d| d.1)))
+    }
+
+    pub fn content_directories(&self, terms: &[String]) -> Vec<String> {
+        let table = self.state.lock().expect("index state").table.clone();
+        let Some(table) = table else { return Vec::new(); };
+        (0..table.len()).filter_map(|i| {
+            let node = table.node(i);
+            if node.flags & (DIRECTORY | SYMLINK | DELETED) != DIRECTORY { return None; }
+            let name = table.name(&node).to_lowercase();
+            terms.iter().any(|term| name.contains(term)).then(|| table.path(i))
+        }).collect()
+    }
+
+    pub fn exclusions(&self) -> Vec<String> {
+        self.state.lock().expect("index state").config.as_ref().map(|config| config.excluded_directory_names.clone()).unwrap_or_default()
+    }
+
     pub fn invalidate_rules(&self, files: Arc<FileConfig>) {
         let mut state = self.state.lock().expect("index state");
         if state.files.index_fingerprint != files.index_fingerprint {
@@ -246,7 +283,7 @@ impl FolderIndex {
             }
             generation = self.generation.fetch_add(1, Ordering::AcqRel) + 1;
             *state = IndexState { config: Some(config.clone()), files, table: None, directories: None, dirty: false, ready: false,
-                needs_rebuild: config.enabled, replaying: true, entry_count: 0 };
+                needs_rebuild: config.enabled, replaying: true, entry_count: 0, content_delta: None };
         }
         if !config.enabled { return Ok(self.status()); }
         let snapshot = self.directory.join("snapshot.rkyv");
@@ -272,7 +309,7 @@ impl FolderIndex {
             self.scan(&root.path, ROOT, &config, &files, generation, &mut snapshot, &mut directories)?;
             if !self.current(generation) { return Ok(self.status()); }
         }
-        self.publish(snapshot, directories, generation, true)?;
+        self.publish(snapshot, directories, generation, true, None)?;
         self.flush_locked(generation)?;
         Ok(self.status())
     }
@@ -403,15 +440,18 @@ impl FolderIndex {
             let compacted = Table::Owned(snapshot);
             directories = compacted.directories();
             let Table::Owned(snapshot) = compacted else { unreachable!() };
-            return self.publish(snapshot, directories, generation, replaying);
+            return self.publish(snapshot, directories, generation, replaying, None);
         }
-        self.publish(snapshot, directories, generation, replaying)
+        self.publish(snapshot, directories, generation, replaying, Some(minimal))
     }
 
-    fn publish(&self, snapshot: Snapshot, directories: HashMap<String, u32>, generation: u64, replaying: bool) -> Result<FolderIndexStatus, SearchError> {
+    fn publish(&self, snapshot: Snapshot, directories: HashMap<String, u32>, generation: u64, replaying: bool, changes: Option<Vec<String>>) -> Result<FolderIndexStatus, SearchError> {
         let count = snapshot.nodes.iter().filter(|node| node.flags & DELETED == 0).count() as u64;
         let mut state = self.state.lock().expect("index state");
         if !self.current(generation) { return Ok(self.status_locked(&state)); }
+        if let Some(paths) = changes {
+            if let Some((_, pending)) = &mut state.content_delta { pending.extend(paths); }
+        } else { state.content_delta = None; }
         state.table = Some(Arc::new(Table::Owned(snapshot)));
         state.directories = Some(directories);
         state.dirty = true;
@@ -507,7 +547,7 @@ impl FolderIndex {
                 let Some(file_match) = files.matched_indexed(&candidate, query, now, hide_low, &matched) else { continue; };
                 if let Some(criteria) = criteria {
                     crate::file_metadata::enrich(&mut candidate, criteria);
-                    if !criteria.accepts(&candidate) { continue; }
+                    if !criteria.accepts(&candidate, None) { continue; }
                 }
                 if history.contains(&candidate.path) { kept.push((candidate, matched)); }
                 else { ranked.push((candidate, matched, (!file_match.low, file_match.match_score, file_match.engine_score))); }

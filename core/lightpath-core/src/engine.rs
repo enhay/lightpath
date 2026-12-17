@@ -1,4 +1,5 @@
 use crate::folder_index::FolderIndex;
+use crate::content_index::{ContentIndex, ContentTask, Evidence};
 use crate::{FolderIndexConfig, FolderIndexEvent, FolderIndexStatus};
 use crate::files::{file_item, merge_candidate, normalize_path, within, FileConfig, IndexedMatch};
 use crate::history::{Execution, History, PathHistory};
@@ -23,6 +24,7 @@ struct Session {
     cancelled: Arc<AtomicBool>,
     file_options: Option<FileSearchOptions>,
     indexed_matches: HashMap<String, IndexedMatch>,
+    content: Option<HashMap<String, Evidence>>,
     /// Folders the user recently opened through the app, most recent first; structured queries rank files in them higher.
     recent_folders: Vec<String>,
 }
@@ -53,13 +55,14 @@ pub struct SearchEngine {
     // UniFFI exposes shared objects across Swift tasks; state must satisfy Send + Sync.
     state: Mutex<State>,
     folder_index: FolderIndex,
+    content_index: ContentIndex,
 }
 
 #[uniffi::export]
 impl SearchEngine {
     #[uniffi::constructor]
     pub fn new(history_dir: String) -> Result<Self, SearchError> {
-        Ok(Self { folder_index: FolderIndex::new(&history_dir), state: Mutex::new(State {
+        Ok(Self { content_index: ContentIndex::new(&history_dir), folder_index: FolderIndex::new(&history_dir), state: Mutex::new(State {
             apps: Vec::new(), keywords: Vec::new(), path_history: PathHistory::load(&history_dir)?, history: History::load(history_dir)?, files: Arc::new(FileConfig::empty()),
             sessions: HashMap::new(), next_session: 1, config_fingerprint: String::new(),
         }) })
@@ -97,7 +100,7 @@ impl SearchEngine {
 
     pub fn search(&self, session: u64, query_id: u64, query: String, context: SearchContext) {
         let options = matches!(context, SearchContext::FileSearch).then(FileSearchOptions::default);
-        self.search_request(session, query_id, query, context, options);
+        self.search_request(session, query_id, query, context, options, false);
     }
 
     pub fn search_files(&self, session: u64, query_id: u64, query: String, options: FileSearchOptions) {
@@ -109,13 +112,13 @@ impl SearchEngine {
             let Ok(criteria) = criteria.validated() else { return; };
             options.criteria = Some(criteria);
         }
-        self.search_request(session, query_id, query, SearchContext::FileSearch, Some(options));
+        self.search_request(session, query_id, query, SearchContext::FileSearch, Some(options), false);
     }
 
     pub fn search_files_with_criteria(&self, session: u64, query_id: u64, criteria: crate::FileSearchCriteria) -> Result<(), SearchError> {
         let criteria = criteria.validated()?;
         self.search_request(session, query_id, String::new(), SearchContext::FileSearch,
-            Some(FileSearchOptions { criteria: Some(criteria), ..FileSearchOptions::default() }));
+            Some(FileSearchOptions { criteria: Some(criteria), ..FileSearchOptions::default() }), true);
         Ok(())
     }
 
@@ -134,7 +137,10 @@ impl SearchEngine {
         let criteria = request.file_options.as_ref().and_then(|options| options.criteria.as_ref());
         let rows = request.results.iter().skip(offset as usize).take(limit as usize).map(|item| {
             let candidate = request.candidates.get(&item.target);
+            let evidence = request.content.as_ref().and_then(|hits| hits.get(&item.target));
             FileSearchRow { item: item.clone(),
+                content_matched: evidence.is_some_and(|hit| !hit.terms.is_empty()),
+                content_snippet: evidence.map(|hit| hit.snippet.clone()),
                 modified_at: candidate.and_then(|candidate| candidate.modified_at),
                 added_at: candidate.and_then(|candidate| candidate.added_at),
                 created_at: candidate.and_then(|candidate| candidate.created_at),
@@ -223,8 +229,11 @@ impl SearchEngine {
             .map(|entry| entry.key.id.clone()).collect();
         let now = SystemTime::now().duration_since(UNIX_EPOCH).expect("clock after Unix epoch").as_secs() as i64;
         let (index_generation, indexed) = self.folder_index.query(&parsed, &sources.files, current.file_options.as_ref(), &history, now, &current.cancelled);
-        if indexed.is_empty() || self.folder_index.generation() != index_generation { return false; }
+        let hits = current.content_criteria()
+            .map(|criteria| self.content_index.search(index_generation, criteria, &indexed, &current.cancelled)).unwrap_or_default();
+        if (indexed.is_empty() && hits.is_empty()) || self.folder_index.generation() != index_generation { return false; }
         self.merge_into(session, query_id, |request| {
+            request.add_content(hits);
             for (candidate, matched) in indexed {
                 request.indexed_matches.insert(candidate.path.clone(), matched);
                 match request.candidates.get_mut(&candidate.path) {
@@ -257,7 +266,61 @@ impl SearchEngine {
 
     pub fn configure_folder_index(&self, config: FolderIndexConfig) -> Result<FolderIndexStatus, SearchError> {
         let files = self.state.lock().expect("search state").files.clone();
-        self.folder_index.configure(config, files)
+        let enabled = config.enabled;
+        let status = self.folder_index.configure(config, files)?;
+        if !enabled { self.content_index.clear()?; }
+        Ok(status)
+    }
+
+    pub fn refresh_content_index(&self, generation: u64) -> Result<(), SearchError> {
+        self.content_index.refresh(&self.folder_index, generation)
+    }
+
+    pub fn content_tasks(&self, generation: u64) -> Vec<ContentTask> {
+        if self.folder_index.generation() != generation { return vec![]; }
+        self.content_index.tasks(generation)
+    }
+
+    pub fn extract_text(&self, task: ContentTask) -> Option<String> { task.extract() }
+
+    pub fn save_content(&self, generation: u64, tasks: Vec<ContentTask>) -> Result<(), SearchError> {
+        if self.folder_index.generation() != generation { return Ok(()); }
+        self.content_index.save(generation, tasks)
+    }
+
+    pub fn directory_content_tasks(&self, session: u64, query_id: u64, home: String, terms: Vec<String>) -> Vec<ContentTask> {
+        let (current, files) = {
+            let state = self.state.lock().unwrap();
+            (state.sessions.get(&session).cloned(), state.files.clone())
+        };
+        let Some(current) = current.filter(|r| r.query_id == Some(query_id) && !r.cancelled.load(Ordering::Acquire)) else { return vec![]; };
+        let Some(criteria) = current.content_criteria() else { return vec![]; };
+        let mut roots = criteria.directories.clone();
+        if roots.is_empty() && !terms.is_empty() {
+            roots = self.folder_index.content_directories(&terms);
+            for base in [home.as_str(), "/private/tmp"] {
+                if let Ok(entries) = std::fs::read_dir(base) {
+                    for entry in entries.flatten() {
+                        let name = entry.file_name().to_string_lossy().to_lowercase();
+                        if terms.iter().any(|term| name.contains(term)) && entry.file_type().is_ok_and(|t| t.is_dir()) {
+                            if let Some(path) = entry.path().to_str().and_then(normalize_path) { roots.push(path); }
+                        }
+                    }
+                }
+            }
+        }
+        roots.sort(); roots.dedup();
+        roots.retain(|path| path != "/" && path != &home && path != "/private/tmp" && criteria.path_fragments.iter()
+            .all(|f| path.to_lowercase().contains(&f.to_lowercase())));
+        self.content_index.directory_tasks(self.folder_index.generation(), roots, &self.folder_index.exclusions(), &files, criteria, &current.cancelled)
+    }
+
+    pub fn ingest_content(&self, session: u64, query_id: u64, tasks: Vec<ContentTask>) {
+        let current = self.state.lock().unwrap().sessions.get(&session).cloned();
+        let Some(current) = current.filter(|r| r.query_id == Some(query_id) && !r.cancelled.load(Ordering::Acquire)) else { return; };
+        let Some(criteria) = current.content_criteria() else { return; };
+        let hits = self.content_index.immediate(criteria, tasks);
+        self.merge_into(session, query_id, |request| request.add_content(hits));
     }
 
     pub fn rebuild_folder_index(&self, generation: u64, event_id: u64) -> Result<FolderIndexStatus, SearchError> {
@@ -307,13 +370,13 @@ impl SearchEngine {
 }
 
 impl SearchEngine {
-    fn search_request(&self, session: u64, query_id: u64, query: String, context: SearchContext, options: Option<FileSearchOptions>) {
+    fn search_request(&self, session: u64, query_id: u64, query: String, context: SearchContext, options: Option<FileSearchOptions>, include_content: bool) {
         let (mut request, sources, path_history, previous) = {
             let mut state = self.state.lock().expect("search state");
             let Some(current) = state.sessions.get(&session) else { return; };
             if current.query_id.is_some_and(|latest| query_id <= latest) { return; }
             current.cancelled.store(true, Ordering::Release);
-            let request = Session { query_id: Some(query_id), query, context, file_options: options, ..Session::empty() };
+            let request = Session { query_id: Some(query_id), query, context, file_options: options, content: include_content.then(HashMap::new), ..Session::empty() };
             let previous = state.sessions.insert(session, Arc::new(request.clone()));
             (request, state.sources(), state.path_history.entries.clone(), previous)
         };
@@ -376,10 +439,23 @@ impl SearchEngine {
 }
 
 impl Session {
+    fn content_criteria(&self) -> Option<&crate::FileSearchCriteria> {
+        self.content.as_ref()?;
+        self.file_options.as_ref()?.criteria.as_ref()
+    }
+
+    fn add_content(&mut self, hits: Vec<(Candidate, Evidence)>) {
+        let Some(content) = &mut self.content else { return; };
+        for (item, evidence) in hits {
+            content.insert(item.path.clone(), evidence);
+            if let Some(existing) = self.candidates.get_mut(&item.path) { merge_candidate(existing, item); }
+            else { self.candidates.insert(item.path.clone(), item); }
+        }
+    }
     fn empty() -> Self {
         Self { query_id: None, results: Vec::new(), total: 0, query: String::new(), context: SearchContext::Launcher,
             candidates: HashMap::new(), cancelled: Arc::new(AtomicBool::new(false)), file_options: None, indexed_matches: HashMap::new(),
-            recent_folders: Vec::new() }
+            content: None, recent_folders: Vec::new() }
     }
 }
 
@@ -414,7 +490,8 @@ fn collect_ranked(state: &SearchSources, request: &Session) -> Vec<RankedItem> {
             !candidate.modified_at.is_some_and(|time| time >= now.saturating_sub(i64::from(days) * 86400))
         }) { continue; }
         let criteria = options.and_then(|options| options.criteria.as_ref());
-        if criteria.is_some_and(|criteria| !criteria.accepts(candidate)) { continue; }
+        let evidence = request.content.as_ref().and_then(|hits| hits.get(&candidate.path));
+        if criteria.is_some_and(|criteria| !criteria.accepts(candidate, evidence)) { continue; }
         let hide_low = options.is_some_and(|options| !options.include_uncommon)
             && !criteria.is_some_and(|criteria| state.files.explicitly_includes_uncommon(candidate, criteria));
         let matched = if let Some(indexed) = request.indexed_matches.get(&candidate.path) {
@@ -429,7 +506,7 @@ fn collect_ranked(state: &SearchSources, request: &Session) -> Vec<RankedItem> {
                     matched.engine_score = matched.engine_score.saturating_add(10000);
                 }
                 let Some(filename) = criteria.filename_match(&candidate.name) else { continue; };
-                let score = filename.score.saturating_add(criteria.relevance(candidate, &request.recent_folders, now));
+                let score = filename.score.saturating_add(criteria.relevance(candidate, &request.recent_folders, now, evidence));
                 matched.engine_score = matched.engine_score.saturating_sub(matched.match_score).saturating_add(score);
                 matched.match_score = score;
                 matched.positions = filename.positions;

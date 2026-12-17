@@ -8,7 +8,7 @@ let privateSearch = FileManager.default.fileExists(atPath: root.appendingPathCom
 
 var targets: [Target] = [
     .systemLibrary(name: "LightpathCoreFFI"),
-    .target(name: "LightpathCore", dependencies: ["LightpathCoreFFI"], linkerSettings: [.unsafeFlags([rustLibrary])]),
+    .target(name: "LightpathCore", dependencies: ["LightpathCoreFFI"], linkerSettings: [.unsafeFlags([rustLibrary]), .linkedLibrary("archive"), .linkedLibrary("xml2")]),
     .target(
         name: "LightpathKit",
         dependencies: ["LightpathCore"],

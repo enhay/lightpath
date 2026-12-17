@@ -13,6 +13,7 @@ final class FolderIndexController: ObservableObject {
     @Published private(set) var entryCount: UInt64 = 0
     private let configuration: ConfigurationStore
     private let engine: SearchEngine
+    private let content: ContentIndexController
     private let snapshotDirectory: String
     private let configurationQueue = DispatchQueue(label: "dev.zhaohua.lightpath.index-configuration", qos: .utility)
     private var subscription: AnyCancellable?
@@ -35,6 +36,7 @@ final class FolderIndexController: ObservableObject {
     init(configuration: ConfigurationStore, engine: SearchEngine) {
         self.configuration = configuration
         self.engine = engine
+        content = ContentIndexController(engine: engine)
         snapshotDirectory = configuration.url.deletingLastPathComponent().appendingPathComponent("index").path
     }
 
@@ -64,6 +66,7 @@ final class FolderIndexController: ObservableObject {
     }
 
     func stop() {
+        content.stop()
         persistenceTimer?.invalidate(); persistenceTimer = nil
         persistenceOperation?.cancel(); persistenceOperation = nil
         // The core's try-lock also covers work still running after Task cancellation.
@@ -301,6 +304,7 @@ final class FolderIndexController: ObservableObject {
     }
 
     private func publishChange() {
+        content.changed()
         NotificationCenter.default.post(name: Notification.Name("LightpathFolderIndexDidChange"), object: nil)
     }
 

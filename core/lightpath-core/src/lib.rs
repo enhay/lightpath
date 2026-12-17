@@ -1,5 +1,7 @@
 uniffi::setup_scaffolding!();
 
+mod content_text;
+mod content_index;
 mod engine;
 mod files;
 mod file_metadata;
@@ -261,6 +263,10 @@ pub struct FileSearchRow {
     pub size_bytes: Option<u64>,
     #[uniffi(default = false)]
     pub source_matched: bool,
+    #[uniffi(default = false)]
+    pub content_matched: bool,
+    #[uniffi(default = None)]
+    pub content_snippet: Option<String>,
 }
 
 #[derive(Clone, Debug, uniffi::Record)]
