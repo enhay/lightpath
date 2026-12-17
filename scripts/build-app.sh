@@ -26,7 +26,7 @@ fi
 if [[ -z "${DEVELOPER_DIR:-}" && -d /Applications/Xcode.app/Contents/Developer ]]; then
     export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
 fi
-command -v cargo >/dev/null || { echo "请先按 docs/runbooks/local-signing.md 安装 Rust。" >&2; exit 1; }
+command -v cargo >/dev/null || { echo "请先按 README.md 安装 Rust。" >&2; exit 1; }
 
 source "$ROOT/scripts/signing-identity.sh"
 
@@ -79,8 +79,8 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
     <key>CFBundleIconFile</key><string>Lightpath</string>
     <key>CFBundleIconName</key><string>Lightpath</string>
     <key>CFBundlePackageType</key><string>APPL</string>
-    <key>CFBundleShortVersionString</key><string>0.1.4</string>
-    <key>CFBundleVersion</key><string>5</string>
+    <key>CFBundleShortVersionString</key><string>0.1.5</string>
+    <key>CFBundleVersion</key><string>6</string>
     <key>CFBundleLocalizations</key><array><string>en</string><string>zh-Hans</string><string>zh-Hant</string></array>
     <key>LSMinimumSystemVersion</key><string>26.0</string>
     <key>LSArchitecturePriority</key><array><string>arm64</string></array>

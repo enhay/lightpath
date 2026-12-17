@@ -26,6 +26,12 @@
 
 普通应用和文件搜索在本机完成。启用网页搜索建议后，输入的关键词会在提交前发送给所选建议服务。
 
+## 从源码构建
+
+安装 Xcode 和 Rust stable，并添加 `aarch64-apple-darwin` 目标。若没有 Developer ID Application 或现有的本地签名证书，先运行一次 `./scripts/create-signing-certificate.sh`。有多个 Developer ID 时，用 `SIGNING_IDENTITY` 指定完整证书名称。
+
+退出正在运行的轻径，在仓库根目录运行 `./scripts/build-app.sh`，然后通过 `open "$HOME/Applications/LessFinder.app"` 启动。仅构建可使用 `./scripts/build-app.sh --build-only`。
+
 ## 开源与反馈
 
-轻径的核心功能采用 [MIT 许可证](LICENSE) 开源，AI 搜索由官方安装包提供。[源码构建指南](docs/runbooks/local-signing.md) · [源码与官方安装包的发布方式](docs/runbooks/releasing-lightpath.md#源码分支与安装包) · [反馈问题](https://github.com/enhay/lightpath/issues)
+轻径的核心功能采用 [MIT 许可证](LICENSE) 开源，AI 搜索由官方安装包提供。[反馈问题](https://github.com/enhay/lightpath/issues)

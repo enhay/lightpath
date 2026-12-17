@@ -20,12 +20,9 @@ app/Sources/LightpathCoreFFI/ListaryCoreFFI.h
 *.pfx
 *.key
 
-# Behavior specs, plans and prototypes are derived from the original app's internals and stay local.
-docs/listary-behavior.md
-docs/design-rules.md
-docs/search-backend.md
-docs/plans/
-docs/prototypes/
+# Keep local documentation and the independently deployed website out of source releases.
+/docs/
+/site/
 
 # The official build includes a separately maintained private Swift component.
 /app/AI/

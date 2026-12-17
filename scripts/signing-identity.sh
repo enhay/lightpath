@@ -14,7 +14,7 @@ fi
 IDENTITY_HASH="$(printf '%s\n' "$SIGNING_IDENTITIES" | awk -F '"' -v name="$IDENTITY_NAME" '$2 == name { print $1 }' | awk '{ print $2 }')"
 IDENTITY_COUNT="$(printf '%s\n' "$IDENTITY_HASH" | awk 'NF { count++ } END { print count+0 }')"
 if [[ "$IDENTITY_COUNT" != 1 ]]; then
-    echo "需要唯一有效的 $IDENTITY_NAME 签名身份，当前数量：${IDENTITY_COUNT}。参见 docs/runbooks/local-signing.md。" >&2
+    echo "需要唯一有效的 $IDENTITY_NAME 签名身份，当前数量：${IDENTITY_COUNT}。参见 README.md。" >&2
     exit 1
 fi
 export SIGNING_IDENTITY="$IDENTITY_NAME"
