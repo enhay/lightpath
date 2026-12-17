@@ -42,7 +42,7 @@ final class FinderSearchController: NSObject, NSWindowDelegate {
             guard let self else { throw ItemExecutionError(message: L10n.text("文件窗口已关闭")) }
             if let adapter = self.executionTarget {
                 try await self.navigate(item.target, isFolder: item.kind != .file, in: adapter)
-            } else { try await self.executor.execute(item: item, context: ExecutionContext()) }
+            } else { try await self.executor.execute(item: item) }
         }
         model.contextProvider = { [weak self] in await self?.executionContext() ?? ExecutionContext() }
         model.onDismiss = { [weak self] in self?.dismiss() }
@@ -235,14 +235,13 @@ final class FinderSearchController: NSObject, NSWindowDelegate {
             let directory = await Task.detached { (try? URL(fileURLWithPath: path).resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true }.value
             self.executionTarget = adapter
             self.model.reset()
-            self.model.executeFileWindowAction(action, target: DialogSearchController.pathItem(path, isFolder: directory))
+            self.model.executeFileWindowAction(action, target: SearchItem.pathItem(path, isFolder: directory))
         }
     }
 
     private func executeCommand(_ command: CommandDefinition) {
         executionTarget = adapter
-        if ["mkdir", "touch"].contains(command.builtin ?? "")
-            || ([command.programPath ?? "", command.workingDirectory ?? ""] + command.arguments).contains(where: { $0.contains("{query}") }) {
+        if command.needsQuery {
             model.reset(); model.setQuery(command.keyword + " "); show()
         } else {
             model.executeMenuItem(SearchItem(kind: .command, id: command.id, title: command.displayTitle, subtitle: "",
@@ -446,7 +445,7 @@ final class FinderSearchController: NSObject, NSWindowDelegate {
         addPath(path, isFolder: true, title: duplicate ? "\(name) — \(parent)" : name, to: menu)
     }
     private func addPath(_ path: String, isFolder: Bool, title: String, to menu: NSMenu) {
-        add(title, to: menu) { [weak self] in self?.model.executeMenuItem(DialogSearchController.pathItem(path, isFolder: isFolder)) }
+        add(title, to: menu) { [weak self] in self?.model.executeMenuItem(SearchItem.pathItem(path, isFolder: isFolder)) }
     }
     private func add(_ title: String, to menu: NSMenu, action: @escaping () -> Void) {
         let item = NSMenuItem(title: title, action: #selector(menuAction(_:)), keyEquivalent: "")

@@ -155,7 +155,3 @@ struct PreviewContent: View {
         date.formatted(.dateTime.year().month().day().hour().minute())
     }
 }
-
-extension SearchItem {
-    var isPathItem: Bool { [.application, .file, .folder, .filterFolder].contains(kind) && target.hasPrefix("/") }
-}

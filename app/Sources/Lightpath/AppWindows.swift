@@ -50,9 +50,9 @@ final class AppWindows: NSObject, NSWindowDelegate {
         }
     }
 
-    init(configuration: ConfigurationStore, index: ApplicationIndex, executor: ItemExecutor, onboarding: OnboardingState) {
-        self.configuration = configuration
-        launcherModel = LauncherModel(configuration: configuration, index: index, executor: executor, onboarding: onboarding)
+    init(service: SearchService, executor: ItemExecutor, onboarding: OnboardingState) {
+        self.configuration = service.configuration
+        launcherModel = LauncherModel(service: service, executor: executor, onboarding: onboarding)
         super.init()
         launcherModel.onDismiss = { [weak self] in _ = self?.dismissLauncher() }
         launcherModel.onFileSearch = { [weak self] in self?.showFileSearch() }

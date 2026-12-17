@@ -21,6 +21,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let configuration = ConfigurationStore()
     private let onboarding = OnboardingState()
     private let applicationIndex = ApplicationIndex()
+    private lazy var searchService = SearchService(configuration: configuration, index: applicationIndex)
     private lazy var itemExecutor = ItemExecutor(
         configuration: configuration,
         onOpenSettings: { [weak self] page in self?.showSettings(page: page) },
@@ -31,7 +32,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             try index.rebuild()
         })
     private lazy var windows: AppWindows = {
-        let windows = AppWindows(configuration: configuration, index: applicationIndex, executor: itemExecutor, onboarding: onboarding)
+        let windows = AppWindows(service: searchService, executor: itemExecutor, onboarding: onboarding)
         windows.executionContextProvider = { [weak self] in
             guard let self else { return ExecutionContext() }
             return await self.executionContext()
@@ -39,16 +40,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return windows
     }()
     private lazy var folderIndex: FolderIndexController? = {
-        guard let engine = windows.launcherModel.sharedSearchEngine else { return nil }
+        guard let engine = searchService.engine else { return nil }
         return FolderIndexController(configuration: configuration, engine: engine)
     }()
     private lazy var dialogs: DialogSearchController? = {
-        guard let model = windows.launcherModel.makeDialogModel() else { return nil }
+        guard searchService.engine != nil else { return nil }
+        let model = LauncherModel(service: searchService, executor: itemExecutor, searchContext: .dialog, onboarding: onboarding)
         model.onFileSearch = { [weak self, weak model] in self?.windows.showFileSearch(using: model) }
         return DialogSearchController(model: model, configuration: configuration, focusTracker: focusTracker)
     }()
     private lazy var finder: FinderSearchController? = {
-        guard let model = windows.launcherModel.makeFinderModel() else { return nil }
+        guard searchService.engine != nil else { return nil }
+        let model = LauncherModel(service: searchService, executor: itemExecutor, searchContext: .fileManager, onboarding: onboarding)
         model.onFileSearch = { [weak self, weak model] in self?.windows.showFileSearch(using: model) }
         return FinderSearchController(model: model, configuration: configuration, executor: itemExecutor,
                                       focusTracker: focusTracker, openSettings: { [weak self] in self?.openSettings() })

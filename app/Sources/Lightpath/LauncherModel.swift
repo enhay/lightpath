@@ -47,13 +47,13 @@ final class LauncherModel: ObservableObject {
     var onFileSearch: (() -> Void)?
     var onPresentError: (() -> Void)?
     var focusInput: (() -> Void)?
-    var contextProvider: () async -> ExecutionContext = { ExecutionContext() }
+    var contextProvider: WindowContextProvider?
     let onboarding: OnboardingState
     private let configuration: ConfigurationStore
     private let executor: ItemExecutor
     private let searchFeature: (any SearchFeature)?
-    private var engine: SearchEngine?
-    var sharedSearchEngine: SearchEngine? { engine }
+    private let service: SearchService
+    private var engine: SearchEngine? { service.engine }
     private var session: UInt64?
     private var queryID: UInt64 = 0
     private var resultsQueryID: UInt64?
@@ -62,20 +62,24 @@ final class LauncherModel: ObservableObject {
     private var hasCurrentResults: Bool { isFeatureMode || actionTarget != nil || webMode != nil || resultsQueryID == queryID }
     private var subscriptions = Set<AnyCancellable>()
     private var suggestionTask: Task<Void, Never>?
-    private var engineTask: Task<Void, Never>?
-    private var indexTask: Task<Void, Never>?
-    private var pendingFileSources = 0
+    private var request: SearchRequest<[SearchItem]>?
     private var isRefreshingIndex = false
     private var needsIndexRefresh = false
-    private let spotlight = SpotlightProvider()
-    private var configurationError: String?
     private var actions: [CommandDefinition] = []
     private var restoredSelection: SearchItem?
     private var actionReturnState: (query: String, webMode: SearchItem?, selection: SearchItem?)?
 
-    init(configuration: ConfigurationStore, index: ApplicationIndex?, executor: ItemExecutor, sharedEngine: SearchEngine? = nil, searchContext: SearchContext = .launcher,
+    convenience init(configuration: ConfigurationStore, index: ApplicationIndex?, executor: ItemExecutor,
+                     sharedEngine: SearchEngine? = nil, searchContext: SearchContext = .launcher,
+                     searchFeature: (any SearchFeature)? = SearchFeatures.current, onboarding: OnboardingState? = nil) {
+        self.init(service: SearchService(configuration: configuration, index: index, engine: sharedEngine),
+                  executor: executor, searchContext: searchContext, searchFeature: searchFeature, onboarding: onboarding)
+    }
+
+    init(service: SearchService, executor: ItemExecutor, searchContext: SearchContext = .launcher,
          searchFeature: (any SearchFeature)? = SearchFeatures.current, onboarding: OnboardingState? = nil) {
-        self.configuration = configuration
+        self.service = service
+        self.configuration = service.configuration
         self.executor = executor
         self.searchFeature = searchFeature
         self.searchContext = searchContext
@@ -84,37 +88,17 @@ final class LauncherModel: ObservableObject {
             do { recentApplications = try RecentApplications(directory: configuration.url.deletingLastPathComponent()) }
             catch { recentApplicationsError = L10n.text("无法读取最近应用：%1$@", String(describing: error.localizedDescription)) }
         }
-        do {
-            let engine = try sharedEngine ?? SearchEngine(historyDir: configuration.url.deletingLastPathComponent().path)
-            self.engine = engine
-            session = engine.openSession()
-        } catch {
-            errorMessage = L10n.text("无法读取搜索历史：%1$@", String(describing: error.localizedDescription))
-        }
-        configuration.$value.sink { [weak self] value in
-            if self?.searchSession?.configurationIsCurrent == false { self?.reset() }
-            if sharedEngine == nil { self?.applyConfiguration(value) }
-            else { self?.search() }
+        session = engine?.openSession()
+        configuration.didReload.sink { [weak self] value in
+            self?.applyConfiguration(value)
         }.store(in: &subscriptions)
+        applyConfiguration(configuration.value)
         self.onboarding.objectWillChange.sink { [weak self] _ in
             DispatchQueue.main.async { [weak self] in self?.objectWillChange.send() }
         }.store(in: &subscriptions)
         NotificationCenter.default.publisher(for: Notification.Name("LightpathFolderIndexDidChange"))
             .receive(on: DispatchQueue.main).sink { [weak self] _ in self?.refreshIndexResults() }.store(in: &subscriptions)
-        NotificationCenter.default.publisher(for: ChatFileLocationDiscovery.didChange)
-            .receive(on: DispatchQueue.main).sink { [weak self] _ in
-                guard let self else { return }
-                if sharedEngine == nil { self.applyConfiguration(self.configuration.value, refreshingIndex: true) }
-                else { self.refreshIndexResults() }
-            }.store(in: &subscriptions)
-        index?.start { [weak self] applications in
-            guard let self else { return }
-            ChatFileLocationDiscovery.shared.refresh()
-            self.engine?.replaceApps(items: applications.map {
-                AppEntry(path: $0.path, displayName: $0.name, alternateName: $0.alternateName, searchTerms: $0.searchTerms)
-            })
-            self.refreshIndexResults()
-        }
+        service.indexChanged.sink { [weak self] in self?.refreshIndexResults() }.store(in: &subscriptions)
     }
 
     var selectedItem: SearchItem? { items.indices.contains(selectedIndex) ? items[selectedIndex] : nil }
@@ -156,10 +140,7 @@ final class LauncherModel: ObservableObject {
 
     func stop() {
         searchSession?.cancel(); featureSubscription?.cancel()
-        suggestionTask?.cancel()
-        engineTask?.cancel()
-        indexTask?.cancel()
-        spotlight.cancel()
+        cancelPendingSearch()
         if let session, let engine { Task.detached { engine.releaseSession(session: session) } }
         session = nil
         subscriptions.removeAll()
@@ -323,7 +304,7 @@ final class LauncherModel: ObservableObject {
         guard hasCurrentResults, !isComposing, !isExecuting, actionTarget == nil, searchSession?.isSubmodeActive != true else { return false }
         if let index, items.indices.contains(index) { selectedIndex = index }
         guard let target = selectedItem else { return false }
-        let available = executor.availableActions(for: target)
+        let available = executor.availableActions(for: [target], contextProvider: contextProvider)
         guard !available.isEmpty else { return false }
         actionReturnState = (query, webMode, target)
         actionTarget = target
@@ -338,7 +319,7 @@ final class LauncherModel: ObservableObject {
     func executeActionHotkey(_ event: NSEvent) -> Bool {
         let scopes = searchContext == .fileManager ? ["local", "filemanager", "global"] : ["local", "global"]
         guard hasCurrentResults, !isComposing, !isExecuting, let target = actionTarget ?? selectedItem,
-              let action = executor.availableActions(for: target).first(where: {
+              let action = executor.availableActions(for: [target], contextProvider: contextProvider).first(where: {
                   scopes.contains($0.hotkeyScope.lowercased())
                     && $0.hotkey.map { LauncherHotkey.matches($0, event: event) } == true
               }) else { return false }
@@ -350,18 +331,6 @@ final class LauncherModel: ObservableObject {
         guard let folder = fileWindowFolder, item.isPathItem else { return item.subtitle }
         let prefix = folder == "/" ? "/" : folder + "/"
         return item.target.hasPrefix(prefix) ? String(item.target.dropFirst(prefix.count)) : item.subtitle
-    }
-
-    func makeDialogModel() -> LauncherModel? {
-        guard let engine else { return nil }
-        return LauncherModel(configuration: configuration, index: nil, executor: executor,
-                             sharedEngine: engine, searchContext: .dialog, onboarding: onboarding)
-    }
-
-    func makeFinderModel() -> LauncherModel? {
-        guard let engine else { return nil }
-        return LauncherModel(configuration: configuration, index: nil, executor: executor,
-                             sharedEngine: engine, searchContext: .fileManager, onboarding: onboarding)
     }
 
     func executeFileWindowAction(_ action: CommandDefinition, target: SearchItem) {
@@ -470,71 +439,23 @@ final class LauncherModel: ObservableObject {
         searchSession?.decoration(for: item)
     }
 
-    func cancelSuggestions() {
-        suggestionTask?.cancel()
-        suggestionTask = nil
-        isSearching = false
-    }
-
     private func cancelPendingSearch() {
         isRefreshingIndex = false
         needsIndexRefresh = false
-        cancelSuggestions()
-        spotlight.cancel()
-        engineTask?.cancel()
-        indexTask?.cancel()
-        if let session, let engine {
-            let generation = queryID
-            Task.detached { engine.cancelRequest(session: session, queryId: generation) }
-        }
+        suggestionTask?.cancel()
+        suggestionTask = nil
+        isSearching = false
+        request?.cancel()
+        request = nil
     }
 
-    private func applyConfiguration(_ value: AppConfiguration, refreshingIndex: Bool = false) {
-        let web = value.webSearch.filter(\.enabled).map {
-            KeywordEntry(id: $0.id, title: $0.displayTitle, keyword: $0.keyword, kind: .webSearch,
-                         target: $0.url, hotkey: nil)
-        }
-        let commands = value.commands.filter(\.enabled).map {
-            KeywordEntry(id: $0.id, title: $0.displayTitle, keyword: $0.keyword, kind: .command,
-                         target: $0.builtin ?? $0.programPath ?? "", hotkey: $0.hotkeyScope.lowercased() == "local" ? $0.hotkey : nil)
-        }
-        do {
-            let filters = try value.fileSearch.filters.map { filter in
-                let days: UInt32?
-                if let raw = filter.dateModifiedRange {
-                    guard let converted = UInt32(exactly: raw) else {
-                        throw ConfigurationIssue(line: 1, message: L10n.text("修改日期范围必须是非负天数"))
-                    }
-                    days = converted
-                } else { days = nil }
-                return SearchFilter(keyword: filter.keyword, title: filter.displayTitle, searchForFiles: filter.searchForFiles,
-                    searchForFolders: filter.searchForFolders,
-                    extensions: filter.extensions.split(separator: ";").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty },
-                    searchInFolders: try filter.searchInFolders.split(separator: ";").map { try Self.absolutePath(String($0)) },
-                    extraQuery: filter.extraQuery, modifiedWithinDays: days)
-            }
-            let priorities = try value.fileSearch.includingChatFiles.priorityRules.map { rule in
-                let level: PriorityLevel
-                switch rule.level {
-                case "high": level = .high
-                case "normal": level = .normal
-                case "low": level = .low
-                case "ignore": level = .ignore
-                case "notIndex": level = .noIndex
-                default: throw ConfigurationIssue(line: 1, message: L10n.text("未知优先级：%1$@", String(describing: rule.level)))
-                }
-                return PriorityRule(folder: rule.kind == "folder" ? try Self.absolutePath(rule.pattern) : nil,
-                    filenameRegex: rule.kind == "regex" ? rule.pattern : nil, level: level)
-            }
-            try engine?.setConfig(config: SearchConfig(keywords: web + commands, filters: filters,
-                priorityRules: priorities, homePath: FileManager.default.homeDirectoryForCurrentUser.path))
-            configurationError = nil
-        } catch {
-            configurationError = L10n.text("无法应用搜索配置：%1$@", String(describing: error.localizedDescription))
-            errorMessage = configurationError
+    private func applyConfiguration(_ value: AppConfiguration) {
+        if searchSession?.configurationIsCurrent == false { reset(); return }
+        if let error = service.configurationError {
+            cancelPendingSearch()
+            errorMessage = error
             return
         }
-        if refreshingIndex { refreshIndexResults(); return }
         if let mode = webMode {
             if let updated = value.webSearch.first(where: { $0.id == mode.id && $0.enabled && $0.url.contains("{query}") }) {
                 webMode = SearchItem(kind: .webSearch, id: updated.id, title: updated.displayTitle, subtitle: updated.url,
@@ -557,7 +478,7 @@ final class LauncherModel: ObservableObject {
         if isFeatureMode, actionTarget == nil { syncFeatureSearch(); return }
         cancelPendingSearch()
         guard !isComposing, let engine, let session else { return }
-        errorMessage = configurationError ?? recentApplicationsError
+        errorMessage = service.configurationError ?? recentApplicationsError
         statusMessage = nil
         queryID += 1
         if let actionTarget { searchActions(for: actionTarget); return }
@@ -573,85 +494,22 @@ final class LauncherModel: ObservableObject {
         isRefreshingIndex = refreshingIndex
         if refreshingIndex { resultsQueryID = generation }
         else { isSearching = true }
-        engineTask = Task { [weak self] in
-            let work = Task.detached(priority: .userInitiated) { () -> (Results?, String?, SearchItem?)? in
-                guard !Task.isCancelled else { return nil }
-                if (context == .fileManager || context == .dialog), let item = DialogSearchController.existingPathItem(text) {
-                    return (nil, nil, item)
-                }
-                engine.search(session: session, queryId: generation, query: text, context: context)
-                guard !Task.isCancelled else { return nil }
-                return (refreshingIndex ? nil : engine.getSearchResults(session: session, queryId: generation, offset: 0, limit: 52),
-                        engine.getSpotlightQuery(session: session, queryId: generation), nil)
+        request = SearchRequest(engine: engine, session: session, queryID: generation, limit: 52,
+                                refreshingIndex: refreshingIndex, includeFileSources: isPresented, start: {
+            if (context == .fileManager || context == .dialog), let item = SearchItem.existingPathItem(text) {
+                return [item]
             }
-            let result = await withTaskCancellationHandler(operation: { await work.value }, onCancel: { work.cancel() })
-            guard let self, !Task.isCancelled, self.session == session, self.queryID == generation, !self.isComposing,
-                  let (results, expression, exactPath) = result else { return }
-            if let exactPath {
-                self.resultsQueryID = generation
-                self.replaceItems([exactPath])
-                self.finishSearch()
-                return
-            }
-            if let results {
-                self.resultsQueryID = generation
-                self.replaceItems(results.items)
-            }
-            guard self.isPresented else { self.finishSearch(); return }
-            // The enhanced index and Spotlight each merge in later; neither waits for the other.
-            self.pendingFileSources = expression == nil ? 1 : 2
-            self.indexTask = Task { [weak self] in
-                let work = Task.detached(priority: .userInitiated) { () -> Results? in
-                    guard !Task.isCancelled, engine.searchIndex(session: session, queryId: generation), !refreshingIndex, !Task.isCancelled else { return nil }
-                    return engine.getSearchResults(session: session, queryId: generation, offset: 0, limit: 52)
-                }
-                let updated = await withTaskCancellationHandler(operation: { await work.value }, onCancel: { work.cancel() })
-                guard let self, !Task.isCancelled, self.session == session, self.queryID == generation,
-                      !self.isComposing, self.isPresented else { return }
-                if let updated { self.replaceItems(updated.items, preservingSelection: true) }
-                self.finishFileSource()
-            }
-            guard let expression else { return }
-            self.spotlight.search(expression: expression) { [weak self] result in
-                guard let self, self.queryID == generation, !self.isComposing,
-                      self.actionTarget == nil, self.webMode == nil, self.isPresented else { return }
-                switch result {
-                case .success(let candidates):
-                    self.engineTask = Task { [weak self] in
-                        let work = Task.detached(priority: .userInitiated) { () -> Results? in
-                            guard !Task.isCancelled else { return nil }
-                            engine.ingestCandidates(session: session, queryId: generation, items: candidates)
-                            guard !refreshingIndex, !Task.isCancelled else { return nil }
-                            return engine.getSearchResults(session: session, queryId: generation, offset: 0, limit: 52)
-                        }
-                        let updated = await withTaskCancellationHandler(operation: { await work.value }, onCancel: { work.cancel() })
-                        guard let self, !Task.isCancelled, self.session == session, self.queryID == generation,
-                              !self.isComposing, self.isPresented else { return }
-                        if let updated { self.replaceItems(updated.items, preservingSelection: true) }
-                        self.finishFileSource()
-                    }
-                case .failure(let error):
-                    self.errorMessage = L10n.text("无法查询文件：%1$@", String(describing: error.localizedDescription))
-                    self.finishFileSource()
-                }
-            }
-        }
-    }
-
-    private func finishFileSource() {
-        pendingFileSources -= 1
-        guard pendingFileSources == 0 else { return }
-        guard isRefreshingIndex, let engine, let session else { finishSearch(); return }
-        // The two callbacks can arrive out of order. Read the merged result once both have finished.
-        let generation = queryID
-        engineTask = Task { [weak self] in
-            let result = await Task.detached(priority: .userInitiated) {
-                engine.getSearchResults(session: session, queryId: generation, offset: 0, limit: 52)
-            }.value
-            guard let self, !Task.isCancelled, self.queryID == generation else { return }
-            self.replaceItems(result.items, preservingSelection: true)
-            self.finishSearch()
-        }
+            engine.search(session: session, queryId: generation, query: text, context: context)
+            return nil
+        }, read: { limit in
+            engine.getSearchResults(session: session, queryId: generation, offset: 0, limit: limit).items
+        }, update: { [weak self] items, final in
+            guard let self else { return }
+            let preserve = self.resultsQueryID == generation
+            self.resultsQueryID = generation
+            self.replaceItems(items, preservingSelection: preserve)
+            if final { self.finishSearch() }
+        }, onError: { [weak self] in self?.errorMessage = $0 })
     }
 
     private func finishSearch() {
@@ -686,7 +544,7 @@ final class LauncherModel: ObservableObject {
     }
 
     private func searchActions(for target: SearchItem) {
-        actions = executor.availableActions(for: target).map { action in
+        actions = executor.availableActions(for: [target], contextProvider: contextProvider).map { action in
             var displayed = action
             displayed.title = action.displayTitle
             return displayed
@@ -703,34 +561,18 @@ final class LauncherModel: ObservableObject {
         })
     }
 
-    private static func absolutePath(_ path: String) throws -> String {
-        let expanded = (path.trimmingCharacters(in: .whitespaces) as NSString).expandingTildeInPath
-        guard expanded.hasPrefix("/") else { throw ConfigurationIssue(line: 1, message: L10n.text("搜索目录需要绝对路径或 ~/：%1$@", String(describing: path))) }
-        return URL(fileURLWithPath: expanded).standardizedFileURL.path
-    }
-
     private func searchWeb(_ mode: SearchItem, generation: UInt64) {
         let typed = query
         replaceItems(typed.isEmpty ? [] : [webResult(mode, query: typed)])
         guard isPresented, !typed.isEmpty,
-              let provider = configuration.value.webSearch.first(where: { $0.id == mode.id })?.suggestionProvider,
-              let url = suggestionURL(provider: provider, query: typed) else { return }
+              let entry = configuration.value.webSearch.first(where: { $0.id == mode.id }),
+              let suggestions = WebSuggestions(entry: entry, query: typed) else { return }
         isSearching = true
         suggestionTask = Task { [weak self] in
             do {
                 try await Task.sleep(for: .milliseconds(20))
-                var request = URLRequest(url: url)
-                request.timeoutInterval = 8
-                let (data, response) = try await URLSession.shared.data(for: request)
-                guard let response = response as? HTTPURLResponse, (200..<300).contains(response.statusCode) else {
-                    throw URLError(.badServerResponse)
-                }
-                let decoded = try JSONSerialization.jsonObject(with: data) as? [Any]
-                let suggestions = decoded.flatMap { $0.count > 1 ? $0[1] as? [String] : nil } ?? []
-                try Task.checkCancellation()
-                guard let self, self.queryID == generation, self.webMode?.id == mode.id else { return }
-                var seen: Set<String> = [typed]
-                let unique = suggestions.filter { !$0.isEmpty && seen.insert($0).inserted }.prefix(20)
+                let unique = try await suggestions.fetch()
+                guard let self, !Task.isCancelled, self.queryID == generation, self.webMode?.id == mode.id else { return }
                 self.replaceItems(([typed] + Array(unique)).map { self.webResult(mode, query: $0) })
                 self.isSearching = false
             } catch {
@@ -745,27 +587,6 @@ final class LauncherModel: ObservableObject {
         SearchItem(kind: .webSearch, id: mode.id, title: query, subtitle: mode.title,
                    target: mode.target, keyword: mode.keyword, parameters: query,
                    highlightPositions: [], hotkey: nil, historyKey: mode.historyKey)
-    }
-
-    private func suggestionURL(provider: String, query: String) -> URL? {
-        let base: String
-        var parameters: [URLQueryItem]
-        switch provider.lowercased() {
-        case "google":
-            base = "https://www.google.com/complete/search"
-            parameters = [URLQueryItem(name: "output", value: "chrome"), URLQueryItem(name: "q", value: query)]
-        case "bing":
-            base = "https://api.bing.com/osjson.aspx"
-            parameters = [URLQueryItem(name: "query", value: query)]
-        case "baidu":
-            base = "https://suggestion.baidu.com/su"
-            parameters = [URLQueryItem(name: "wd", value: query), URLQueryItem(name: "action", value: "opensearch"),
-                          URLQueryItem(name: "ie", value: "utf-8"), URLQueryItem(name: "oe", value: "utf-8")]
-        default: return nil
-        }
-        var components = URLComponents(string: base)
-        components?.queryItems = parameters
-        return components?.url
     }
 
     private func execute(_ item: SearchItem) {
@@ -783,30 +604,13 @@ final class LauncherModel: ObservableObject {
         }
         if item.kind == .moreResults { onFileSearch?(); return }
         let usedQuery = webMode.map { ($0.keyword ?? "") + " " + query } ?? query
-        let command = item.kind == .command ? configuration.value.commands.first(where: { $0.id == item.id }) : nil
-        let templates = command.map { [$0.programPath ?? "", $0.workingDirectory ?? ""] + $0.arguments } ?? []
-        let needsContext = command.map { ["term", "..", "mkdir", "touch"].contains($0.builtin ?? "") } == true
-            || templates.contains { $0.contains("{current_folder}") || $0.contains("{selected_file}") }
         isExecuting = true
         errorMessage = nil
         Task { [weak self] in
             guard let self else { return }
             do {
-                let executionContext = needsContext ? await self.contextProvider() : ExecutionContext()
-                if let pathExecutor = self.pathExecutor, [.file, .folder, .filterFolder].contains(item.kind) {
-                    try await pathExecutor(item)
-                } else { try await self.executor.execute(item: item, context: executionContext) }
-                do {
-                    try self.engine?.recordExecution(key: item.historyKey, usedQuery: usedQuery, parameters: item.parameters)
-                    if self.pathExecutor == nil {
-                        try self.engine?.recordOpenedPath(item)
-                    }
-                } catch {
-                    self.errorMessage = L10n.text("已打开，但未能保存使用记录：%1$@", String(describing: error.localizedDescription))
-                    self.isExecuting = false
-                    self.onPresentError?()
-                    return
-                }
+                try await self.executor.executeSelection(item, query: usedQuery, engine: self.engine,
+                                                         contextProvider: self.contextProvider, navigate: self.pathExecutor)
                 self.webMode = nil
                 self.actionTarget = nil
                 self.actionReturnState = nil
@@ -825,21 +629,14 @@ final class LauncherModel: ObservableObject {
 
     private func performAction(_ action: CommandDefinition, target: SearchItem) {
         let usedQuery = actionReturnState?.query ?? query
-        let templates = [action.programPath ?? "", action.workingDirectory ?? ""] + action.arguments
-        let needsContext = templates.contains { $0.contains("{current_folder}") || $0.contains("{selected_file}") }
+        guard let engine else { return }
         isExecuting = true
         errorMessage = nil
         Task { [weak self] in
             guard let self else { return }
             do {
-                let context = needsContext ? await self.contextProvider() : ExecutionContext()
-                try await self.executor.executeAction(action, for: target, context: context)
-                do { try self.engine?.recordExecution(key: target.historyKey, usedQuery: usedQuery, parameters: target.parameters) }
-                catch {
-                    self.isExecuting = false
-                    self.reportError(L10n.text("动作已完成，但未能保存搜索历史：%1$@", String(describing: error.localizedDescription)))
-                    return
-                }
+                try await self.executor.executeAction(action, for: [target], contextProvider: self.contextProvider,
+                                                      engine: engine, query: usedQuery)
                 self.actionTarget = nil
                 self.actionReturnState = nil
                 self.actions = []

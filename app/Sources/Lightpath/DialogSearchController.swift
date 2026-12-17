@@ -306,7 +306,7 @@ final class DialogSearchController: NSObject, NSWindowDelegate, NSMenuDelegate {
                 catch { self.model.reportError(error.localizedDescription) }
             } else {
                 self.model.dismissDialogTip()
-                self.model.executeMenuItem(Self.pathItem(target.path, isFolder: !target.isFile))
+                self.model.executeMenuItem(SearchItem.pathItem(target.path, isFolder: !target.isFile))
             }
         }
     }
@@ -331,13 +331,6 @@ final class DialogSearchController: NSObject, NSWindowDelegate, NSMenuDelegate {
         navigationTask = operation
         try await withTaskCancellationHandler(operation: { try await operation.value }, onCancel: { operation.cancel() })
         try Task.checkCancellation()
-        let folder = isFolder ? path : URL(fileURLWithPath: path).deletingLastPathComponent().path
-        try model.recordPathVisit(folder, isFolder: true, sourceApp: adapter.sourceApp)
-        if !isFolder { try model.recordPathVisit(path, isFolder: false, sourceApp: adapter.sourceApp) }
-        var visits = observedVisits[adapter.identity] ?? []
-        visits.insert(folder)
-        if !isFolder { visits.insert(path) }
-        observedVisits[adapter.identity] = visits
         if let fresh = await Task.detached(operation: { adapter.readLocation() }).value {
             location = fresh
             // Focus changes during the jump cleared these, and the skipped reread is what would have restored them.
@@ -345,6 +338,17 @@ final class DialogSearchController: NSObject, NSWindowDelegate, NSMenuDelegate {
             cachedListFocused = fresh.listFocused
             settled = true
         }
+        let folder = isFolder ? path : URL(fileURLWithPath: path).deletingLastPathComponent().path
+        do {
+            try model.recordPathVisit(folder, isFolder: true, sourceApp: adapter.sourceApp)
+            if !isFolder { try model.recordPathVisit(path, isFolder: false, sourceApp: adapter.sourceApp) }
+        } catch {
+            throw ItemExecutionError(message: L10n.text("已打开，但未能保存使用记录：%1$@", String(describing: error.localizedDescription)))
+        }
+        var visits = observedVisits[adapter.identity] ?? []
+        visits.insert(folder)
+        if !isFolder { visits.insert(path) }
+        observedVisits[adapter.identity] = visits
     }
 
     // The bar stays attached but inert while the dialog jumps. It sits outside the dialog, clear of the Go to Folder sheet.
@@ -568,8 +572,8 @@ final class DialogSearchController: NSObject, NSWindowDelegate, NSMenuDelegate {
         guard let items = pasteboard.pasteboardItems, items.count == 1, let item = items.first else { return nil }
         let files = FileManager.default
         if let raw = item.string(forType: .fileURL), let url = URL(string: raw), url.isFileURL,
-           let result = existingPathItem(url.path) { return result }
-        if let text = item.string(forType: .string), let result = existingPathItem(text) { return result }
+           let result = SearchItem.existingPathItem(url.path) { return result }
+        if let text = item.string(forType: .string), let result = SearchItem.existingPathItem(text) { return result }
         guard let data = item.data(forType: .png) ?? item.data(forType: .tiff) ?? item.data(forType: .init("public.jpeg")),
               let bitmap = NSBitmapImageRep(data: data) else { return nil }
         guard let png = bitmap.representation(using: .png, properties: [:]) else {
@@ -587,7 +591,7 @@ final class DialogSearchController: NSObject, NSWindowDelegate, NSMenuDelegate {
         }
         let url = folder.appendingPathComponent(UUID().uuidString + ".png")
         try png.write(to: url, options: .withoutOverwriting)
-        return pathItem(url.path, isFolder: false)
+        return SearchItem.pathItem(url.path, isFolder: false)
     }
 
     private func handleKey(_ event: NSEvent) -> Bool {
@@ -727,7 +731,7 @@ final class DialogSearchController: NSObject, NSWindowDelegate, NSMenuDelegate {
         }
     }
     private func addPath(_ path: String, isFolder: Bool, title: String, to menu: NSMenu) {
-        add(title, to: menu) { [weak self] in self?.model.executeMenuItem(Self.pathItem(path, isFolder: isFolder)) }
+        add(title, to: menu) { [weak self] in self?.model.executeMenuItem(SearchItem.pathItem(path, isFolder: isFolder)) }
     }
     private func add(_ title: String, to menu: NSMenu, action: @escaping () -> Void) {
         let item = NSMenuItem(title: title, action: #selector(menuAction(_:)), keyEquivalent: "")
@@ -736,21 +740,6 @@ final class DialogSearchController: NSObject, NSWindowDelegate, NSMenuDelegate {
         menu.addItem(item)
     }
     @objc private func menuAction(_ sender: NSMenuItem) { (sender.representedObject as? DialogMenuAction)?.action() }
-
-    nonisolated static func existingPathItem(_ text: String) -> SearchItem? {
-        guard text.hasPrefix("/") || text.hasPrefix("~/"), !text.contains("\0") else { return nil }
-        let path = (text as NSString).expandingTildeInPath
-        var directory: ObjCBool = false
-        guard FileManager.default.fileExists(atPath: path, isDirectory: &directory) else { return nil }
-        return pathItem(path, isFolder: directory.boolValue)
-    }
-
-    nonisolated static func pathItem(_ path: String, isFolder: Bool, title: String? = nil, hotkey: String? = nil) -> SearchItem {
-        let kind: SearchItemKind = isFolder ? .folder : .file
-        return SearchItem(kind: kind, id: path, title: title ?? URL(fileURLWithPath: path).lastPathComponent,
-            subtitle: path, target: path, keyword: nil, parameters: nil, highlightPositions: [], hotkey: hotkey,
-            historyKey: HistoryKey(kind: kind, id: path))
-    }
 }
 
 extension ConfigurationStore {

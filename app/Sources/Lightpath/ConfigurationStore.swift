@@ -192,6 +192,8 @@ enum ConfigurationDefaults {
 public final class ConfigurationStore: ObservableObject {
     public let url: URL
     @Published private(set) var value = AppConfiguration()
+    // Search callbacks also read settings from the store. Publish only after both snapshots agree.
+    let didReload = PassthroughSubject<AppConfiguration, Never>()
     @Published private(set) var issue: ConfigurationIssue?
     private var watcher: DispatchSourceFileSystemObject?
     private var lastReadData: Data?
@@ -315,6 +317,7 @@ public final class ConfigurationStore: ObservableObject {
             let next = try Self.decode(data)
             lastReadData = data
             value = next
+            didReload.send(next)
             issue = nil
         } catch let problem as ConfigurationIssue { issue = problem }
         catch { issue = ConfigurationIssue(line: 1, message: error.localizedDescription) }

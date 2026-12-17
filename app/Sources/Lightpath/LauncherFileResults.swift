@@ -45,24 +45,19 @@ final class LauncherFileResultsModel: ObservableObject {
     private let executor: ItemExecutor
     private let configuration: ConfigurationStore
     private let searchFeature: (any SearchFeature)?
-    private let spotlight = SpotlightProvider()
     private var subscriptions = Set<AnyCancellable>()
     private var session: UInt64?
     private var queryID: UInt64 = 0
     private var resultsQueryID: UInt64?
     private var loadedLimit: UInt32 = 200
-    private var requestTask: Task<Void, Never>?
-    private var resultTask: Task<Void, Never>?
-    private var indexTask: Task<Void, Never>?
-    private var pendingSources = 0
+    private var request: SearchRequest<FileSearchResults>?
     private var isRefreshingIndex = false
     private var needsIndexRefresh = false
     private var restoringSelection: Set<String>?
     private var restoringPrimaryID: String?
     private var provisionalID: String?
     private var selectionChangedDuringReload = false
-    private var readSequence: UInt64 = 0
-    private var appliedReadSequence: UInt64 = 0
+    private var openingSession = false
     private var stopped = false
 
     init(engine: SearchEngine, executor: ItemExecutor, configuration: ConfigurationStore, query: String, searchSession: (any FeatureSearchSession)? = nil, searchFeature: (any SearchFeature)? = SearchFeatures.current) {
@@ -70,13 +65,12 @@ final class LauncherFileResultsModel: ObservableObject {
         self.searchFeature = searchFeature
         filters = configuration.value.fileSearch.filters
 
-        configuration.$value.dropFirst().sink { [weak self] value in
+        configuration.didReload.sink { [weak self] value in
             guard let self else { return }
-            if self.searchSession?.configurationIsCurrent == false { self.exitSearchFeature() }
             self.filters = value.fileSearch.filters
             if let keyword = self.filterKeyword, !self.filters.contains(where: { $0.keyword == keyword }) { self.filterKeyword = nil }
-            // The shared engine receives configuration through LauncherModel first.
-            DispatchQueue.main.async { [weak self] in self?.reload() }
+            if self.searchSession?.configurationIsCurrent == false { self.exitSearchFeature() }
+            else { self.reload() }
         }.store(in: &subscriptions)
         NotificationCenter.default.publisher(for: Notification.Name("LightpathFolderIndexDidChange"))
             .receive(on: DispatchQueue.main).sink { [weak self] _ in self?.refreshIndexResults() }.store(in: &subscriptions)
@@ -85,12 +79,15 @@ final class LauncherFileResultsModel: ObservableObject {
     }
 
     private func startRegularSession() {
+        guard !openingSession else { return }
+        openingSession = true
         let engine = engine
-        requestTask = Task { [weak self] in
+        Task { [weak self] in
             let opened = await Task.detached { engine.openSession() }.value
             guard let self, !self.stopped else {
                 Task.detached { engine.releaseSession(session: opened) }; return
             }
+            self.openingSession = false
             self.session = opened; self.reload()
         }
     }
@@ -99,7 +96,7 @@ final class LauncherFileResultsModel: ObservableObject {
         if let searchSession { query = value; searchSession.edit(value); return }
         do {
             if let activation = try searchFeature?.activate(query: value, configuration: configuration, engine: engine) {
-                spotlight.cancel(); requestTask?.cancel(); resultTask?.cancel(); indexTask?.cancel()
+                request?.cancel(); request = nil
                 queryID += 1
                 attachSearch(activation.session)
                 query = activation.query
@@ -139,13 +136,11 @@ final class LauncherFileResultsModel: ObservableObject {
 
     func reload(refreshingIndex: Bool = false) {
         if isFeatureMode { syncFeatureSearch(); return }
-        spotlight.cancel(); requestTask?.cancel(); resultTask?.cancel(); indexTask?.cancel()
+        request?.cancel(); request = nil
         guard !stopped, let session else { return }
         isRefreshingIndex = refreshingIndex
         needsIndexRefresh = false
-        let previous = queryID
         let engine = engine
-        Task.detached { engine.cancelRequest(session: session, queryId: previous) }
         queryID += 1
         let generation = queryID
         errorMessage = nil
@@ -163,81 +158,18 @@ final class LauncherFileResultsModel: ObservableObject {
         let text = query, limit = loadedLimit
         if refreshingIndex { resultsQueryID = generation }
         else { isSearching = true }
-        requestTask = Task { [weak self] in
-            let work = Task.detached(priority: .userInitiated) { () -> (FileSearchResults?, String?)? in
-                guard !Task.isCancelled else { return nil }
-                engine.searchFiles(session: session, queryId: generation, query: text, options: options)
-                guard !Task.isCancelled else { return nil }
-                return (refreshingIndex ? nil : engine.getFileSearchResults(session: session, queryId: generation, offset: 0, limit: limit),
-                        engine.getSpotlightQuery(session: session, queryId: generation))
-            }
-            let result = await withTaskCancellationHandler(operation: { await work.value }, onCancel: { work.cancel() })
-            guard let self, !Task.isCancelled, self.session == session, self.queryID == generation, let (results, expression) = result else { return }
-            // Keep selection pending until both asynchronous recall sources have been consumed.
-            self.pendingSources = expression == nil ? 1 : 2
-            if let results {
-                self.applyResults(results)
-                if self.loadedLimit != limit { self.readResults() }
-            }
-            self.indexTask = Task { [weak self] in
-                _ = await Task.detached(priority: .userInitiated) {
-                    engine.searchIndex(session: session, queryId: generation)
-                }.value
-                guard let self, !Task.isCancelled, self.session == session, self.queryID == generation else { return }
-                if refreshingIndex { self.finishSource() }
-                else { self.readResults(finishesSource: true) }
-            }
-            guard let expression else { return }
-            self.spotlight.search(expression: expression) { [weak self] result in
-                guard let self, self.session == session, self.queryID == generation else { return }
-                switch result {
-                case .success(let candidates): self.readResults(candidates: candidates)
-                case .failure(let error):
-                    self.finishSource(); self.errorMessage = L10n.text("无法查询文件：%1$@", String(describing: error.localizedDescription))
-                }
-            }
-        }
+        request = SearchRequest(engine: engine, session: session, queryID: generation, limit: limit,
+                                refreshingIndex: refreshingIndex, includeFileSources: true, start: {
+            engine.searchFiles(session: session, queryId: generation, query: text, options: options)
+            return nil
+        }, read: { limit in
+            engine.getFileSearchResults(session: session, queryId: generation, offset: 0, limit: limit)
+        }, update: { [weak self] result, final in
+            self?.applyResults(result, final: final)
+        }, onError: { [weak self] in self?.errorMessage = $0 })
     }
 
-    private func readResults(candidates: [Candidate]? = nil, finishesSource: Bool = false, final: Bool = false) {
-        guard !stopped, let session else { return }
-        let engine = engine, generation = queryID, limit = loadedLimit
-        readSequence += 1
-        let sequence = readSequence
-        let readRows = final || !isRefreshingIndex
-        resultTask = Task { [weak self] in
-            let work = Task.detached(priority: .userInitiated) { () -> FileSearchResults? in
-                guard !Task.isCancelled else { return nil }
-                if let candidates { engine.ingestCandidates(session: session, queryId: generation, items: candidates) }
-                guard readRows, !Task.isCancelled else { return nil }
-                return engine.getFileSearchResults(session: session, queryId: generation, offset: 0, limit: limit)
-            }
-            let result = await withTaskCancellationHandler(operation: { await work.value }, onCancel: { work.cancel() })
-            guard let self, !Task.isCancelled, self.session == session, self.queryID == generation else { return }
-            if candidates != nil || finishesSource {
-                self.finishSource()
-                if self.pendingSources == 0 { return }
-            }
-            guard let result else { return }
-            guard self.loadedLimit == limit else {
-                self.readResults(final: final)
-                return
-            }
-            if sequence < self.appliedReadSequence {
-                if final {
-                    self.applyResults(FileSearchResults(queryId: generation, rows: self.rows, total: self.total), final: true)
-                }
-                return
-            }
-            self.appliedReadSequence = sequence
-            self.applyResults(result, final: final)
-        }
-    }
-    private func finishSource() {
-        pendingSources -= 1
-        if pendingSources == 0 { readResults(final: true) }
-    }
-    private func applyResults(_ result: FileSearchResults, final: Bool = false) {
+    private func applyResults(_ result: FileSearchResults, final: Bool) {
         guard result.queryId == queryID else { return }
         resultsQueryID = queryID
         rows = result.rows; total = result.total
@@ -269,7 +201,7 @@ final class LauncherFileResultsModel: ObservableObject {
     func loadMore() {
         guard !isFeatureMode, resultsQueryID == queryID, hasMore, loadedLimit <= UInt32.max - 200 else { return }
         loadedLimit += 200
-        if !isRefreshingIndex { readResults() }
+        request?.loadMore(limit: loadedLimit)
     }
     func select(_ index: Int) {
         select(rows.indices.contains(index) ? IndexSet(integer: index) : IndexSet(), primary: index)
@@ -296,7 +228,7 @@ final class LauncherFileResultsModel: ObservableObject {
     func stop() {
         searchSession?.cancel(); featureSubscription?.cancel()
         stopped = true
-        spotlight.cancel(); requestTask?.cancel(); resultTask?.cancel(); indexTask?.cancel(); preview.clear(); subscriptions.removeAll()
+        request?.cancel(); request = nil; preview.clear(); subscriptions.removeAll()
         if let session { let engine = engine; Task.detached { engine.releaseSession(session: session) } }
         session = nil
     }
@@ -364,7 +296,7 @@ final class LauncherFileResultsModel: ObservableObject {
     func resultDecoration(for item: SearchItem) -> SearchResultDecoration? { searchSession?.decoration(for: item) }
 
     func openSettings(page: SettingsPage? = nil) { executor.openSettings(page: page) }
-    func availableActions(for targets: [SearchItem]? = nil) -> [CommandDefinition] { executor.availableActions(for: targets ?? selectedItems) }
+    func availableActions(for targets: [SearchItem]? = nil) -> [CommandDefinition] { executor.availableActions(for: targets ?? selectedItems, contextProvider: nil) }
 
     func open(_ index: Int) {
         guard selectedIDs.count == 1, resultsQueryID == queryID, rows.indices.contains(index) else { return }
@@ -375,32 +307,20 @@ final class LauncherFileResultsModel: ObservableObject {
         Task { [weak self] in
             guard let self else { return }
             do {
-                try await self.executor.execute(item: item, context: ExecutionContext())
-                do {
-                    let engine = self.engine
-                    try await Task.detached {
-                        try engine.recordExecution(key: item.historyKey, usedQuery: usedQuery, parameters: item.parameters)
-                        try engine.recordOpenedPath(item)
-                    }.value
-                }
-                catch { self.errorMessage = L10n.text("已打开，但未能保存使用记录：%1$@", String(describing: error.localizedDescription)) }
+                try await self.executor.executeSelection(item, query: usedQuery, engine: self.engine)
             } catch { self.errorMessage = error.localizedDescription }
         }
     }
     func executeAction(_ action: CommandDefinition, targets: [SearchItem]? = nil) {
         let items = targets ?? selectedItems
         guard resultsQueryID == queryID, !items.isEmpty,
-              executor.availableActions(for: items).contains(where: { $0.id == action.id }) else { return }
+              availableActions(for: items).contains(where: { $0.id == action.id }) else { return }
         let usedQuery = query
         Task { [weak self] in
             guard let self else { return }
             do {
-                try await self.executor.executeAction(action, for: items, context: ExecutionContext())
-                let engine = self.engine
-                // Bulk copies do not teach the ranking; only a single chosen item does.
-                if items.count == 1, let item = items.first {
-                    try await Task.detached { try engine.recordExecution(key: item.historyKey, usedQuery: usedQuery, parameters: item.parameters) }.value
-                }
+                try await self.executor.executeAction(action, for: items, contextProvider: nil,
+                                                      engine: self.engine, query: usedQuery)
                 if action.builtin == "cut" { self.errorMessage = L10n.movePrepared }
             } catch { self.errorMessage = error.localizedDescription }
         }

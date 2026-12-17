@@ -2,13 +2,41 @@ import AppKit
 import Darwin
 import LightpathCore
 
-extension SearchEngine {
-    // Only successful opens call this; copying and other actions must not become visits.
-    func recordOpenedPath(_ item: SearchItem) throws {
-        guard [.file, .folder, .filterFolder].contains(item.kind) else { return }
-        try recordPathVisit(path: item.target, isFolder: item.kind != .file, sourceApp: "LessFinder")
+private extension SearchEngine {
+    enum Selection { case open, navigate, action }
+
+    func recordSelection(_ item: SearchItem, query: String, operation: Selection) async throws {
+        do {
+            try await Task.detached(priority: .userInitiated) {
+                try self.recordExecution(key: item.historyKey, usedQuery: query, parameters: item.parameters)
+                // Finder and system dialogs record visits from their actual window locations.
+                if operation == .open, [.file, .folder, .filterFolder].contains(item.kind) {
+                    try self.recordPathVisit(path: item.target, isFolder: item.kind != .file, sourceApp: "LessFinder")
+                }
+            }.value
+        } catch {
+            let message = operation == .action
+                ? L10n.text("动作已完成，但未能保存搜索历史：%1$@", String(describing: error.localizedDescription))
+                : L10n.text("已打开，但未能保存使用记录：%1$@", String(describing: error.localizedDescription))
+            throw ItemExecutionError(message: message)
+        }
     }
 }
+
+extension CommandDefinition {
+    private var templates: [String] { [programPath, workingDirectory].compactMap { $0 } + arguments }
+
+    var needsQuery: Bool {
+        ["mkdir", "touch"].contains(builtin ?? "") || templates.contains { $0.contains("{query}") }
+    }
+
+    fileprivate var needsWindow: Bool {
+        if let builtin { return ["term", "..", "mkdir", "touch"].contains(builtin) }
+        return templates.contains { $0.contains("{current_folder}") || $0.contains("{selected_file}") }
+    }
+}
+
+typealias WindowContextProvider = @MainActor () async -> ExecutionContext
 
 struct ExecutionContext: Sendable {
     var currentFolder: String? = nil
@@ -36,7 +64,19 @@ final class ItemExecutor {
 
     func openSettings(page: SettingsPage? = nil) { onOpenSettings(page) }
 
-    func execute(item: SearchItem, context: ExecutionContext) async throws {
+    func executeSelection(_ item: SearchItem, query: String, engine: SearchEngine?,
+                          contextProvider: WindowContextProvider? = nil,
+                          navigate: ((SearchItem) async throws -> Void)? = nil) async throws {
+        if let navigate, [.file, .folder, .filterFolder].contains(item.kind) {
+            try await navigate(item)
+            try await engine?.recordSelection(item, query: query, operation: .navigate)
+        } else {
+            try await execute(item: item, contextProvider: contextProvider)
+            try await engine?.recordSelection(item, query: query, operation: .open)
+        }
+    }
+
+    func execute(item: SearchItem, contextProvider: WindowContextProvider? = nil) async throws {
         switch item.kind {
         case .application:
             let url = try absoluteFileURL(item.target)
@@ -67,6 +107,10 @@ final class ItemExecutor {
         case .url:
             try openWebURL(item.target)
         case .command:
+            let configured = configuration.value.commands.first { $0.id == item.id && $0.enabled }
+            var context = ExecutionContext()
+            if configured?.needsWindow == true, let contextProvider { context = await contextProvider() }
+            // Resolving the external window can suspend while commands are edited or disabled.
             guard let command = configuration.value.commands.first(where: { $0.id == item.id && $0.enabled }) else {
                 throw ItemExecutionError(message: L10n.text("此命令已从配置中删除或停用"))
             }
@@ -80,25 +124,28 @@ final class ItemExecutor {
         }
     }
 
-    func availableActions(for item: SearchItem) -> [CommandDefinition] {
-        guard [.application, .file, .folder, .filterFolder].contains(item.kind), item.target.hasPrefix("/") else { return [] }
-        return configuration.value.actions.filter(\.enabled)
-    }
-
-    func availableActions(for items: [SearchItem]) -> [CommandDefinition] {
-        guard let first = items.first else { return [] }
-        return availableActions(for: first).filter { action in
-            (items.count == 1 || ["copy", "copyPath"].contains(action.builtin ?? "")) &&
-                items.allSatisfy { availableActions(for: $0).contains(where: { $0.id == action.id }) }
+    func availableActions(for items: [SearchItem], contextProvider: WindowContextProvider?) -> [CommandDefinition] {
+        guard !items.isEmpty, items.allSatisfy(\.isPathItem) else { return [] }
+        return configuration.value.actions.filter { action in
+            action.enabled && (items.count == 1 || ["copy", "copyPath"].contains(action.builtin ?? ""))
+                && (contextProvider != nil || !action.needsWindow)
         }
     }
 
-    func executeAction(_ action: CommandDefinition, for items: [SearchItem], context: ExecutionContext) async throws {
-        guard let first = items.first, let current = availableActions(for: items).first(where: { $0.id == action.id }) else {
+    func executeAction(_ action: CommandDefinition, for items: [SearchItem], contextProvider: WindowContextProvider?,
+                       engine: SearchEngine, query: String) async throws {
+        let context = action.needsWindow ? await contextProvider?() : nil
+        guard let first = items.first,
+              let current = availableActions(for: items, contextProvider: contextProvider).first(where: { $0.id == action.id }) else {
             throw ItemExecutionError(message: L10n.text("此动作不适用于当前选择"))
         }
-        if items.count == 1 { try await executeAction(current, for: first, context: context); return }
-        try copyItems(items, pathsOnly: current.builtin == "copyPath", to: .general)
+        if items.count > 1 {
+            // Bulk copies do not teach the ranking.
+            try copyItems(items, pathsOnly: current.builtin == "copyPath", to: .general)
+            return
+        }
+        try await executeAction(current, for: first, context: context ?? ExecutionContext())
+        try await engine.recordSelection(first, query: query, operation: .action)
     }
 
     func copyItems(_ items: [SearchItem], pathsOnly: Bool, to pasteboard: NSPasteboard) throws {
@@ -111,10 +158,7 @@ final class ItemExecutor {
         guard written else { throw ItemExecutionError(message: L10n.text("无法写入剪贴板")) }
     }
 
-    func executeAction(_ action: CommandDefinition, for item: SearchItem, context: ExecutionContext) async throws {
-        guard let current = availableActions(for: item).first(where: { $0.id == action.id }) else {
-            throw ItemExecutionError(message: L10n.text("此动作已删除、停用或不适用于当前条目"))
-        }
+    private func executeAction(_ current: CommandDefinition, for item: SearchItem, context: ExecutionContext) async throws {
         let url = try existingItemURL(item)
         guard let builtin = current.builtin else {
             try await executeCustom(current, parameters: item.parameters ?? "", context: context, actionPath: url.path)
