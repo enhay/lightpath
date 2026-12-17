@@ -4,9 +4,26 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 INSTALL=true
 case "${1:-}" in
-    "") ;;
-    --build-only) INSTALL=false ;;
-    *) echo "用法：$0 [--build-only]" >&2; exit 1 ;;
+    "")
+        DESTINATION="$HOME/Applications"
+        if [[ -d /Applications/LessFinder.app ]]; then
+            if [[ -d "$DESTINATION/LessFinder.app" ]]; then
+                echo "发现两份轻径，请先选定保留的版本：/Applications/LessFinder.app 和 $DESTINATION/LessFinder.app" >&2
+                exit 1
+            fi
+            DESTINATION=/Applications
+        fi
+        ;;
+    --build-only)
+        INSTALL=false
+        DESTINATION="${2:-$ROOT/build/.staging.noindex}"
+        [[ "$DESTINATION" == /* ]] || DESTINATION="$PWD/$DESTINATION"
+        if [[ -n "${2:-}" && -e "$DESTINATION/LessFinder.app" ]]; then
+            echo "指定输出目录已包含 LessFinder.app：$DESTINATION" >&2
+            exit 1
+        fi
+        ;;
+    *) echo "用法：$0 [--build-only [输出目录]]" >&2; exit 1 ;;
 esac
 TARGET="aarch64-apple-darwin"
 export MACOSX_DEPLOYMENT_TARGET=26.0
@@ -46,10 +63,13 @@ cd "$ROOT/app"
 swift build -c release --arch arm64 \
     -Xswiftc -Xclang-linker -Xswiftc -isysroot -Xswiftc -Xclang-linker -Xswiftc "$(xcrun --show-sdk-path)"
 BIN_DIR="$(swift build -c release --arch arm64 --show-bin-path)"
-# Keep intermediate app bundles out of Spotlight.
-APP="$ROOT/build/.staging.noindex/LessFinder.app"
+mkdir -p "$DESTINATION"
+TARGET_APP="$DESTINATION/LessFinder.app"
+# Assemble on the destination volume so the signed bundle can replace the old one atomically.
+STAGING="$(mktemp -d "$DESTINATION/.LessFinder.XXXXXX")"
+trap 'rm -rf "$STAGING"' EXIT
+APP="$STAGING/LessFinder.app"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-rm -rf "$APP/Contents/Resources/Lightpath_Lightpath.bundle" "$APP/Contents/Resources/Lightpath_LightpathAI.bundle"
 cp "$BIN_DIR/LessFinder" "$APP/Contents/MacOS/LessFinder"
 ditto "$BIN_DIR/Lightpath_LightpathKit.bundle" "$APP/Contents/Resources/Lightpath_LightpathKit.bundle"
 if [[ -f "$ROOT/app/Sources/LightpathAI/Orchestration/AISearchSession.swift" ]]; then
@@ -63,7 +83,6 @@ cp "$ROOT/LICENSE" "$APP/Contents/Resources/LICENSE.txt"
 cp "$ROOT/app/Resources/ThirdPartyNotices.txt" "$APP/Contents/Resources/ThirdPartyNotices.txt"
 # Compiles the Icon Composer document into Assets.car (Liquid Glass) plus a fallback Lightpath.icns.
 # actool exits 0 even when it produces nothing, so the output is checked explicitly.
-rm -f "$APP/Contents/Resources/Assets.car" "$APP/Contents/Resources/Lightpath.icns"
 xcrun actool "$ROOT/app/Resources/Lightpath.icon" --compile "$APP/Contents/Resources" \
     --platform macosx --minimum-deployment-target 26.0 --app-icon Lightpath \
     --output-partial-info-plist "$ROOT/build/icon-info.plist" >/dev/null
@@ -99,46 +118,27 @@ else
 fi
 codesign --verify --strict --verbose=2 "$APP"
 
-if [[ "$INSTALL" == false ]]; then
-    echo "构建完成：$APP"
-    exit 0
-fi
-if pgrep -x LessFinder >/dev/null || pgrep -x Lightpath >/dev/null; then
-    echo "请先从菜单栏退出轻径（LessFinder 或旧版 Lightpath），再运行安装。构建结果：$APP" >&2
+if [[ "$INSTALL" == true ]] && { pgrep -x LessFinder >/dev/null || pgrep -x Lightpath >/dev/null; }; then
+    echo "请先从菜单栏退出轻径（LessFinder 或旧版 Lightpath），再运行安装。" >&2
     exit 1
 fi
-INSTALL_DIR="$HOME/Applications"
-if [[ -d /Applications/LessFinder.app ]]; then
-    if [[ -d "$INSTALL_DIR/LessFinder.app" ]]; then
-        echo "发现两份轻径，请先选定保留的版本：/Applications/LessFinder.app 和 $INSTALL_DIR/LessFinder.app" >&2
-        exit 1
-    fi
-    INSTALL_DIR=/Applications
-fi
-INSTALL_PATH="$INSTALL_DIR/LessFinder.app"
-mkdir -p "$INSTALL_DIR"
-# Swap the whole bundle so a failed copy leaves the installed app intact and
-# switching editions never mixes resources or notarization tickets.
-STAGING="$(mktemp -d "$INSTALL_DIR/.LessFinder.XXXXXX")"
-trap 'rm -rf "$STAGING"' EXIT
-NEXT="$STAGING/LessFinder.app"
-ditto "$APP" "$NEXT"
-codesign --verify --strict --verbose=2 "$NEXT"
-if [[ -e "$INSTALL_PATH" ]]; then
-    if [[ "$(plutil -extract CFBundleIdentifier raw "$INSTALL_PATH/Contents/Info.plist")" != dev.zhaohua.lightpath ]]; then
-        echo "安装位置已被其他应用占用：$INSTALL_PATH" >&2
+if [[ -e "$TARGET_APP" ]]; then
+    if [[ "$(plutil -extract CFBundleIdentifier raw "$TARGET_APP/Contents/Info.plist")" != dev.zhaohua.lightpath ]]; then
+        echo "安装位置已被其他应用占用：$TARGET_APP" >&2
         exit 1
     fi
     xcrun swift -e 'import Darwin
         if renamex_np(CommandLine.arguments[1], CommandLine.arguments[2], UInt32(RENAME_SWAP)) != 0 {
             perror("renamex_np")
             exit(1)
-        }' "$NEXT" "$INSTALL_PATH"
+        }' "$APP" "$TARGET_APP"
 else
-    mv "$NEXT" "$INSTALL_PATH"
+    mv "$APP" "$TARGET_APP"
 fi
-# ditto keeps the bundle's old mtime, so LaunchServices would keep serving a cached (possibly blank) icon.
-touch "$INSTALL_PATH"
-/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$INSTALL_PATH"
-echo "已安装：$INSTALL_PATH"
-echo "启动：open \"$INSTALL_PATH\""
+if [[ "$INSTALL" == false ]]; then
+    echo "构建完成：$TARGET_APP"
+    exit 0
+fi
+/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$TARGET_APP"
+echo "已安装：$TARGET_APP"
+echo "启动：open \"$TARGET_APP\""
