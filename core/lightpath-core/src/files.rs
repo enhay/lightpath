@@ -9,8 +9,8 @@ use unicode_normalization::UnicodeNormalization;
 
 const HIGH_PRIORITY_BOOST: i32 = 10000;
 const LOW_PRIORITY_PENALTY: i32 = 10000;
-pub(crate) const RECENT_USE_DAYS: i64 = 30;
-pub(crate) const RECENT_USE_DAILY_BOOST: i32 = 20;
+const RECENT_USE_DAYS: i64 = 30;
+const RECENT_USE_DAILY_BOOST: i32 = 20;
 const PATH_DEPTH_PENALTY: i32 = 20;
 
 pub(crate) fn normalize_path(path: &str) -> Option<String> {
@@ -552,43 +552,31 @@ impl FileConfig {
         true
     }
 
-    pub fn matched(&self, candidate: &Candidate, query: &ParsedQuery, now: i64, hide_low: bool) -> Option<FileMatch> {
-        self.matched_source(candidate, query, now, hide_low, None)
+    pub fn matched(&self, candidate: &Candidate, matcher: &IndexedNameMatcher, now: i64, hide_low: bool,
+        previously_selected: bool, indexed: Option<&IndexedMatch>) -> Option<(FileOrder, Match)> {
+        let order = self.file_order(candidate, matcher.query, now, hide_low, indexed.is_some_and(|m| m.hidden))?;
+        if let Some(indexed) = indexed { return Some((order, indexed.filename.clone())); }
+        if !previously_selected && candidate.use_count == 0 && candidate.last_used_at.is_none() && !matcher.contiguous(&candidate.name) {
+            return None;
+        }
+        Some((order, matcher.matched(&candidate.name)?))
     }
 
-    pub fn matched_indexed(&self, candidate: &Candidate, query: &ParsedQuery, now: i64, hide_low: bool, indexed: &IndexedMatch) -> Option<FileMatch> {
-        self.matched_source(candidate, query, now, hide_low, Some(indexed))
-    }
-
-    fn matched_source(&self, candidate: &Candidate, query: &ParsedQuery, now: i64, hide_low: bool, indexed: Option<&IndexedMatch>) -> Option<FileMatch> {
-        let priority = self.priority_with_hidden(candidate, indexed.is_some_and(|matched| matched.hidden));
+    pub fn file_order(&self, candidate: &Candidate, query: &ParsedQuery, now: i64, hide_low: bool, hidden: bool) -> Option<FileOrder> {
+        let priority = self.priority_with_hidden(candidate, hidden);
         if matches!(priority, PriorityLevel::Ignore | PriorityLevel::NoIndex) || (hide_low && priority == PriorityLevel::Low) { return None; }
         if !self.matches_constraints(candidate, query, now) { return None; }
-        if indexed.is_none() && candidate.use_count == 0 && candidate.last_used_at.is_none() {
-            let mut filename_query = query.filename_words.join(" ");
-            if !query.allow_final_pinyin_prefix { filename_query.push(' '); }
-            if !keyword_matches(&candidate.name, &filename_query) { return None; }
-        }
-        let (match_score, positions) = if let Some(indexed) = indexed {
-            (indexed.filename.score, indexed.filename.positions.clone())
-        } else {
-            let mut score = 0i32;
-            let mut positions = Vec::new();
-            for term in &query.filename_words {
-                let matched = fuzzy_match(&candidate.name, term)?;
-                score = score.saturating_add(matched.score);
-                positions.extend(matched.positions);
-            }
-            positions.sort_unstable(); positions.dedup();
-            (score.max(1), positions)
-        };
-        let usage = candidate.last_used_at.map(|time| {
-            let days = now.saturating_sub(time).max(0) / 86400;
-            (RECENT_USE_DAYS - days).max(0) as i32 * RECENT_USE_DAILY_BOOST
-        }).unwrap_or(0);
-        let priority_score = match priority { PriorityLevel::High => HIGH_PRIORITY_BOOST, PriorityLevel::Low => -LOW_PRIORITY_PENALTY, _ => 0 };
-        let engine_score = match_score.saturating_add(priority_score).saturating_add(usage).saturating_sub(candidate.path.matches('/').count().saturating_sub(1) as i32 * PATH_DEPTH_PENALTY);
-        Some(FileMatch { match_score, engine_score, positions, low: priority == PriorityLevel::Low })
+        let proximity = query.filters.iter().filter_map(|key|
+            self.filters.iter().find(|filter| filter.keyword.eq_ignore_ascii_case(key)))
+            .flat_map(|filter| &filter.search_in_folders)
+            .filter(|root| within(&candidate.path, root))
+            .map(|root| {
+                let relative = candidate.path[root.len()..].trim_start_matches('/');
+                10 - relative.bytes().filter(|&b| b == b'/').take(9).count() as u8
+            }).max().unwrap_or(0);
+        Some(FileOrder { direct: proximity == 10, priority: match priority {
+            PriorityLevel::Low => -1, PriorityLevel::High => 1, _ => 0,
+        }, proximity })
     }
 }
 
@@ -598,11 +586,11 @@ pub(crate) struct IndexedMatch {
     pub hidden: bool,
 }
 
-pub(crate) struct IndexedNameMatcher { terms: Vec<PreparedFuzzy> }
+pub(crate) struct IndexedNameMatcher<'a> { query: &'a ParsedQuery, terms: Vec<PreparedFuzzy> }
 
-impl IndexedNameMatcher {
-    pub fn new(query: &ParsedQuery) -> Self {
-        Self { terms: query.filename_words.iter().enumerate().map(|(index, word)| {
+impl<'a> IndexedNameMatcher<'a> {
+    pub fn new(query: &'a ParsedQuery) -> Self {
+        Self { query, terms: query.filename_words.iter().enumerate().map(|(index, word)| {
             PreparedFuzzy::new(word, query.allow_final_pinyin_prefix && index + 1 == query.filename_words.len())
         }).collect() }
     }
@@ -624,11 +612,27 @@ impl IndexedNameMatcher {
     }
 }
 
-pub(crate) struct FileMatch {
-    pub match_score: i32,
-    pub engine_score: i32,
-    pub positions: Vec<u32>,
-    pub low: bool,
+// A direct child of a scoped folder wins first. Among descendants the configured
+// priority precedes relative depth. Unscoped searches have no absolute depth penalty.
+#[derive(Clone, Copy, Default, Eq, PartialEq, Ord, PartialOrd)]
+pub(crate) struct FileOrder {
+    direct: bool,
+    pub priority: i8,
+    proximity: u8,
+}
+
+// Structured AI searches combine semantic evidence with local activity. Ordinary
+// file searches compare these signals separately and never add days to name scores.
+pub(crate) fn structured_score(candidate: &Candidate, priority: i8, score: i32, opened: Option<u64>, now: i64) -> i32 {
+    let usage = |time: i64| {
+        let days = now.saturating_sub(time).max(0) / 86400;
+        (RECENT_USE_DAYS - days).max(0) as i32 * RECENT_USE_DAILY_BOOST
+    };
+    let priority_score = match priority { 1 => HIGH_PRIORITY_BOOST, -1 => -LOW_PRIORITY_PENALTY, _ => 0 };
+    score.saturating_add(priority_score)
+        .saturating_add(candidate.last_used_at.map(usage).unwrap_or(0))
+        .saturating_sub(candidate.path.matches('/').count().saturating_sub(1) as i32 * PATH_DEPTH_PENALTY)
+        .saturating_add(opened.map(|time| usage((time / 1_000_000_000) as i64)).unwrap_or(0))
 }
 
 pub(crate) fn file_item(candidate: &Candidate, positions: Vec<u32>) -> SearchItem {
@@ -673,10 +677,11 @@ mod tests {
                 extensions: vec!["md".into()], search_in_folders: vec!["/Users/test/proj".into()], extra_query: "final".into(), modified_within_days: Some(1) }],
         }).unwrap();
         let query = config.prepare("doc: proj/src 报告");
-        let accepted = config.matched(&candidate("/Users/test/proj/src/final-报告.md", "final-报告.md"), &query, 1000, false);
-        assert_eq!(accepted.map(|matched| matched.positions), Some(vec![0, 1, 2, 3, 4, 6, 7]));
-        assert!(config.matched(&candidate("/Users/test/src/proj/final-报告.md", "final-报告.md"), &query, 1000, false).is_none());
-        assert!(config.matched(&candidate("/Users/test/proj/src/final-报告.png", "final-报告.png"), &query, 1000, false).is_none());
+        let matcher = IndexedNameMatcher::new(&query);
+        let accepted = config.matched(&candidate("/Users/test/proj/src/final-报告.md", "final-报告.md"), &matcher, 1000, false, false, None);
+        assert_eq!(accepted.map(|(_, matched)| matched.positions), Some(vec![0, 1, 2, 3, 4, 6, 7]));
+        assert!(config.matched(&candidate("/Users/test/src/proj/final-报告.md", "final-报告.md"), &matcher, 1000, false, false, None).is_none());
+        assert!(config.matched(&candidate("/Users/test/proj/src/final-报告.png", "final-报告.png"), &matcher, 1000, false, false, None).is_none());
     }
 
     #[test]

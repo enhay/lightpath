@@ -623,13 +623,16 @@ impl FolderIndex {
                 if !sidebar.is_empty() && !sidebar.iter().any(|q| files.matches_filter(&candidate, q, now)) { continue; }
                 if criteria.is_some_and(|criteria| !criteria.accepts_base(&candidate)) { continue; }
                 let hide_low = hide_low && !criteria.is_some_and(|criteria| files.explicitly_includes_uncommon(&candidate, criteria));
-                let Some(file_match) = files.matched_indexed(&candidate, query, now, hide_low, &matched) else { continue; };
+                let Some(order) = files.file_order(&candidate, query, now, hide_low, matched.hidden) else { continue; };
                 if let Some(criteria) = criteria {
                     crate::file_metadata::enrich(&mut candidate, criteria);
                     if !criteria.accepts(&candidate, None) { continue; }
                 }
                 if history.contains(&candidate.path) { kept.push((candidate, matched)); }
-                else { ranked.push((candidate, matched, (!file_match.low, file_match.match_score, file_match.engine_score))); }
+                else {
+                    let rank = (order, matched.filename.score, candidate.modified_at);
+                    ranked.push((candidate, matched, rank));
+                }
             }
             Some((kept, ranked))
         }).collect();

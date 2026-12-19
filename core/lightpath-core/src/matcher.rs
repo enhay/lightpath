@@ -168,6 +168,8 @@ fn initials(target: &[char], query: &[char], base: i32, alignment: Option<&[Opti
 fn scored_words(target: &[char], query: &[char], base: i32, alignment: Option<&[Option<Consumption>]>) -> Option<Match> {
     let mut best = vec![None; query.len() + 1];
     best[0] = Some(Match { score: base, positions: Vec::new() });
+    // Word penalties use the UTF-8 offset, while highlights index the original characters.
+    let mut word_offset = 0;
     let mut start = 0;
     while start < target.len() {
         let before = best.clone();
@@ -180,36 +182,37 @@ fn scored_words(target: &[char], query: &[char], base: i32, alignment: Option<&[
                     }
                 }
             }
+            word_offset += target[start].len_utf8();
             start += 1;
             continue;
         }
         let end = (start + 1..target.len()).find(|index| separator(target[*index]) || starts_word(target, *index)).unwrap_or(target.len());
         for beginning_query in (0..query.len()).rev() {
             if before[beginning_query].is_none() { continue; }
-            let mut routes = vec![(start, beginning_query)];
-            while let Some((position, consumed)) = routes.pop() {
+            let mut routes = vec![(start, beginning_query, word_offset, false)];
+            while let Some((position, consumed, offset, skipped)) = routes.pop() {
                 if position == end || consumed == query.len() { continue; }
+                let next_offset = offset + target[position].len_utf8();
                 let matches = matches_at(target, position, query, consumed, alignment);
                 if matches.is_empty() {
-                    if position > start { routes.push((position + 1, consumed)); }
+                    if position > start { routes.push((position + 1, consumed, next_offset, true)); }
                     continue;
                 }
                 for matched in matches {
                     let source = if position == start { &before[consumed] } else { &best[consumed] };
                     let Some(source) = source else { continue; };
-                    let transition_penalty = if position == start { 100 }
-                        else if position - start == consumed - beginning_query { 0 }
-                        else { 400 };
+                    let transition_penalty = if position == start { 100 } else if skipped { 400 } else { 0 };
                     let mut positions = source.positions.clone();
                     positions.push(position as u32);
-                    let next = Match { score: source.score - 2 * position as i32 - transition_penalty - matched.penalty, positions };
+                    let next = Match { score: source.score - 2 * offset as i32 - transition_penalty - matched.penalty, positions };
                     for progress in consumed + 1..=consumed + matched.length {
                         update(&mut best[progress], next.clone());
                     }
-                    routes.push((position + 1, consumed + matched.length));
+                    routes.push((position + 1, consumed + matched.length, next_offset, skipped));
                 }
             }
         }
+        word_offset += target[start..end].iter().map(|c| c.len_utf8()).sum::<usize>();
         start = end;
     }
     best.pop().flatten()
@@ -327,6 +330,14 @@ mod tests {
         let matched = fuzzy_match("abAbxy", "abxy").unwrap();
         assert_eq!(matched.score, 3820);
         assert_eq!(matched.positions, vec![0, 1, 4, 5]);
+    }
+
+    // UTF-8 byte offsets affect the word score, but the UI highlights character positions.
+    #[test]
+    fn multibyte_word_score_preserves_character_highlights() {
+        let matched = fuzzy_match("中-ab", "ab").unwrap();
+        assert_eq!(matched.score, 2000 - 40 - 100 - 2 * (4 + 5));
+        assert_eq!(matched.positions, vec![2, 3]);
     }
 
     // A future pinyin-table optimization must retain original-character highlight offsets.
