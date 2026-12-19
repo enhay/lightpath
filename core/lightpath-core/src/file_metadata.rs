@@ -1,15 +1,17 @@
 use crate::{Candidate, FileSearchCriteria};
 use std::time::UNIX_EPOCH;
 
-/// Index snapshots deliberately keep their compact format. Read extra attributes only for a
-/// structured query that uses them, after its name, location and priority checks have passed.
+/// Read attributes missing from the index only after the name, location and priority checks.
 pub(crate) fn enrich(candidate: &mut Candidate, criteria: &FileSearchCriteria) {
     if !criteria.needs_metadata() { return; }
-    if let Ok(metadata) = std::fs::metadata(&candidate.path) {
-        if criteria.needs_created() {
-            candidate.created_at = metadata.created().ok().and_then(|time| time.duration_since(UNIX_EPOCH).ok()).map(|time| time.as_secs() as i64);
+    let missing_size = criteria.needs_size() && !candidate.is_folder && candidate.size_bytes.is_none();
+    if criteria.needs_created() || missing_size {
+        if let Ok(metadata) = std::fs::metadata(&candidate.path) {
+            if criteria.needs_created() {
+                candidate.created_at = metadata.created().ok().and_then(|time| time.duration_since(UNIX_EPOCH).ok()).map(|time| time.as_secs() as i64);
+            }
+            if missing_size { candidate.size_bytes = Some(metadata.len()); }
         }
-        if criteria.needs_size() && !candidate.is_folder { candidate.size_bytes = Some(metadata.len()); }
     }
     #[cfg(target_os = "macos")]
     platform::enrich(candidate, criteria);

@@ -8,13 +8,14 @@ final class LauncherModel: ObservableObject {
     @Published private(set) var items: [SearchItem] = []
     @Published var selectedIndex = 0 {
         didSet {
-            if actionTarget == nil, let searchSession, let selectedItem {
+            if actionTarget == nil, let searchSession, let selectedItem, selectedItem.id != featureState?.selectedID || selectedIndex != oldValue {
                 searchSession.select(ids: [selectedItem.id], primary: selectedItem.id)
             }
         }
     }
     @Published private(set) var searchSession: (any FeatureSearchSession)?
     private(set) var featureState: FeatureSearchState?
+    private var featureLimit = 200
     private var featureSubscription: AnyCancellable?
     var isFeatureMode: Bool { searchSession != nil }
     var isFeatureSubmode: Bool { actionTarget == nil && featureState?.isSubmodeActive == true }
@@ -237,6 +238,13 @@ final class LauncherModel: ObservableObject {
     func setVisibleIndices(_ indices: [Int]) {
         let valid = indices.filter { items.indices.contains($0) }.sorted()
         if visibleIndices != valid { visibleIndices = valid }
+        if valid.last == items.indices.last, !valid.isEmpty { loadNextFeaturePage() }
+    }
+
+    private func loadNextFeaturePage() {
+        guard actionTarget == nil, let state = featureState, items.count < state.rows.count else { return }
+        featureLimit = min(items.count + 200, state.rows.count)
+        items.append(contentsOf: state.rows[items.count..<featureLimit].map(\.item))
     }
 
     func hotkeyHint(at index: Int) -> String {
@@ -248,6 +256,7 @@ final class LauncherModel: ObservableObject {
     func moveSelection(_ delta: Int) {
         guard !items.isEmpty else { return }
         if searchContext == .dialog { movedDialogSelection = true }
+        if selectedIndex + delta >= items.count { loadNextFeaturePage() }
         selectedIndex = min(max(selectedIndex + delta, 0), items.count - 1)
     }
 
@@ -423,8 +432,12 @@ final class LauncherModel: ObservableObject {
         let state = searchSession.state
         featureState = state
         if !isComposing, query != state.draft { query = state.draft }
-        items = state.rows.map(\.item)
-        selectedIndex = items.firstIndex { $0.id == state.selectedID } ?? 0
+        let selection = state.rows.firstIndex { $0.item.id == state.selectedID } ?? 0
+        if state.rows.isEmpty { featureLimit = 200 }
+        featureLimit = max(featureLimit, selection + 1)
+        let page = state.rows.prefix(featureLimit).map(\.item)
+        if items != page { items = page }
+        if selectedIndex != selection { selectedIndex = selection }
         previewEnabled = state.previewEnabled
         isSearching = state.isSearching
         objectWillChange.send()
@@ -447,7 +460,7 @@ final class LauncherModel: ObservableObject {
 
     func detachSearchForTransfer() {
         featureSubscription?.cancel(); featureSubscription = nil
-        searchSession = nil; featureState = nil
+        searchSession = nil; featureState = nil; featureLimit = 200
     }
     private func exitSearchFeature() {
         searchSession?.cancel(); detachSearchForTransfer()

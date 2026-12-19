@@ -248,6 +248,16 @@ pub(crate) struct PreparedFuzzy {
 impl PreparedFuzzy {
     pub fn new(query: &str, allow_prefix: bool) -> Self { Self { query: normalize(query), allow_prefix } }
 
+    pub fn matches_contiguous(&self, target: &str) -> bool {
+        if self.query.is_empty() { return true; }
+        if target.is_ascii() {
+            return target.as_bytes().windows(self.query.len()).any(|window| window.iter()
+                .zip(&self.query).all(|(byte, expected)| char::from(byte.to_ascii_lowercase()) == *expected));
+        }
+        let chars: Vec<_> = target.chars().collect();
+        (0..chars.len()).any(|start| contiguous(&chars[start..], &self.query, self.allow_prefix))
+    }
+
     pub fn matched(&self, target: &str) -> Option<Match> {
         let query = &self.query;
         if query.is_empty() { return Some(Match { score: 1, positions: Vec::new() }); }

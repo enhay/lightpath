@@ -26,13 +26,13 @@ struct FileSearchTable: NSViewRepresentable {
             }) else { return false }
             model.executeAction(action); return true
         }
-        for (id, title, width, minimum) in [("name", L10n.name, 360.0, 200.0), ("path", L10n.path, 240.0, 140.0), ("modified", L10n.modified, 160.0, 140.0)] {
+        for (id, title, width, minimum) in [("name", L10n.name, 360.0, 200.0), ("path", L10n.path, 240.0, 140.0), ("modified", L10n.modified, 160.0, 140.0), ("size", L10n.fileSize, 100.0, 84.0)] {
             let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier(id))
             column.headerCell = FileResultHeaderCell(textCell: title)
             column.title = title; column.width = width; column.minWidth = minimum
             column.headerCell.font = .systemFont(ofSize: 12)
             column.headerCell.textColor = ThemeToken.standaloneHeaderForeground.nsColor
-            if id != "path" { column.sortDescriptorPrototype = NSSortDescriptor(key: id, ascending: id == "name") }
+            column.sortDescriptorPrototype = NSSortDescriptor(key: id, ascending: id == "name" || id == "path")
             table.addTableColumn(column)
         }
         let scroll = FileResultsScrollView()
@@ -53,44 +53,67 @@ struct FileSearchTable: NSViewRepresentable {
         let coordinator = context.coordinator
         coordinator.updating = true
         defer { coordinator.updating = false }
-        let entries = model.tableRows
-        coordinator.entries = entries
-        let selection = IndexSet(entries.indices.filter { entries[$0].map { model.selectedIDs.contains(model.rows[$0].item.id) } ?? false })
-        let oldSelected = coordinator.previousPrimaryID.flatMap { id in coordinator.previousEntries.firstIndex { index in index.map { coordinator.previousRows[$0].item.id == id } ?? false } }
-        let newSelected = model.selectedID.flatMap { id in entries.firstIndex { index in index.map { model.rows[$0].item.id == id } ?? false } }
-        let anchorY = oldSelected.map { table.rect(ofRow: $0).minY - scroll.contentView.bounds.minY }
-        let decorations = model.isFeatureMode ? model.rows.map { model.resultDecoration(for: $0.item) } : []
-        if coordinator.previousRows != model.rows || coordinator.previousEntries != entries || coordinator.previousDecorations != decorations {
-            coordinator.previousRows = model.rows; coordinator.previousEntries = entries; coordinator.previousDecorations = decorations
-            table.reloadData()
-            if model.isFeatureMode, coordinator.previousPrimaryID == model.selectedID, let anchorY, let newSelected {
+        let selection = IndexSet(model.selectedIDs.compactMap { model.tableIndex[$0] })
+        let newSelected = model.selectedID.flatMap { model.tableIndex[$0] }
+        if coordinator.revision != model.rowRevision {
+            let anchorY = coordinator.primaryRow.map { table.rect(ofRow: $0).minY - scroll.contentView.bounds.minY }
+            // Keep unchanged visible cells (and their icon tasks) across page appends and AI revisions.
+            var changed = IndexSet()
+            let nextEntries = model.tableRows
+            table.enumerateAvailableRowViews { _, row in
+                guard nextEntries.indices.contains(row) else { return }
+                if let before = coordinator.resultIndex(row), let after = nextEntries[row] {
+                    let old = coordinator.rows[before], new = model.rows[after]
+                    if old == new, coordinator.decorations[old.item.id] == model.resultDecoration(for: new.item) { return }
+                }
+                changed.insert(row)
+            }
+            let resized = nextEntries.count != coordinator.entries.count
+            coordinator.entries = nextEntries
+            coordinator.rows = model.rows
+            coordinator.decorations = model.featureState?.decorations ?? [:]
+            coordinator.revision = model.rowRevision
+            if resized { table.noteNumberOfRowsChanged() }
+            if !changed.isEmpty {
+                table.reloadData(forRowIndexes: changed, columnIndexes: IndexSet(integersIn: 0..<table.numberOfColumns))
+            }
+            if model.isFeatureMode, coordinator.previousPrimaryID == nil, let newSelected {
+                table.scrollRowToVisible(newSelected)
+            } else if model.isFeatureMode, coordinator.previousPrimaryID == model.selectedID, let anchorY, let newSelected,
+               coordinator.primaryRow != newSelected {
                 var point = scroll.contentView.bounds.origin
                 point.y = min(max(0, table.rect(ofRow: newSelected).minY - anchorY), max(0, table.bounds.height - scroll.contentView.bounds.height))
                 scroll.contentView.scroll(to: point); scroll.reflectScrolledClipView(scroll.contentView)
             }
         }
         coordinator.previousPrimaryID = model.selectedID
+        coordinator.primaryRow = newSelected
         if table.selectedRowIndexes != selection { table.selectRowIndexes(selection, byExtendingSelection: false) }
-        let key = model.isFeatureMode ? nil : model.sort == .name ? "name" : model.sort == .modified ? "modified" : nil
+        let key = Self.sortKeys.first { $0.value == model.sort }?.key
         let descriptors = key.map { [NSSortDescriptor(key: $0, ascending: model.ascending)] } ?? []
         if table.sortDescriptors != descriptors { table.sortDescriptors = descriptors }
-        for column in table.tableColumns where column.identifier.rawValue != "path" {
-            column.sortDescriptorPrototype = model.isFeatureMode ? nil : NSSortDescriptor(key: column.identifier.rawValue, ascending: column.identifier.rawValue == "name")
-        }
     }
+
+    private static let sortKeys: [String: FileSearchSort] = ["name": .name, "path": .path, "modified": .modified, "size": .size]
 
     @MainActor final class Coordinator: NSObject, NSTableViewDataSource, NSTableViewDelegate {
         let model: LauncherFileResultsModel
         weak var table: NSTableView?
         var entries: [Int?]
-        var previousRows: [FileSearchRow] = []
-        var previousEntries: [Int?] = []
-        var previousDecorations: [SearchResultDecoration?] = []
+        var revision = -1
+        var primaryRow: Int?
+        var rows: [FileSearchRow]
+        var decorations: [String: SearchResultDecoration]
         var previousPrimaryID: String?
         func resultIndex(_ row: Int) -> Int? { entries.indices.contains(row) ? entries[row] : nil }
         var menuTargets: [SearchItem] = []
         var updating = false
-        init(model: LauncherFileResultsModel) { self.model = model; entries = model.tableRows }
+        init(model: LauncherFileResultsModel) {
+            self.model = model
+            entries = model.tableRows
+            rows = model.rows
+            decorations = model.featureState?.decorations ?? [:]
+        }
         func numberOfRows(in tableView: NSTableView) -> Int { entries.count }
         func tableView(_ tableView: NSTableView, isGroupRow row: Int) -> Bool { resultIndex(row) == nil }
         func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool { resultIndex(row) != nil }
@@ -101,19 +124,25 @@ struct FileSearchTable: NSViewRepresentable {
                 label.font = .systemFont(ofSize: 11); label.textColor = ThemeToken.foregroundSecondary.nsColor
                 return column.identifier.rawValue == "name" ? label : nil
             }
-            let result = model.rows[index]
+            let result = rows[index]
             if column.identifier.rawValue == "name" {
                 let cell = (tableView.makeView(withIdentifier: column.identifier, owner: self) as? FileResultNameCell) ?? FileResultNameCell()
-                cell.identifier = column.identifier; cell.configure(result.item, decoration: model.resultDecoration(for: result.item)); return cell
+                cell.identifier = column.identifier; cell.configure(result.item, decoration: decorations[result.item.id]); return cell
             }
-            let cell = (tableView.makeView(withIdentifier: column.identifier, owner: self) as? NSTableCellView) ?? textCell(column.identifier)
-            if column.identifier.rawValue == "path" { cell.textField?.stringValue = result.item.target }
-            else { cell.textField?.stringValue = result.modifiedAt.map { Date(timeIntervalSince1970: Double($0)).formatted(date: .numeric, time: .shortened) } ?? "—" }
-            cell.toolTip = column.identifier.rawValue == "path" ? result.item.target : cell.textField?.stringValue
+            let cell = (tableView.makeView(withIdentifier: column.identifier, owner: self) as? FileResultTextCell) ?? textCell(column.identifier)
+            switch column.identifier.rawValue {
+            case "path":
+                cell.textField?.stringValue = result.item.target
+                cell.toolTip = result.item.target
+            case "size":
+                cell.configureSize(result)
+            default:
+                cell.textField?.stringValue = result.modifiedAt.map { Date(timeIntervalSince1970: Double($0)).formatted(date: .numeric, time: .shortened) } ?? "—"
+            }
             return cell
         }
-        private func textCell(_ id: NSUserInterfaceItemIdentifier) -> NSTableCellView {
-            let cell = NSTableCellView(); cell.identifier = id
+        private func textCell(_ id: NSUserInterfaceItemIdentifier) -> FileResultTextCell {
+            let cell = FileResultTextCell(); cell.identifier = id
             let label = NSTextField(labelWithString: "")
             label.font = .systemFont(ofSize: 13); label.lineBreakMode = .byTruncatingMiddle
             label.maximumNumberOfLines = 1; label.usesSingleLineMode = true
@@ -130,29 +159,38 @@ struct FileSearchTable: NSViewRepresentable {
             model.select(IndexSet(table.selectedRowIndexes.compactMap(resultIndex)), primary: resultIndex(table.selectedRow) ?? -1)
         }
         func tableView(_ tableView: NSTableView, sortDescriptorsDidChange oldDescriptors: [NSSortDescriptor]) {
-            guard !updating, !model.isFeatureMode else { return }
+            guard !updating else { return }
             guard let descriptor = tableView.sortDescriptors.first else { model.setSort(.relevance, ascending: true); return }
-            model.setSort(descriptor.key == "name" ? .name : .modified, ascending: descriptor.ascending)
+            model.setSort(FileSearchTable.sortKeys[descriptor.key ?? ""] ?? .relevance, ascending: descriptor.ascending)
         }
         func tableView(_ tableView: NSTableView, pasteboardWriterForRow row: Int) -> NSPasteboardWriting? {
             guard let index = resultIndex(row) else { return nil }
-            return URL(fileURLWithPath: model.rows[index].item.target) as NSURL
+            return URL(fileURLWithPath: rows[index].item.target) as NSURL
         }
         @objc func openSelected() { if let table, let index = resultIndex(table.clickedRow >= 0 ? table.clickedRow : table.selectedRow) { model.open(index) } }
         @objc func openMenuTarget() { if menuTargets.count == 1, let item = menuTargets.first { model.openItem(item) } }
         func contextMenu() -> NSMenu {
-            menuTargets = model.selectedItems
+            menuTargets = table?.selectedRowIndexes.compactMap { row in
+                resultIndex(row).map { rows[$0].item }
+            } ?? []
             let menu = NSMenu()
             let open = NSMenuItem(title: L10n.text("打开"), action: #selector(openMenuTarget), keyEquivalent: "")
             open.target = self
-            if model.selectedIDs.count == 1 { menu.addItem(open); menu.addItem(.separator()) }
-            for action in model.availableActions() {
+            if menuTargets.count == 1 { menu.addItem(open); menu.addItem(.separator()) }
+            for action in model.availableActions(for: menuTargets) {
                 let item = NSMenuItem(title: action.displayTitle,
                                       action: #selector(performAction(_:)), keyEquivalent: "")
                 item.target = self; item.representedObject = action.id; menu.addItem(item)
             }
+            if !menuTargets.isEmpty {
+                menu.addItem(.separator())
+                let recycle = NSMenuItem(title: L10n.text("移到废纸篓"), action: #selector(moveToTrash), keyEquivalent: "")
+                recycle.target = self
+                menu.addItem(recycle)
+            }
             return menu
         }
+        @objc func moveToTrash() { model.moveToTrash(menuTargets) }
         @objc func performAction(_ sender: NSMenuItem) {
             guard let id = sender.representedObject as? String, let action = model.availableActions(for: menuTargets).first(where: { $0.id == id }) else { return }
             model.executeAction(action, targets: menuTargets)
@@ -197,14 +235,16 @@ private final class FileResultsScrollView: NSScrollView {
 
     override func tile() {
         super.tile()
-        guard let table = documentView as? NSTableView, table.tableColumns.count == 3 else { return }
+        guard let table = documentView as? NSTableView, table.tableColumns.count == 4 else { return }
         let viewport = contentView.bounds.width
         guard viewport > 0, abs(viewport - fittedWidth) > 0.5 else { return }
         fittedWidth = viewport
         let name = table.tableColumns[0], path = table.tableColumns[1], modified = table.tableColumns[2]
-        let available = max(viewport, name.minWidth + path.minWidth + modified.minWidth)
-        let dateWidth = min(modified.width, available - name.minWidth - path.minWidth)
-        let flexible = available - dateWidth
+        let size = table.tableColumns[3]
+        let available = max(viewport, name.minWidth + path.minWidth + modified.minWidth + size.minWidth)
+        let dateWidth = min(modified.width, available - name.minWidth - path.minWidth - size.minWidth)
+        size.width = min(size.width, available - name.minWidth - path.minWidth - dateWidth)
+        let flexible = available - dateWidth - size.width
         // Allocate the remaining width using the current name/path proportion.
         let fraction = name.width / (name.width + path.width)
         let nameWidth = min(max(name.minWidth, flexible * fraction), flexible - path.minWidth)
@@ -227,6 +267,26 @@ private final class FileResultRowView: NSTableRowView {
     override func drawSelection(in dirtyRect: NSRect) {
         let path = NSBezierPath(roundedRect: bounds.insetBy(dx: 1, dy: 1), xRadius: 4, yRadius: 4)
         ThemeToken.standaloneHighlight.nsColor.setFill(); path.fill()
+    }
+}
+
+private final class FileResultTextCell: NSTableCellView {
+    private var sizeTask: Task<Void, Never>?
+
+    func configureSize(_ row: FileSearchRow) {
+        sizeTask?.cancel()
+        if let bytes = row.sizeBytes {
+            textField?.stringValue = ByteCountFormatter.string(fromByteCount: Int64(clamping: bytes), countStyle: .file)
+            return
+        }
+        textField?.stringValue = "—"
+        guard row.item.kind == .file else { return }
+        let url = URL(fileURLWithPath: row.item.target)
+        sizeTask = Task { [weak self] in
+            let bytes = await Task.detached { try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize }.value
+            guard !Task.isCancelled, let bytes else { return }
+            self?.textField?.stringValue = ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file)
+        }
     }
 }
 

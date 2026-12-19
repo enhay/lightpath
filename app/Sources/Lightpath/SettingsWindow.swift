@@ -1145,6 +1145,8 @@ private struct EnhancedIndexSettingsView: View {
 private struct IndexSettingsStatusRow: View {
     @ObservedObject var index: FolderIndexController
     let enabled: Bool
+    @State private var diagnosis = ""
+    @State private var diagnosing = false
     @State private var error: String?
 
     var body: some View {
@@ -1174,6 +1176,26 @@ private struct IndexSettingsStatusRow: View {
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 11)
+            HStack {
+                Text(diagnosis).lineLimit(1).truncationMode(.middle)
+                Spacer()
+                Button(L10n.text("检查文件索引…")) {
+                    let panel = NSOpenPanel()
+                    panel.canChooseDirectories = true
+                    panel.begin { response in
+                        guard response == .OK, let url = panel.url else { return }
+                        diagnosing = true
+                        diagnosis = L10n.text("加载中")
+                        Task {
+                            let result = await index.diagnose(url)
+                            diagnosis = url.lastPathComponent + " · " + result
+                            diagnosing = false
+                        }
+                    }
+                }.disabled(diagnosing)
+            }
+            .padding(.horizontal, 16)
+            .padding(.bottom, 11)
             if let error {
                 Text(error)
                     .font(.system(size: 11.5))

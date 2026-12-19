@@ -8,15 +8,34 @@ final class LauncherFileResultsModel: ObservableObject {
     private(set) var featureState: FeatureSearchState?
     private var featureSubscription: AnyCancellable?
     var isFeatureMode: Bool { searchSession != nil }
-    var isFeatureSubmode: Bool { featureState?.isSubmodeActive == true }
+    private(set) var isFeatureSubmode = false
     var featureStatusHeight: CGFloat { searchSession?.presentation.statusHeight ?? 0 }
-    var tableRows: [Int?] {
-        var values = rows.indices.map { Optional($0) }
-        for section in (featureState?.sections ?? []).reversed() { values.insert(nil, at: section.startIndex) }
-        return values
-    }
-    func sectionTitle(at tableRow: Int) -> String? {
-        (featureState?.sections ?? []).enumerated().first { $0.element.startIndex + $0.offset == tableRow }?.element.title
+    private var projectionTask: Task<Void, Never>?
+    private var projectedIndices: [Int]?
+    private var sections = [Int: String]()
+    private(set) var tableRows: [Int?] = []
+    private(set) var tableIndex = [String: Int]()
+    private(set) var rowRevision = 0
+    private var recycled = Set<String>()
+    private var projectedOptions: FileSearchOptions?
+
+    func sectionTitle(at tableRow: Int) -> String? { sections[tableRow] }
+    private func display(_ page: [FileSearchRow], headers: [Int: String] = [:]) {
+        var entries = [Int?]()
+        var indexes = [String: Int]()
+        sections.removeAll()
+        for (index, row) in page.enumerated() {
+            if let title = headers[index] {
+                sections[entries.count] = title
+                entries.append(nil)
+            }
+            indexes[row.item.id] = entries.count
+            entries.append(index)
+        }
+        tableRows = entries
+        tableIndex = indexes
+        rowRevision += 1
+        rows = page
     }
     @Published private(set) var query: String
     @Published private(set) var rows: [FileSearchRow] = []
@@ -24,7 +43,9 @@ final class LauncherFileResultsModel: ObservableObject {
     @Published private(set) var isSearching = false
     @Published private(set) var errorMessage: String?
     @Published private(set) var filters: [SearchFilterDefinition]
-    @Published private(set) var filterKeyword: String?
+    @Published private(set) var filterKeywords = Set<String>()
+    @Published private(set) var filterCounts = [String: UInt64]()
+    @Published private(set) var dateCounts = [UInt32: UInt64]()
     @Published private(set) var modifiedWithinDays: UInt32?
     @Published private(set) var includeUncommon = false
     @Published private(set) var sort: FileSearchSort = .relevance
@@ -39,9 +60,11 @@ final class LauncherFileResultsModel: ObservableObject {
     var focusInput: (() -> Void)?
     var focusResults: (() -> Void)?
     var items: [SearchItem] { rows.map(\.item) }
-    var selectedItems: [SearchItem] { rows.map(\.item).filter { selectedIDs.contains($0.id) } }
-    var selectedItem: SearchItem? { rows.first { $0.item.id == selectedID }?.item }
-    var hasMore: Bool { !isFeatureMode && UInt64(rows.count) < total }
+    var selectedItems: [SearchItem] {
+        selectedIDs.compactMap { tableIndex[$0] }.sorted().compactMap { tableRows[$0].map { rows[$0].item } }
+    }
+    var selectedItem: SearchItem? { selectedID.flatMap { tableIndex[$0] }.flatMap { tableRows[$0] }.map { rows[$0].item } }
+    var hasMore: Bool { UInt64(rows.count) < total }
     private let engine: SearchEngine
     private let executor: ItemExecutor
     private let configuration: ConfigurationStore
@@ -68,8 +91,9 @@ final class LauncherFileResultsModel: ObservableObject {
 
         configuration.didReload.sink { [weak self] value in
             guard let self else { return }
+            self.projectedOptions = nil
             self.filters = value.fileSearch.filters
-            if let keyword = self.filterKeyword, !self.filters.contains(where: { $0.keyword == keyword }) { self.filterKeyword = nil }
+            self.filterKeywords.formIntersection(self.filters.map(\.keyword))
             if self.searchSession?.configurationIsCurrent == false { self.exitSearchFeature() }
             else { self.reload() }
         }.store(in: &subscriptions)
@@ -111,9 +135,20 @@ final class LauncherFileResultsModel: ObservableObject {
         restoringSelection = []; restoringPrimaryID = nil; provisionalID = nil; selectionChangedDuringReload = false
         reload()
     }
-    func setFilter(_ keyword: String?) {
-        guard filterKeyword != keyword else { return }
-        filterKeyword = keyword; loadedLimit = 200; reload()
+    func setFilter(_ keyword: String?, extending: Bool) {
+        var next = Set<String>()
+        if let keyword {
+            if extending { next = filterKeywords }
+            if !next.insert(keyword).inserted { next.remove(keyword) }
+        }
+        guard next != filterKeywords else { return }
+        filterKeywords = next; loadedLimit = 200; reload()
+    }
+
+    private var options: FileSearchOptions {
+        FileSearchOptions(criteria: nil, filterKeyword: nil, modifiedWithinDays: modifiedWithinDays,
+                          includeUncommon: includeUncommon, sort: sort, ascending: ascending,
+                          filterKeywords: filterKeywords.sorted(), removedPaths: recycled.sorted())
     }
     func setModifiedWithinDays(_ days: UInt32?) {
         guard modifiedWithinDays != days else { return }
@@ -150,12 +185,11 @@ final class LauncherFileResultsModel: ObservableObject {
             restoringPrimaryID = selectedID
             selectionChangedDuringReload = false
         }
-        guard !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || filterKeyword != nil || modifiedWithinDays != nil else {
-            rows = []; total = 0; selectedIDs = []; selectedID = nil; restoringSelection = nil; restoringPrimaryID = nil; provisionalID = nil
+        guard !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !filterKeywords.isEmpty || modifiedWithinDays != nil else {
+            display([]); total = 0; filterCounts = [:]; dateCounts = [:]; selectedIDs = []; selectedID = nil; restoringSelection = nil; restoringPrimaryID = nil; provisionalID = nil
             isSearching = false; updatePreview(); return
         }
-        let options = FileSearchOptions(criteria: nil, filterKeyword: filterKeyword, modifiedWithinDays: modifiedWithinDays,
-                                        includeUncommon: includeUncommon, sort: sort, ascending: ascending)
+        let options = self.options
         let text = query, limit = loadedLimit
         if refreshingIndex { resultsQueryID = generation }
         else { isSearching = true }
@@ -173,14 +207,16 @@ final class LauncherFileResultsModel: ObservableObject {
     private func applyResults(_ result: FileSearchResults, final: Bool) {
         guard result.queryId == queryID else { return }
         resultsQueryID = queryID
-        rows = result.rows; total = result.total
+        display(result.rows)
+        total = result.total
+        filterCounts = result.filterCounts
+        dateCounts = result.dateCounts
         let desired = restoringSelection ?? selectedIDs
-        let ids = Set(rows.map(\.item.id))
-        selectedIDs = desired.intersection(ids)
+        selectedIDs = desired.filter { tableIndex[$0] != nil }
         var primary = restoringSelection == nil ? selectedID : restoringPrimaryID
         if !selectedIDs.isEmpty { provisionalID = nil }
         else if restoringSelection == nil || !selectionChangedDuringReload,
-                let id = provisionalID.flatMap({ ids.contains($0) ? $0 : nil }) ?? rows.first?.item.id {
+                let id = provisionalID.flatMap({ tableIndex[$0] != nil ? $0 : nil }) ?? rows.first?.item.id {
             selectedIDs = [id]; primary = id
             if restoringSelection != nil, desired.isEmpty {
                 restoringSelection = selectedIDs; restoringPrimaryID = id
@@ -200,9 +236,10 @@ final class LauncherFileResultsModel: ObservableObject {
         }
     }
     func loadMore() {
-        guard !isFeatureMode, resultsQueryID == queryID, hasMore, loadedLimit <= UInt32.max - 200 else { return }
+        guard resultsQueryID == queryID, hasMore, loadedLimit <= UInt32.max - 200 else { return }
         loadedLimit += 200
-        request?.loadMore(limit: loadedLimit)
+        if let featureState { displayFeaturePage(featureState) }
+        else { request?.loadMore(limit: loadedLimit) }
     }
     func select(_ index: Int) {
         select(rows.indices.contains(index) ? IndexSet(integer: index) : IndexSet(), primary: index)
@@ -227,6 +264,7 @@ final class LauncherFileResultsModel: ObservableObject {
         else { preview.clear() }
     }
     func stop() {
+        projectionTask?.cancel(); projectionTask = nil
         searchSession?.cancel(); featureSubscription?.cancel()
         stopped = true
         request?.cancel(); request = nil; preview.clear(); subscriptions.removeAll()
@@ -235,25 +273,100 @@ final class LauncherFileResultsModel: ObservableObject {
     }
     private func attachSearch(_ session: any FeatureSearchSession) {
         searchSession = session
+        display([])
+        filterCounts = [:]; dateCounts = [:]; total = 0
+        selectedID = nil; selectedIDs = []
+        loadedLimit = 200
         featureSubscription = session.changes.sink { [weak self] in self?.syncFeatureSearch() }
         syncFeatureSearch()
     }
     private func syncFeatureSearch() {
         guard let searchSession else { return }
         let state = searchSession.state
-        featureState = state
+        isFeatureSubmode = state.isSubmodeActive
         query = state.draft
-        rows = state.rows; total = UInt64(rows.count)
-        selectedIDs = state.selectedIDs; selectedID = state.selectedID
         isSearching = state.isSearching
+        projectionTask?.cancel()
+        let source = state.rows, options = self.options, engine = self.engine
+        if source.isEmpty {
+            loadedLimit = 200
+            projectedIndices = nil; projectedOptions = nil
+            filterCounts = [:]; dateCounts = [:]
+            displayFeaturePage(state)
+            return
+        }
+        let previous = projectedOptions == options ? featureState?.rows : nil
+        let previousIndices = projectedIndices, selected = state.selectedIDs
+        // A transferred session must immediately retain its current selection and group headings.
+        if featureState == nil, source.count <= loadedLimit,
+           filterKeywords.isEmpty, modifiedWithinDays == nil, sort == .relevance, recycled.isEmpty {
+            displayFeaturePage(state)
+        }
+        projectionTask = Task { [weak self] in
+            let work = Task.detached(priority: .userInitiated) { () -> (FileProjection?, [Int]?, UInt32) in
+                // The session also publishes selection, preview and progress changes.
+                if previous == source { return (nil, previousIndices, 0) }
+                guard !Task.isCancelled else { return (nil, nil, 0) }
+                let projection = engine.projectFileRows(rows: source, options: options)
+                var limit: UInt32 = 0
+                let indices = projection.indices.enumerated().map { position, index in
+                    let original = Int(index)
+                    // A handoff or a re-ranking may put the selection beyond the loaded page.
+                    if selected.contains(source[original].item.id) { limit = UInt32(position + 1) }
+                    return original
+                }
+                return (projection, indices, limit)
+            }
+            let (projection, indices, limit) = await withTaskCancellationHandler(operation: { await work.value }, onCancel: { work.cancel() })
+            guard let self, !Task.isCancelled else { return }
+            self.loadedLimit = max(self.loadedLimit, limit)
+            if let projection {
+                self.filterCounts = projection.filterCounts
+                self.dateCounts = projection.dateCounts
+                self.projectedOptions = options
+                self.projectedIndices = indices
+            }
+            if projection == nil, self.featureState?.sections == state.sections, self.featureState?.decorations == state.decorations {
+                self.featureState = state
+                self.applyFeatureSelection(state)
+            } else {
+                self.displayFeaturePage(state)
+            }
+        }
+    }
+
+    private func displayFeaturePage(_ state: FeatureSearchState) {
+        featureState = state
+        let count = projectedIndices?.count ?? state.rows.count
+        total = UInt64(count)
+        let indices = projectedIndices.map { Array($0.prefix(Int(loadedLimit))) } ?? Array(state.rows.indices.prefix(Int(loadedLimit)))
+        var headers = [Int: String]()
+        if sort == .relevance {
+            // Filtering can remove the first (or every) row of a section.
+            for section in state.sections {
+                if let first = indices.firstIndex(where: { $0 >= section.startIndex }) { headers[first] = section.title }
+            }
+        }
+        display(indices.map { state.rows[$0] }, headers: headers)
+        applyFeatureSelection(state)
+    }
+
+    private func applyFeatureSelection(_ state: FeatureSearchState) {
+        selectedIDs = state.selectedIDs.filter { tableIndex[$0] != nil }
+        if selectedIDs.isEmpty, !state.selectedIDs.isEmpty, let first = rows.first { selectedIDs = [first.item.id] }
+        selectedID = state.selectedID.flatMap { selectedIDs.contains($0) ? $0 : nil } ?? selectedItems.first?.id
+        if selectedIDs != state.selectedIDs || selectedID != state.selectedID {
+            searchSession?.select(ids: selectedIDs, primary: selectedID)
+        }
         resultsQueryID = queryID
         if previewEnabled != state.previewEnabled { previewEnabled = state.previewEnabled }
         else { updatePreview() }
-        objectWillChange.send()
     }
     func exitSearchFeature() {
-        searchSession?.cancel(); featureSubscription?.cancel(); featureSubscription = nil; searchSession = nil; featureState = nil
-        query = ""; rows = []; total = 0; selectedIDs = []; selectedID = nil; preview.clear()
+        projectionTask?.cancel(); projectionTask = nil
+        searchSession?.cancel(); featureSubscription?.cancel(); featureSubscription = nil; searchSession = nil; featureState = nil; isFeatureSubmode = false
+        projectedIndices = nil; projectedOptions = nil; loadedLimit = 200
+        query = ""; display([]); total = 0; filterCounts = [:]; dateCounts = [:]; selectedIDs = []; selectedID = nil; preview.clear()
         if session == nil { startRegularSession() } else { reload() }
         focusInput?()
     }
@@ -273,7 +386,11 @@ final class LauncherFileResultsModel: ObservableObject {
         return true
     }
 
-    func handleSearchContinue() -> Bool { performFeatureAction(.continueSearching) }
+    func handleSearchContinue() -> Bool {
+        if isFeatureMode { return performFeatureAction(.continueSearching) }
+        reload()
+        return true
+    }
 
     func inputReturn() {
         if performFeatureAction(.submit) { return }
@@ -297,6 +414,27 @@ final class LauncherFileResultsModel: ObservableObject {
             } catch { self.errorMessage = error.localizedDescription }
         }
     }
+    func moveToTrash(_ targets: [SearchItem]) {
+        guard resultsQueryID == queryID, !targets.isEmpty, targets.allSatisfy({
+            ($0.kind == .file || $0.kind == .folder) && $0.isPathItem && tableIndex[$0.id] != nil
+        }) else { return }
+        let urls = targets.map { URL(fileURLWithPath: $0.target) }
+        NSWorkspace.shared.recycle(urls) { [weak self] moved, error in
+            Task { @MainActor in
+                guard let self, !self.stopped else { return }
+                if !moved.isEmpty {
+                    self.recycled.formUnion(moved.keys.map { $0.path.precomposedStringWithCanonicalMapping })
+                    self.projectedOptions = nil
+                    self.reload()
+                }
+                if let error { self.errorMessage = error.localizedDescription }
+                else if moved.count < urls.count {
+                    self.errorMessage = L10n.text("%1$@ 个项目未移到废纸篓", String(urls.count - moved.count))
+                }
+            }
+        }
+    }
+
     func executeAction(_ action: CommandDefinition, targets: [SearchItem]? = nil) {
         let items = targets ?? selectedItems
         guard resultsQueryID == queryID, !items.isEmpty,

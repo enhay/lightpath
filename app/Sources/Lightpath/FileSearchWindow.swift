@@ -62,7 +62,6 @@ final class FileSearchWindowController: NSWindowController, NSWindowDelegate {
         ])
         modeSubscription = model.$searchSession.sink { session in
             headerHeight.constant = session.map { 68 + $0.presentation.statusHeight } ?? 68
-            sidebar.isCollapsed = session != nil
         }
         headerSubscription = model.objectWillChange.sink { [weak model] in
             DispatchQueue.main.async {
@@ -74,7 +73,7 @@ final class FileSearchWindowController: NSWindowController, NSWindowDelegate {
         window.contentViewController = root
         // Installing the controller adopts its initial view size; apply the opening size afterward.
         window.setContentSize(NSSize(width: 1000, height: 720))
-        window.center()
+        if !window.setFrameUsingName("LessFinderFileSearch") { window.center() }
         subscription = model.$previewEnabled.removeDuplicates().sink { [weak self] visible in
             guard let self else { return }
             self.previewItem?.isCollapsed = !visible
@@ -97,12 +96,12 @@ final class FileSearchWindowController: NSWindowController, NSWindowDelegate {
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             self.window?.contentView?.layoutSubtreeIfNeeded()
-            if !self.model.isFeatureMode { self.split.splitView.setPosition(200, ofDividerAt: 0) }
+            self.split.splitView.setPosition(200, ofDividerAt: 0)
             self.model.focusInput?()
         }
     }
     func stop() { modeSubscription?.cancel(); modeSubscription = nil; headerSubscription?.cancel(); headerSubscription = nil; subscription?.cancel(); subscription = nil; model.stop() }
-    func windowWillClose(_ notification: Notification) { stop(); onClose?() }
+    func windowWillClose(_ notification: Notification) { window?.saveFrame(usingName: "LessFinderFileSearch"); stop(); onClose?() }
 }
 
 private final class FileSearchWindow: NSWindow {
@@ -143,6 +142,9 @@ private struct FileSearchHeader: View {
                 if let presentation = model.searchSession?.presentation {
                     Button { model.exitSearchFeature() } label: { Image(systemName: "xmark.circle.fill") }
                         .buttonStyle(.plain).help(presentation.exitLabel).accessibilityLabel(presentation.exitLabel)
+                } else {
+                    Button { model.reload() } label: { Image(systemName: "arrow.clockwise") }
+                        .buttonStyle(.plain).accessibilityLabel(L10n.text("刷新"))
                 }
                 SearchLogo(searching: model.isSearching).frame(width: 24, height: 24).accessibilityHidden(true)
             }.padding(.horizontal, 16).frame(height: 44)
@@ -184,26 +186,30 @@ private struct FileSearchSidebar: View {
                         ForEach([UInt32(1), 7, 30, 90], id: \.self) { days in dateRow(L10n.text("最近 %1$@ 天", String(describing: days)), days: days) }
                     }
                 }.disclosureGroupStyle(FileSearchDisclosureStyle()).padding(.top, 12)
-                DisclosureGroup(L10n.text("高级"), isExpanded: $advancedExpanded) {
-                    Toggle(isOn: Binding(get: { model.includeUncommon }, set: model.setIncludeUncommon)) {
-                        Label(L10n.text("不常用文件"), systemImage: "archivebox").font(.system(size: 13))
-                    }.toggleStyle(.checkbox).tint(ThemeToken.primaryAccent.color).padding(.horizontal, 10).frame(height: 28)
-                }.disclosureGroupStyle(FileSearchDisclosureStyle()).padding(.top, 12)
+                if !model.isFeatureMode {
+                    DisclosureGroup(L10n.text("高级"), isExpanded: $advancedExpanded) {
+                        Toggle(isOn: Binding(get: { model.includeUncommon }, set: model.setIncludeUncommon)) {
+                            Label(L10n.text("不常用文件"), systemImage: "archivebox").font(.system(size: 13))
+                        }.toggleStyle(.checkbox).tint(ThemeToken.primaryAccent.color).padding(.horizontal, 10).frame(height: 28)
+                    }.disclosureGroupStyle(FileSearchDisclosureStyle()).padding(.top, 12)
+                }
                 Spacer(minLength: 12)
             }.padding(.horizontal, 8)
         }.background(ThemeToken.standaloneGridBackground.color)
             .foregroundColor(ThemeToken.standaloneForeground.color)
     }
     private func filterRow(_ title: String, icon: String, keyword: String?) -> some View {
-        Button { model.setFilter(keyword) } label: {
+        let selected = keyword.map { model.filterKeywords.contains($0) } ?? model.filterKeywords.isEmpty
+        return Button { model.setFilter(keyword, extending: NSEvent.modifierFlags.contains(.command)) } label: {
             HStack(spacing: 6) {
-                RoundedRectangle(cornerRadius: 2).fill(model.filterKeyword == keyword ? ThemeToken.primaryAccent.color : ThemeToken.clear.color)
+                RoundedRectangle(cornerRadius: 2).fill(selected ? ThemeToken.primaryAccent.color : ThemeToken.clear.color)
                     .frame(width: 2, height: 16).frame(width: 4)
                 Image(systemName: icon).frame(width: 18, height: 18)
                 Text(title).lineLimit(1).truncationMode(.tail)
                 Spacer(minLength: 0)
+                if !model.filterCounts.isEmpty { Text((model.filterCounts[keyword ?? ""] ?? 0).formatted()).monospacedDigit() }
             }.font(.system(size: 13)).frame(height: 28).padding(.trailing, 6)
-                .background(model.filterKeyword == keyword ? ThemeToken.standaloneFilterSelected.color : ThemeToken.clear.color)
+                .background(selected ? ThemeToken.standaloneFilterSelected.color : ThemeToken.clear.color)
                 .clipShape(RoundedRectangle(cornerRadius: 4))
         }.buttonStyle(.plain)
     }
@@ -213,6 +219,7 @@ private struct FileSearchSidebar: View {
                 Color.clear.frame(width: 4)
                 Image(systemName: model.modifiedWithinDays == days ? "largecircle.fill.circle" : "circle").font(.system(size: 12)).frame(width: 18, height: 18)
                 Text(title).font(.system(size: 13)).lineLimit(1); Spacer(minLength: 0)
+                if !model.dateCounts.isEmpty { Text((model.dateCounts[days ?? 0] ?? 0).formatted()).font(.system(size: 13)).monospacedDigit() }
             }.foregroundColor(ThemeToken.standaloneForeground.color).frame(height: 28)
         }.buttonStyle(.plain)
     }
@@ -266,7 +273,7 @@ private struct FileSearchResults: View {
                 Image(systemName: "magnifyingglass").font(.system(size: 60, weight: .light)).foregroundColor(ThemeToken.primaryAccent.color).offset(x: 46, y: 27)
             }.frame(width: 200, height: 150)
             VStack(spacing: 10) {
-                Text(model.searchSession?.presentation.emptyMessage ?? (model.query.isEmpty ? L10n.text("输入关键词开始搜索吧～") : L10n.text("没有找到相关结果。换个关键词再试试？")))
+                Text(model.featureState?.rows.isEmpty == false ? L10n.text("暂无数据") : model.searchSession?.presentation.emptyMessage ?? (model.query.isEmpty ? L10n.text("输入关键词开始搜索吧～") : L10n.text("没有找到相关结果。换个关键词再试试？")))
                     .font(.system(size: 13)).multilineTextAlignment(.center)
                 if !model.isFeatureMode && !model.query.isEmpty && !model.includeUncommon {
                     Button(L10n.text("包含不常用文件")) { model.setIncludeUncommon(true) }.buttonStyle(.link)
@@ -284,13 +291,17 @@ private struct FileSearchStatus: View {
             Text((model.isFeatureMode ? nil : model.errorMessage) ?? L10n.text("%1$@ 个项目", String(describing: model.total))).font(.system(size: 12)).lineLimit(1).help(model.errorMessage ?? "")
             Spacer(minLength: 0)
             if model.isSearching && !model.isFeatureMode { ProgressView().controlSize(.small) }
-            if !model.isFeatureMode { Menu {
+            Menu {
                 Button(L10n.text("相关性")) { model.setSort(.relevance, ascending: true) }
                 Button(L10n.text("名称：升序")) { model.setSort(.name, ascending: true) }
                 Button(L10n.text("名称：降序")) { model.setSort(.name, ascending: false) }
+                Button(L10n.text("路径：升序")) { model.setSort(.path, ascending: true) }
+                Button(L10n.text("路径：降序")) { model.setSort(.path, ascending: false) }
+                Button(L10n.text("大小：从小到大")) { model.setSort(.size, ascending: true) }
+                Button(L10n.text("大小：从大到小")) { model.setSort(.size, ascending: false) }
                 Button(L10n.text("修改时间：最新在前")) { model.setSort(.modified, ascending: false) }
                 Button(L10n.text("修改时间：最早在前")) { model.setSort(.modified, ascending: true) }
-            } label: { Image(systemName: "arrow.up.arrow.down") }.menuStyle(.borderlessButton).fixedSize().help(L10n.text("排序")) }
+            } label: { Image(systemName: "arrow.up.arrow.down") }.menuStyle(.borderlessButton).fixedSize().help(L10n.text("排序"))
             Button { model.previewEnabled.toggle() } label: {
                 Image(systemName: "sidebar.right").foregroundColor(model.previewEnabled ? ThemeToken.primaryAccent.color : ThemeToken.standaloneGridSecondary.color)
                     .frame(width: 32, height: 32)

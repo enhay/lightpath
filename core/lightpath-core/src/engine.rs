@@ -1,6 +1,6 @@
 use crate::folder_index::FolderIndex;
 use crate::content_index::{ContentIndex, ContentTask, Evidence};
-use crate::{FolderIndexConfig, FolderIndexEvent, FolderIndexStatus};
+use crate::{FileProjection, IndexDiagnosis, FolderIndexConfig, FolderIndexEvent, FolderIndexStatus};
 use crate::files::{file_item, merge_candidate, normalize_path, within, FileConfig, IndexedMatch};
 use crate::history::{Execution, History, PathHistory};
 use crate::matcher::fuzzy_match;
@@ -18,6 +18,8 @@ struct Session {
     query_id: Option<u64>,
     results: Vec<SearchItem>,
     total: u64,
+    filter_counts: HashMap<String, u64>,
+    date_counts: HashMap<u32, u64>,
     query: String,
     context: SearchContext,
     candidates: HashMap<String, Candidate>,
@@ -108,7 +110,7 @@ impl SearchEngine {
         // AI callers use search_files_with_criteria to receive the validation error.
         let mut options = options;
         if let Some(criteria) = options.criteria.take() {
-            if !query.is_empty() || options.filter_keyword.is_some() || options.modified_within_days.is_some() { return; }
+            if !query.is_empty() || options.filter_keyword.is_some() || !options.filter_keywords.is_empty() || options.modified_within_days.is_some() { return; }
             let Ok(criteria) = criteria.validated() else { return; };
             options.criteria = Some(criteria);
         }
@@ -132,17 +134,37 @@ impl SearchEngine {
 
     pub fn get_file_search_results(&self, session: u64, query_id: u64, offset: u32, limit: u32) -> FileSearchResults {
         let Some(request) = self.file_snapshot(session, query_id) else {
-            return FileSearchResults { query_id, rows: Vec::new(), total: 0 };
+            return FileSearchResults { query_id, rows: Vec::new(), total: 0, filter_counts: HashMap::new(), date_counts: HashMap::new() };
         };
         let rows = request.results.iter().skip(offset as usize).take(limit as usize)
             .map(|item| request.file_row(item).into_owned()).collect();
-        FileSearchResults { query_id, rows, total: request.total }
+        FileSearchResults { query_id, rows, total: request.total,
+            filter_counts: request.filter_counts.clone(), date_counts: request.date_counts.clone() }
+    }
+
+    pub fn project_file_rows(&self, mut rows: Vec<FileSearchRow>, mut options: FileSearchOptions) -> FileProjection {
+        let files = self.state.lock().expect("search state").files.clone();
+        options.removed_paths.retain(|path| matches!(std::path::Path::new(path).try_exists(), Ok(false)));
+        if options.sort == FileSearchSort::Size || files.filters.iter().any(|f| files.prepare(&format!("{}:", f.keyword)).needs_size()) {
+            for row in &mut rows {
+                if row.size_bytes.is_none() && row.item.kind == SearchItemKind::File {
+                    row.size_bytes = std::fs::metadata(&row.item.target).ok().map(|m| m.len());
+                }
+            }
+        }
+        project(&files, &options, rows.iter().map(|r| (&r.item, r.modified_at, r.size_bytes)))
+    }
+
+    pub fn diagnose_index(&self, path: String) -> IndexDiagnosis {
+        let Some(path) = normalize_path(&path) else { return IndexDiagnosis::Missing; };
+        self.folder_index.diagnose(&path)
     }
 
     pub fn get_spotlight_query(&self, session: u64, query_id: u64) -> Option<String> {
         let state = self.state.lock().expect("search state");
         let request = state.sessions.get(&session).filter(|request| request.query_id == Some(query_id) && !request.cancelled.load(Ordering::Acquire))?;
-        state.files.spotlight_query(&state.files.prepare(&effective_query(request)), request.file_options.as_ref(),
+        let query = state.files.prepare(&effective_query(request));
+        state.files.spotlight_query(&query, request.recall_options(&state.files, &query).as_ref(),
             matches!(request.context, SearchContext::FileSearch))
     }
 
@@ -216,7 +238,8 @@ impl SearchEngine {
             .filter(|entry| matches!(entry.key.kind, SearchItemKind::File | SearchItemKind::Folder))
             .map(|entry| entry.key.id.clone()).collect();
         let now = SystemTime::now().duration_since(UNIX_EPOCH).expect("clock after Unix epoch").as_secs() as i64;
-        let (index_generation, indexed) = self.folder_index.query(&parsed, &sources.files, current.file_options.as_ref(), &history, now, &current.cancelled);
+        let options = current.recall_options(&sources.files, &parsed);
+        let (index_generation, indexed) = self.folder_index.query(&parsed, &sources.files, options.as_ref(), &history, now, &current.cancelled);
         let hits = current.content_criteria()
             .map(|criteria| self.content_index.search(index_generation, criteria, &indexed, &current.cancelled)).unwrap_or_default();
         if (indexed.is_empty() && hits.is_empty()) || self.folder_index.generation() != index_generation { return false; }
@@ -390,13 +413,18 @@ impl SearchEngine {
             if folder != "/" && !request.recent_folders.contains(&folder) { request.recent_folders.push(folder); }
             if request.recent_folders.len() == 200 { break; }
         }
+        if let Some(options) = request.file_options.as_mut() {
+            options.removed_paths.retain(|path| matches!(std::path::Path::new(path).try_exists(), Ok(false)));
+        }
         for visit in path_history {
             // Visits outlive their files; only existing paths can be recalled as search results.
-            if !std::path::Path::new(&visit.path).exists() { continue; }
+            let Ok(metadata) = std::fs::metadata(&visit.path) else { continue; };
             let name = std::path::Path::new(&visit.path).file_name().and_then(|name| name.to_str()).unwrap_or("/").to_owned();
             let mut candidate = Candidate {
                 path: visit.path.clone(), name, is_folder: visit.is_folder, content_types: Vec::new(),
-                modified_at: None, last_used_at: Some((visit.visited_at / 1_000_000_000) as i64), use_count: 0,
+                modified_at: metadata.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map(|t| t.as_secs() as i64),
+                size_bytes: (!visit.is_folder).then_some(metadata.len()),
+                last_used_at: Some((visit.visited_at / 1_000_000_000) as i64), use_count: 0,
                 ..Default::default()
             };
             if let Some(criteria) = request.file_options.as_ref().and_then(|options| options.criteria.as_ref()) {
@@ -512,6 +540,16 @@ impl FileRowRef<'_> {
 }
 
 impl Session {
+    // When the text itself anchors recall, retain other categories and dates for the sidebar.
+    fn recall_options(&self, files: &FileConfig, query: &crate::query::ParsedQuery) -> Option<FileSearchOptions> {
+        let mut options = self.file_options.clone()?;
+        if options.criteria.is_none() && (query.filename_words.iter().any(|word| word.chars().count() >= 2) || files.browses(query, None)) {
+            options.modified_within_days = None;
+            options.filter_keywords.clear();
+        }
+        Some(options)
+    }
+
     fn file_row<'a>(&'a self, item: &'a SearchItem) -> FileRowRef<'a> {
         let criteria = self.file_options.as_ref().and_then(|options| options.criteria.as_ref());
         let candidate = self.candidates.get(&item.target);
@@ -541,7 +579,7 @@ impl Session {
         }
     }
     fn empty() -> Self {
-        Self { query_id: None, results: Vec::new(), total: 0, query: String::new(), context: SearchContext::Launcher,
+        Self { query_id: None, results: Vec::new(), total: 0, filter_counts: HashMap::new(), date_counts: HashMap::new(), query: String::new(), context: SearchContext::Launcher,
             candidates: HashMap::new(), cancelled: Arc::new(AtomicBool::new(false)), file_options: None, indexed_matches: HashMap::new(),
             content: None, recent_folders: Vec::new() }
     }
@@ -569,14 +607,18 @@ fn collect_ranked(state: &SearchSources, request: &Session) -> Vec<RankedItem> {
     if matches!(request.context, SearchContext::FileSearch) && parsed.filename_words.is_empty() && parsed.path_groups.is_empty()
         && !state.files.browses(&parsed, request.file_options.as_ref()) { return candidates; }
     let now = SystemTime::now().duration_since(UNIX_EPOCH).expect("clock after Unix epoch").as_secs() as i64;
+    // The file window ranks every match before paging. Only scan each path's own executions.
+    let mut by_path: HashMap<&str, Vec<&Execution>> = HashMap::new();
+    for entry in &state.history {
+        if matches!(entry.key.kind, SearchItemKind::File | SearchItemKind::Folder) {
+            by_path.entry(&entry.key.id).or_default().push(entry);
+        }
+    }
     let mut paths: Vec<_> = request.candidates.values().collect();
     paths.sort_by(|left, right| left.path.cmp(&right.path));
     for (index, candidate) in paths.into_iter().enumerate() {
         if index % 64 == 0 && request.cancelled.load(Ordering::Acquire) { return Vec::new(); }
         let options = request.file_options.as_ref();
-        if options.and_then(|options| options.modified_within_days).is_some_and(|days| {
-            !candidate.modified_at.is_some_and(|time| time >= now.saturating_sub(i64::from(days) * 86400))
-        }) { continue; }
         let criteria = options.and_then(|options| options.criteria.as_ref());
         let evidence = request.content.as_ref().and_then(|hits| hits.get(&candidate.path));
         if criteria.is_some_and(|criteria| !criteria.accepts(candidate, evidence)) { continue; }
@@ -599,8 +641,15 @@ fn collect_ranked(state: &SearchSources, request: &Session) -> Vec<RankedItem> {
                 matched.match_score = score;
                 matched.positions = filename.positions;
             }
-            let mut ranked = RankedItem::new(file_item(candidate, matched.positions), matched.match_score, &state.history, &request.query);
+            let history = by_path.get(candidate.path.as_str()).into_iter().flatten().copied();
+            let mut ranked = RankedItem::from_history(file_item(candidate, matched.positions), matched.match_score, history, &request.query);
             ranked.engine_score = Some(matched.engine_score);
+            if criteria.is_none() {
+                // Repeated use can tip close name matches, without lifting every recent file above exact names.
+                let uses = candidate.use_count.max(ranked.selections as u64);
+                let boost = uses.checked_ilog2().unwrap_or(0) as i32 * crate::files::RECENT_USE_DAILY_BOOST;
+                ranked.score = matched.engine_score.saturating_add(boost);
+            }
             if criteria.is_some() {
                 // A structured query is a semantic form of the ordinary search: its relevance joins the engine's
                 // priority, recent use, opening history and depth in one score instead of overriding them.
@@ -647,6 +696,8 @@ fn collect_ranked(state: &SearchSources, request: &Session) -> Vec<RankedItem> {
             existing.score = existing.score.max(candidate.score);
             existing.engine_score = existing.engine_score.max(candidate.engine_score);
             existing.exact = existing.exact.max(candidate.exact);
+            existing.exact_count = existing.exact_count.max(candidate.exact_count);
+            existing.selections = existing.selections.max(candidate.selections);
             existing.prefix = existing.prefix.max(candidate.prefix);
             existing.recent = existing.recent.max(candidate.recent);
             existing.low &= candidate.low;
@@ -700,6 +751,65 @@ fn effective_query(request: &Session) -> String {
     }
 }
 
+// Facets count distinct ranked rows before paging. Each dimension keeps the other one's selection.
+fn project<'a>(files: &FileConfig, options: &FileSearchOptions,
+    rows: impl Iterator<Item = (&'a SearchItem, Option<i64>, Option<u64>)>) -> FileProjection {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs() as i64;
+    let mut result = FileProjection::default();
+    let filters: Vec<_> = files.filters.iter().map(|f| {
+        let query = files.prepare(&format!("{}:", f.keyword));
+        (f.keyword.as_str(), options.filter_keywords.contains(&f.keyword), query)
+    }).collect();
+    let mut keys = Vec::new();
+    let mut candidate = Candidate::default();
+    let mut counts = vec![0u64; filters.len()];
+    for (i, (item, modified_at, size)) in rows.enumerate() {
+        if options.sort != FileSearchSort::Relevance { keys.push((item, modified_at, size)); }
+        if options.removed_paths.iter().any(|path| within(&item.target, path)) { continue; }
+        let recent = |days: u32| modified_at.is_some_and(|t| t >= now - i64::from(days) * 86400);
+        let in_range = options.modified_within_days.is_none_or(recent);
+        let mut selected = options.filter_keywords.is_empty();
+        candidate.path.clone_from(&item.target);
+        candidate.name.clone_from(&item.title);
+        candidate.is_folder = item.kind == SearchItemKind::Folder;
+        candidate.modified_at = modified_at;
+        candidate.size_bytes = size;
+        if in_range { *result.filter_counts.entry(String::new()).or_default() += 1; }
+        for ((_, active, query), count) in filters.iter().zip(&mut counts) {
+            if (in_range || *active) && files.matches_filter(&candidate, query, now) {
+                selected |= active;
+                if in_range { *count += 1; }
+            }
+        }
+        if selected {
+            for days in [0, 1, 7, 30, 90] {
+                if days == 0 || recent(days) { *result.date_counts.entry(days).or_default() += 1; }
+            }
+        }
+        if in_range && selected { result.indices.push(i as u32); }
+    }
+    for ((keyword, _, _), count) in filters.iter().zip(counts) {
+        if count != 0 { result.filter_counts.insert((*keyword).to_owned(), count); }
+    }
+    if options.sort != FileSearchSort::Relevance {
+        result.indices.sort_by(|&a, &b| {
+            let (a, at, az) = keys[a as usize];
+            let (b, bt, bz) = keys[b as usize];
+            let order = match options.sort {
+                FileSearchSort::Name => a.title.to_lowercase().cmp(&b.title.to_lowercase()),
+                FileSearchSort::Path => a.target.to_lowercase().cmp(&b.target.to_lowercase()),
+                FileSearchSort::Modified if at.is_some() != bt.is_some() => return bt.is_some().cmp(&at.is_some()),
+                FileSearchSort::Size if az.is_some() != bz.is_some() => return bz.is_some().cmp(&az.is_some()),
+                FileSearchSort::Modified => at.cmp(&bt),
+                FileSearchSort::Size => az.cmp(&bz),
+                FileSearchSort::Relevance => unreachable!(),
+            };
+            (if options.ascending { order } else { order.reverse() }).then_with(|| a.target.cmp(&b.target))
+        });
+    }
+    result
+}
+
 fn update_results(state: &SearchSources, request: &mut Session) {
     let mut ordered = merge(collect_ranked(state, request));
     // Keep relevance within each type, including after a later source supplies more matches.
@@ -708,25 +818,32 @@ fn update_results(state: &SearchSources, request: &mut Session) {
         SearchContext::FolderDialog => ordered.sort_by_key(|item| item.kind != SearchItemKind::Folder),
         _ => {}
     }
-    let explicit_sort = request.file_options.as_ref().filter(|options| options.sort != FileSearchSort::Relevance);
-    if let Some(options) = explicit_sort {
-        ordered.sort_by(|left, right| {
-            let order = match options.sort {
-                FileSearchSort::Name => left.title.to_lowercase().cmp(&right.title.to_lowercase()),
-                FileSearchSort::Modified => {
-                    let left = request.candidates.get(&left.target).and_then(|candidate| candidate.modified_at);
-                    let right = request.candidates.get(&right.target).and_then(|candidate| candidate.modified_at);
-                    match (left, right) {
-                        (Some(left), Some(right)) => left.cmp(&right),
-                        (None, Some(_)) => return std::cmp::Ordering::Greater,
-                        (Some(_), None) => return std::cmp::Ordering::Less,
-                        (None, None) => std::cmp::Ordering::Equal,
-                    }
-                },
-                FileSearchSort::Relevance => std::cmp::Ordering::Equal,
-            };
-            (if options.ascending { order } else { order.reverse() }).then_with(|| left.target.cmp(&right.target))
-        });
+    if let Some(options) = request.file_options.as_ref().filter(|o| o.criteria.is_none() || o.sort != FileSearchSort::Relevance) {
+        let projection = project(&state.files, options, ordered.iter().map(|item| {
+            let candidate = &request.candidates[&item.target];
+            (item, candidate.modified_at, candidate.size_bytes)
+        }));
+        request.filter_counts = projection.filter_counts;
+        request.date_counts = projection.date_counts;
+        // If the sidebar itself scoped recall, there is no count for the omitted dates or types.
+        if options.criteria.is_none() && (!options.filter_keywords.is_empty() || options.modified_within_days.is_some()) {
+            let query = state.files.prepare(&effective_query(request));
+            let recall = request.recall_options(&state.files, &query).unwrap();
+            if recall.modified_within_days.is_some() { request.date_counts.clear(); }
+            else if !recall.filter_keywords.is_empty() { request.filter_counts.clear(); }
+        }
+        if options.sort != FileSearchSort::Relevance {
+            let mut items: Vec<_> = ordered.into_iter().map(Some).collect();
+            ordered = projection.indices.into_iter().map(|i| items[i as usize].take().unwrap()).collect();
+        } else if projection.indices.len() != ordered.len() {
+            let mut keep = projection.indices.into_iter().peekable();
+            let mut index = 0;
+            ordered.retain(|_| {
+                let retained = keep.next_if_eq(&index).is_some();
+                index += 1;
+                retained
+            });
+        }
     }
     let total = ordered.len();
     let launcher = matches!(request.context, SearchContext::Launcher);
@@ -750,11 +867,15 @@ struct RankedItem {
 
 impl RankedItem {
     fn new(item: SearchItem, score: i32, entries: &[Execution], query: &str) -> Self {
+        Self::from_history(item, score, entries.iter(), query)
+    }
+
+    fn from_history<'a>(item: SearchItem, score: i32, entries: impl Iterator<Item = &'a Execution>, query: &str) -> Self {
         let mut ranked = Self { item, score, engine_score: None, exact: None, exact_count: 0, selections: 0, prefix: None, recent: None, low: false };
-        for entry in entries.iter().filter(|entry| entry.key == ranked.item.history_key) {
+        for entry in entries.filter(|entry| entry.key == ranked.item.history_key) {
             ranked.selections += 1;
             ranked.recent = ranked.recent.max(Some(entry.timestamp));
-            if !query.trim().is_empty() && entry.used_query == query {
+            if !query.trim().is_empty() && entry.used_query.eq_ignore_ascii_case(query) {
                 ranked.exact_count += 1;
                 ranked.exact = ranked.exact.max(Some(entry.timestamp));
             }
@@ -875,6 +996,54 @@ fn url_target(query: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // A second source must not reintroduce unrelated subsequences or discard a learned abbreviation.
+    #[test]
+    fn only_opened_files_allow_gapped_abbreviations() {
+        let root = std::env::temp_dir().join(format!("lightpath-abbreviation-{}", std::process::id()));
+        let files = root.join("files");
+        std::fs::create_dir_all(&files).unwrap();
+        let opened = files.join("Visual Studio.pdf");
+        std::fs::write(&opened, b"opened").unwrap();
+        std::fs::write(files.join("Video Summary.pdf"), b"other").unwrap();
+        let engine = SearchEngine::new(root.join("state").to_string_lossy().into_owned()).unwrap();
+        let status = engine.configure_folder_index(FolderIndexConfig { enabled: true,
+            roots: vec![crate::FolderIndexRoot { path: files.to_string_lossy().into_owned(), volume_id: "test".into() }],
+            excluded_directory_names: vec![] }).unwrap();
+        engine.rebuild_folder_index(status.generation, 0).unwrap();
+        let path = opened.to_string_lossy().into_owned();
+        engine.record_path_visit(path.clone(), false, "finder".into()).unwrap();
+        let session = engine.open_session();
+        engine.search(session, 1, "vs".into(), SearchContext::Launcher);
+        let results = || engine.get_search_results(session, 1, 0, 20).items.into_iter().map(|i| i.target).collect::<Vec<_>>();
+        assert_eq!(results(), [path.clone()]);
+        engine.search_index(session, 1);
+        assert_eq!(results(), [path]);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn facets_count_unpaged_matches_and_combine_categories_before_date() {
+        let root = std::env::temp_dir().join(format!("lightpath-facets-{}", std::process::id()));
+        let engine = SearchEngine::new(root.to_string_lossy().into_owned()).unwrap();
+        let filters = ["pdf", "png", "md"].map(|ext| crate::SearchFilter { keyword: ext.into(), title: ext.into(),
+            extensions: vec![ext.into()], search_for_files: true, search_for_folders: false, search_in_folders: vec![],
+            extra_query: String::new(), modified_within_days: None });
+        engine.set_config(SearchConfig { keywords: vec![], filters: filters.into(), priority_rules: vec![], home_path: "/Users/test".into() }).unwrap();
+        let session = engine.open_session();
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs() as i64;
+        engine.search_files(session, 1, "report".into(), FileSearchOptions { filter_keywords: vec!["pdf".into(), "png".into()],
+            modified_within_days: Some(7), sort: FileSearchSort::Size, ascending: false, ..Default::default() });
+        let file = |name: &str, time, size| Candidate { name: name.into(), path: format!("/work/{name}"),
+            modified_at: Some(time), size_bytes: Some(size), ..Default::default() };
+        engine.ingest_candidates(session, 1, vec![file("report.pdf", now, 10), file("report.png", now, 20),
+            file("report-old.pdf", 1, 30), file("report.md", now, 40)]);
+        let page = engine.get_file_search_results(session, 1, 0, 1);
+        assert_eq!(page.rows[0].item.target, "/work/report.png");
+        assert_eq!(page.total, 2);
+        assert_eq!(page.filter_counts["md"], 1);
+        assert_eq!(page.date_counts[&0], 3);
+    }
 
     // A later index batch must bring the preferred type onto the first page.
     #[test]

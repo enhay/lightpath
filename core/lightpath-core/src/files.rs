@@ -1,6 +1,6 @@
 use crate::FileSearchConceptScope;
 use crate::matcher::{fuzzy_match, keyword_matches, Match, PreparedFuzzy};
-use crate::query::{parse, ParsedQuery};
+use crate::query::ParsedQuery;
 use crate::{Candidate, HistoryKey, PriorityLevel, SearchConfig, SearchError, SearchFilter, SearchItem, SearchItemKind};
 use regex::Regex;
 use std::collections::HashSet;
@@ -380,7 +380,7 @@ impl FileConfig {
         let mut keywords = HashSet::new();
         let mut filters = config.filters.clone();
         for filter in &mut filters {
-            if filter.keyword.is_empty() || filter.keyword.chars().any(|c| c.is_whitespace() || matches!(c, ':' | '/' | '\\')) {
+            if filter.keyword.is_empty() || filter.keyword.chars().any(|c| c.is_whitespace() || matches!(c, ':' | '：' | '/' | '\\')) {
                 return Err(invalid("过滤器关键字不能为空或包含分隔符"));
             }
             if !keywords.insert(filter.keyword.to_lowercase()) { return Err(invalid(format!("过滤器关键字重复：{}", filter.keyword))); }
@@ -408,16 +408,17 @@ impl FileConfig {
             let Some(filter) = config.filters.iter().find(|filter| filter.keyword.eq_ignore_ascii_case(keyword)) else { return Ok(()); };
             let key = filter.keyword.to_lowercase();
             if !active.insert(key.clone()) { return Err(invalid(format!("过滤器附加查询循环引用：{}", filter.keyword))); }
-            for nested in parse(&filter.extra_query).filters { extras(config, &nested, active, output)?; }
+            for nested in crate::query::parse_with_filters(&filter.extra_query, &config.filters).filters { extras(config, &nested, active, output)?; }
             if !filter.extra_query.is_empty() { output.push(filter.extra_query.clone()); }
             active.remove(&key);
             Ok(())
         }
-        let original = parse(query);
+        let original = crate::query::parse_with_filters(query, &self.filters);
         let mut prefixes = Vec::new();
         for keyword in &original.filters { extras(self, keyword, &mut HashSet::new(), &mut prefixes)?; }
         prefixes.push(query.to_owned());
-        let mut parsed = parse(&prefixes.join(" "));
+        if prefixes.len() == 1 { return Ok(original); }
+        let mut parsed = crate::query::parse_with_filters(&prefixes.join(" "), &self.filters);
         parsed.skip_apps = original.skip_apps;
         parsed.allow_final_pinyin_prefix = original.allow_final_pinyin_prefix;
         Ok(parsed)
@@ -431,21 +432,51 @@ impl FileConfig {
     /// Legacy windows browse by date or extension category. Structured requests have already
     /// validated that an unrestricted volume recall has a name, extension, or date condition.
     pub fn browses(&self, query: &ParsedQuery, options: Option<&crate::FileSearchOptions>) -> bool {
-        options.is_some_and(|options| options.criteria.is_some()) || options.and_then(|options| options.modified_within_days).is_some() || query.filters.iter().any(|keyword| self.filters.iter()
+        query.has_anchor() || options.is_some_and(|options| options.criteria.is_some()
+            || self.sidebar_queries(options).iter().any(|q| self.browses(q, None) || !q.filename_words.is_empty()))
+            || options.and_then(|options| options.modified_within_days).is_some() || query.filters.iter().any(|keyword| self.filters.iter()
             .any(|filter| filter.keyword.eq_ignore_ascii_case(keyword) && (!filter.extensions.is_empty() || filter.modified_within_days.is_some())))
+    }
+
+    pub fn sidebar_queries(&self, options: &crate::FileSearchOptions) -> Vec<ParsedQuery> {
+        self.filters.iter().filter(|f| options.filter_keywords.contains(&f.keyword))
+            .map(|f| self.prepare(&format!("{}:", f.keyword))).collect()
+    }
+
+    pub fn matches_filter(&self, candidate: &Candidate, query: &ParsedQuery, now: i64) -> bool {
+        self.matches_constraints(candidate, query, now) &&
+            (query.filename_words.is_empty() || keyword_matches(&candidate.name, &query.filename_words.join(" ")))
     }
 
     /// Recall uses the expanded filters; the engine still applies every condition to results.
     /// Only `browse` contexts recall by conditions alone, without a name word.
     pub fn spotlight_query(&self, query: &ParsedQuery, options: Option<&crate::FileSearchOptions>, browse: bool) -> Option<String> {
         if let Some(criteria) = options.and_then(|options| options.criteria.as_ref()) { return Some(criteria.spotlight_expression()); }
-        fn spotlight_escape(value: &str) -> String {
-            value.replace('\\', "\\\\").replace('"', "\\\"").replace('*', "\\*").replace('?', "\\?")
-        }
         let mut clauses: Vec<String> = query.filename_words.iter().filter(|word| word.chars().count() >= 2)
             .map(|word| format!("kMDItemFSName == \"*{}*\"cd", spotlight_escape(word))).collect();
-        if clauses.is_empty() && !(browse && self.browses(query, options)) { return None; }
-        let mut days = options.and_then(|options| options.modified_within_days);
+        for phrase in &query.phrases {
+            clauses.push(format!("kMDItemFSName == \"*{}*\"cd", spotlight_escape(phrase)));
+        }
+        if !query.extensions.is_empty() {
+            clauses.push(format!("({})", query.extensions.iter().map(|ext|
+                format!("kMDItemFSName == \"*.{}\"cd", spotlight_escape(ext))).collect::<Vec<_>>().join(" || ")));
+        }
+        if let Some(time) = query.modified_after { clauses.push(format!("kMDItemFSContentChangeDate >= $time.absolute({})", i128::from(time) - 978307200)); }
+        if let Some(time) = query.modified_before { clauses.push(format!("kMDItemFSContentChangeDate < $time.absolute({})", i128::from(time) - 978307200)); }
+        if let Some(size) = query.size_min { clauses.push(format!("kMDItemFSSize >= {size}")); }
+        if let Some(size) = query.size_max { clauses.push(format!("kMDItemFSSize <= {size}")); }
+        let mut days = None;
+        if clauses.is_empty() {
+            if !(browse && self.browses(query, options)) { return None; }
+            if let Some(options) = options {
+                days = options.modified_within_days;
+                if days.is_none() && query.filters.is_empty() {
+                    let branches = self.sidebar_queries(options).into_iter().filter_map(|q|
+                        self.spotlight_query(&q, None, true).map(|s| format!("({s})"))).collect::<Vec<_>>();
+                    if !branches.is_empty() { return Some(branches.join(" || ")); }
+                }
+            }
+        }
         for keyword in &query.filters {
             let filter = self.filters.iter().find(|filter| filter.keyword.eq_ignore_ascii_case(keyword))?;
             match (filter.search_for_files, filter.search_for_folders) {
@@ -463,7 +494,7 @@ impl FileConfig {
             if let Some(limit) = filter.modified_within_days { days = Some(days.map_or(limit, |days| days.min(limit))); }
         }
         if let Some(days) = days { clauses.push(format!("kMDItemFSContentChangeDate >= $time.now(-{})", u64::from(days) * 86400)); }
-        Some(clauses.join(" && "))
+        (!clauses.is_empty()).then(|| clauses.join(" && "))
     }
 
     pub fn explicitly_includes_uncommon(&self, candidate: &Candidate, criteria: &crate::FileSearchCriteria) -> bool {
@@ -474,17 +505,51 @@ impl FileConfig {
 
     pub fn priority(&self, candidate: &Candidate) -> PriorityLevel { self.priority_with_hidden(candidate, false) }
 
-    fn priority_with_hidden(&self, candidate: &Candidate, hidden: bool) -> PriorityLevel {
+    pub(crate) fn priority_with_hidden(&self, candidate: &Candidate, hidden: bool) -> PriorityLevel {
         let noisy = hidden || candidate.path.split('/').any(|part| part == "node_modules" || part.starts_with('.'))
             || (!self.home_path.is_empty() && within(&candidate.path, &format!("{}/Library", self.home_path)));
         let mut level = if noisy { PriorityLevel::Low } else { PriorityLevel::Normal };
+        let mut specificity = 0;
         for rule in &self.rules {
-            if rule.folder.as_ref().is_some_and(|folder| within(&candidate.path, folder))
-                || rule.filename.as_ref().is_some_and(|regex| regex.is_match(&candidate.name)) {
+            if let Some(folder) = &rule.folder {
+                if folder.len() >= specificity && within(&candidate.path, folder) {
+                    specificity = folder.len();
+                    level = rule.level;
+                }
+            } else if rule.filename.as_ref().is_some_and(|regex| regex.is_match(&candidate.name)) {
                 level = rule.level;
             }
         }
         level
+    }
+
+    pub fn matches_constraints(&self, candidate: &Candidate, query: &ParsedQuery, now: i64) -> bool {
+        if !query.accepts_name(&candidate.name, candidate.is_folder)
+            || !query.accepts_metadata(candidate.modified_at, candidate.size_bytes, candidate.is_folder) { return false; }
+        for keyword in &query.filters {
+            let Some(filter) = self.filters.iter().find(|filter| filter.keyword.eq_ignore_ascii_case(keyword)) else { return false; };
+            if (candidate.is_folder && !filter.search_for_folders) || (!candidate.is_folder && !filter.search_for_files) { return false; }
+            if !filter.extensions.is_empty() {
+                let extension = Path::new(&candidate.name).extension().and_then(|s| s.to_str()).unwrap_or("");
+                if candidate.is_folder || !filter.extensions.iter().any(|allowed| allowed.trim_start_matches('.').eq_ignore_ascii_case(extension)) { return false; }
+            }
+            if !filter.search_in_folders.is_empty() && !filter.search_in_folders.iter().any(|folder| within(&candidate.path, folder)) { return false; }
+            if let Some(days) = filter.modified_within_days {
+                if !candidate.modified_at.is_some_and(|time| time >= now.saturating_sub(i64::from(days) * 86400)) { return false; }
+            }
+        }
+        if query.path_groups.is_empty() { return true; }
+        let parent = Path::new(&candidate.path).parent().and_then(|parent| parent.to_str()).unwrap_or("/");
+        let components: Vec<_> = parent.split('/').filter(|part| !part.is_empty()).collect();
+        for group in &query.path_groups {
+            let mut next = 0;
+            for fragment in group {
+                let found = components.iter().enumerate().skip(next).find(|(_, component)| keyword_matches(component, fragment));
+                let Some((index, _)) = found else { return false; };
+                next = index + 1;
+            }
+        }
+        true
     }
 
     pub fn matched(&self, candidate: &Candidate, query: &ParsedQuery, now: i64, hide_low: bool) -> Option<FileMatch> {
@@ -498,32 +563,11 @@ impl FileConfig {
     fn matched_source(&self, candidate: &Candidate, query: &ParsedQuery, now: i64, hide_low: bool, indexed: Option<&IndexedMatch>) -> Option<FileMatch> {
         let priority = self.priority_with_hidden(candidate, indexed.is_some_and(|matched| matched.hidden));
         if matches!(priority, PriorityLevel::Ignore | PriorityLevel::NoIndex) || (hide_low && priority == PriorityLevel::Low) { return None; }
-        for keyword in &query.filters {
-            let Some(filter) = self.filters.iter().find(|filter| filter.keyword.eq_ignore_ascii_case(keyword)) else { return None; };
-            if (candidate.is_folder && !filter.search_for_folders) || (!candidate.is_folder && !filter.search_for_files) { return None; }
-            if !filter.extensions.is_empty() {
-                let extension = Path::new(&candidate.name).extension().and_then(|s| s.to_str()).unwrap_or("");
-                if candidate.is_folder || !filter.extensions.iter().any(|allowed| allowed.trim_start_matches('.').eq_ignore_ascii_case(extension)) { return None; }
-            }
-            if !filter.search_in_folders.is_empty() && !filter.search_in_folders.iter().any(|folder| within(&candidate.path, folder)) { return None; }
-            if let Some(days) = filter.modified_within_days {
-                if !candidate.modified_at.is_some_and(|time| time >= now.saturating_sub(i64::from(days) * 86400)) { return None; }
-            }
-        }
-        if indexed.is_none() {
+        if !self.matches_constraints(candidate, query, now) { return None; }
+        if indexed.is_none() && candidate.use_count == 0 && candidate.last_used_at.is_none() {
             let mut filename_query = query.filename_words.join(" ");
             if !query.allow_final_pinyin_prefix { filename_query.push(' '); }
             if !keyword_matches(&candidate.name, &filename_query) { return None; }
-        }
-        let parent = Path::new(&candidate.path).parent().and_then(|parent| parent.to_str()).unwrap_or("/");
-        let components: Vec<_> = parent.split('/').filter(|part| !part.is_empty()).collect();
-        for group in &query.path_groups {
-            let mut next = 0;
-            for fragment in group {
-                let found = components.iter().enumerate().skip(next).find(|(_, component)| keyword_matches(component, fragment));
-                let Some((index, _)) = found else { return None; };
-                next = index + 1;
-            }
         }
         let (match_score, positions) = if let Some(indexed) = indexed {
             (indexed.filename.score, indexed.filename.positions.clone())
@@ -531,10 +575,9 @@ impl FileConfig {
             let mut score = 0i32;
             let mut positions = Vec::new();
             for term in &query.filename_words {
-                if let Some(matched) = fuzzy_match(&candidate.name, term) {
-                    score = score.saturating_add(matched.score);
-                    positions.extend(matched.positions);
-                }
+                let matched = fuzzy_match(&candidate.name, term)?;
+                score = score.saturating_add(matched.score);
+                positions.extend(matched.positions);
             }
             positions.sort_unstable(); positions.dedup();
             (score.max(1), positions)
@@ -544,7 +587,7 @@ impl FileConfig {
             (RECENT_USE_DAYS - days).max(0) as i32 * RECENT_USE_DAILY_BOOST
         }).unwrap_or(0);
         let priority_score = match priority { PriorityLevel::High => HIGH_PRIORITY_BOOST, PriorityLevel::Low => -LOW_PRIORITY_PENALTY, _ => 0 };
-        let engine_score = match_score.saturating_add(priority_score).saturating_add(usage).saturating_sub(components.len() as i32 * PATH_DEPTH_PENALTY);
+        let engine_score = match_score.saturating_add(priority_score).saturating_add(usage).saturating_sub(candidate.path.matches('/').count().saturating_sub(1) as i32 * PATH_DEPTH_PENALTY);
         Some(FileMatch { match_score, engine_score, positions, low: priority == PriorityLevel::Low })
     }
 }
@@ -562,6 +605,10 @@ impl IndexedNameMatcher {
         Self { terms: query.filename_words.iter().enumerate().map(|(index, word)| {
             PreparedFuzzy::new(word, query.allow_final_pinyin_prefix && index + 1 == query.filename_words.len())
         }).collect() }
+    }
+
+    pub fn contiguous(&self, name: &str) -> bool {
+        self.terms.iter().all(|term| term.matches_contiguous(name))
     }
 
     pub fn matched(&self, name: &str) -> Option<Match> {
@@ -630,6 +677,16 @@ mod tests {
         assert_eq!(accepted.map(|matched| matched.positions), Some(vec![0, 1, 2, 3, 4, 6, 7]));
         assert!(config.matched(&candidate("/Users/test/src/proj/final-报告.md", "final-报告.md"), &query, 1000, false).is_none());
         assert!(config.matched(&candidate("/Users/test/proj/src/final-报告.png", "final-报告.png"), &query, 1000, false).is_none());
+    }
+
+    #[test]
+    fn a_broad_priority_cannot_reveal_an_ignored_subfolder() {
+        let config = FileConfig::new(&SearchConfig { keywords: vec![], filters: vec![], home_path: "/Users/test".into(),
+            priority_rules: vec![
+                PriorityRule { folder: Some("/work/private".into()), filename_regex: None, level: PriorityLevel::Ignore },
+                PriorityRule { folder: Some("/work".into()), filename_regex: None, level: PriorityLevel::High },
+            ] }).unwrap();
+        assert_eq!(config.priority(&candidate("/work/private/report.md", "report.md")), PriorityLevel::Ignore);
     }
 
     // A noise-filter rewrite must not reinterpret configured filename regexes as path regexes.

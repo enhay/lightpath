@@ -40,6 +40,8 @@ struct Node {
     name_len: u32,
     flags: u8,
     mtime: u32,
+    // getattrlistbulk omits data length for directories and unsupported volumes.
+    size: i64,
     letters: u64,
 }
 
@@ -54,10 +56,10 @@ struct Snapshot {
 
 impl Snapshot {
     fn new(config_key: String, event_id: u64) -> Self {
-        Self { version: 3, config_key, event_id, nodes: Vec::new(), names: Vec::new() }
+        Self { version: 4, config_key, event_id, nodes: Vec::new(), names: Vec::new() }
     }
 
-    fn push(&mut self, parent: u32, name: &str, flags: u8, mtime: u32) -> Result<u32, SearchError> {
+    fn push(&mut self, parent: u32, name: &str, flags: u8, mtime: u32, size: i64) -> Result<u32, SearchError> {
         let name: String = name.nfc().collect();
         let id = u32::try_from(self.nodes.len()).map_err(error)?;
         if id == ROOT { return Err(error("索引条目超出表容量")); }
@@ -65,7 +67,7 @@ impl Snapshot {
         let name_len = u32::try_from(name.len()).map_err(error)?;
         name_offset.checked_add(name_len).ok_or_else(|| error("索引名称池超出容量"))?;
         self.names.extend_from_slice(name.as_bytes());
-        self.nodes.push(Node { parent, name_offset, name_len, flags, mtime, letters: letter_mask(&name) });
+        self.nodes.push(Node { parent, name_offset, name_len, flags, mtime, size, letters: letter_mask(&name) });
         Ok(id)
     }
 
@@ -76,7 +78,7 @@ impl Snapshot {
             if node.flags & DELETED != 0 { continue; }
             let parent = if node.parent == ROOT { ROOT } else { moved[node.parent as usize] };
             let name = std::str::from_utf8(&self.names[node.name_offset as usize..(node.name_offset + node.name_len) as usize]).map_err(error)?;
-            moved[index] = compact.push(parent, name, node.flags, node.mtime)?;
+            moved[index] = compact.push(parent, name, node.flags, node.mtime, node.size)?;
         }
         *self = compact;
         Ok(())
@@ -106,7 +108,7 @@ impl Table {
             _ => { let node = &self.archived().unwrap().nodes[index]; Node {
                 parent: node.parent.to_native(), name_offset: node.name_offset.to_native(),
                 name_len: node.name_len.to_native(), flags: node.flags, mtime: node.mtime.to_native(),
-                letters: node.letters.to_native(),
+                letters: node.letters.to_native(), size: node.size.to_native(),
             } },
         }
     }
@@ -151,7 +153,7 @@ impl Table {
         // mutates a published file. Maps hold the old inode across replacement.
         let mapping = unsafe { MmapOptions::new().map(&file) }.map_err(error)?;
         let archived = rkyv::access::<ArchivedSnapshot, rkyv::rancor::Error>(&mapping).map_err(error)?;
-        if archived.version.to_native() != 3 { return Err(error("索引快照版本不兼容，请重建索引")); }
+        if archived.version.to_native() != 4 { return Err(error("索引快照版本不兼容，请重建索引")); }
         for (index, node) in archived.nodes.iter().enumerate() {
             let parent = node.parent.to_native();
             if parent != ROOT && parent as usize >= index { return Err(error("索引快照父节点无效")); }
@@ -268,6 +270,33 @@ impl FolderIndex {
         }).collect()
     }
 
+    pub fn diagnose(&self, path: &str) -> crate::IndexDiagnosis {
+        use crate::IndexDiagnosis::*;
+        let Ok(metadata) = std::fs::symlink_metadata(path) else { return Missing; };
+        let name = Path::new(path).file_name().and_then(|s| s.to_str()).unwrap_or(path);
+        let candidate = empty_candidate(path.into(), name.into(), metadata.is_dir(), None);
+        let (table, files, config) = {
+            let state = self.state.lock().expect("index state");
+            match state.files.priority(&candidate) {
+                PriorityLevel::Ignore => return Ignored,
+                PriorityLevel::NoIndex => return Excluded,
+                _ => {}
+            }
+            let Some(config) = state.config.as_ref().filter(|c| c.enabled) else { return Disabled; };
+            if !config.roots.iter().any(|root| within(path, &root.path)) { return OutsideRoots; }
+            let Some(table) = state.table.clone().filter(|_| state.ready) else { return Preparing; };
+            (table, state.files.clone(), config.clone())
+        };
+        if !allowed_event_path(path, &config, &files, &self.own_directory()) { return Excluded; }
+        for i in 0..table.len() {
+            let node = table.node(i);
+            if node.flags & DELETED == 0 && (node.parent == ROOT || table.name(&node) == name) && table.path(i) == path {
+                return if files.priority_with_hidden(&candidate, node.flags & HIDDEN != 0) == PriorityLevel::Low { LowPriority } else { Indexed };
+            }
+        }
+        NotIndexed
+    }
+
     pub fn exclusions(&self) -> Vec<String> {
         self.state.lock().expect("index state").config.as_ref().map(|config| config.excluded_directory_names.clone()).unwrap_or_default()
     }
@@ -370,7 +399,7 @@ impl FolderIndex {
             || (parent != ROOT && snapshot.nodes[parent as usize].flags & HIDDEN != 0);
         let flags = if root_metadata.is_dir() { DIRECTORY } else { 0 } | if root_metadata.is_symlink() { SYMLINK } else { 0 }
             | if hidden { HIDDEN } else { 0 };
-        let id = snapshot.push(parent, name, flags, mtime)?;
+        let id = snapshot.push(parent, name, flags, mtime, if root_metadata.is_file() { root_metadata.len() as i64 } else { -1 })?;
         if !root_metadata.is_dir() { return Ok(()); }
         directories.insert(path.to_owned(), id);
         let walk = Walk { index: self, generation, config, files, own_directory, device,
@@ -539,7 +568,7 @@ impl FolderIndex {
         };
         let Some(table) = table else { return (generation, Vec::new()); };
         // Only file search windows pass options; elsewhere any filter keeps the historical index recall.
-        let conditions = if options.is_some() { files.browses(query, options) } else { !query.filters.is_empty() };
+        let conditions = if options.is_some() { files.browses(query, options) } else { !query.filters.is_empty() || query.has_anchor() };
         if query.path_groups.is_empty() && !conditions && query.filename_words.iter().all(|word| word.chars().count() < 2) {
             // Spotlight recall skips the same queries: a lone character matches most of the index.
             return (generation, Vec::new());
@@ -548,9 +577,14 @@ impl FolderIndex {
         let criteria = options.and_then(|options| options.criteria.as_ref());
         if criteria.is_some_and(|criteria| !criteria.has_index_anchor() && criteria.needs_metadata()) { return (generation, Vec::new()); }
         let hide_low = options.is_some_and(|options| !options.include_uncommon);
-        let modified_since = options.and_then(|options| options.modified_within_days)
+        let browse = query.filters.is_empty() && !query.has_anchor() && query.filename_words.iter().all(|word| word.chars().count() < 2);
+        let sidebar = options.filter(|o| browse && o.modified_within_days.is_none()).map(|o| files.sidebar_queries(o)).unwrap_or_default();
+        let needs_size = query.needs_size() || options.is_some_and(|o| o.sort == crate::FileSearchSort::Size)
+            || files.filters.iter().any(|f| files.prepare(&format!("{}:", f.keyword)).needs_size());
+        let modified_since = options.filter(|_| browse || !query.filters.is_empty()).and_then(|options| options.modified_within_days)
             .map(|days| now.saturating_sub(i64::from(days) * 86400));
         let matcher = IndexedNameMatcher::new(query);
+        let opened_names: HashSet<_> = history.iter().filter_map(|p| p.rsplit('/').next()).collect();
         let chunks: Option<Vec<_>> = (0..table.len().div_ceil(QUERY_CHUNK)).into_par_iter().map(|chunk| {
             let mut kept = Vec::new();
             let mut ranked = Vec::new();
@@ -560,15 +594,33 @@ impl FolderIndex {
                 if node.flags & DELETED != 0 || node.letters & required != required { continue; }
                 let modified_at = (node.mtime != 0).then_some(i64::from(node.mtime));
                 if modified_since.is_some_and(|since| !modified_at.is_some_and(|time| time >= since)) { continue; }
+                let size = u64::try_from(node.size).ok();
+                if (!query.needs_size() || size.is_some()) && !query.accepts_metadata(modified_at, size, node.flags & DIRECTORY != 0) { continue; }
                 let stored_name = table.name(&node);
                 let name = if node.parent == ROOT { Path::new(stored_name).file_name().and_then(|name| name.to_str()).unwrap_or(stored_name) } else { stored_name };
+                if !query.accepts_name(name, node.flags & DIRECTORY != 0) { continue; }
+                let mut path = None;
+                if !matcher.contiguous(name) {
+                    // A previous selection can still match an abbreviation even if its visit aged out.
+                    if !opened_names.contains(name) { continue; }
+                    let full = table.path(index);
+                    if !history.contains(&full) { continue; }
+                    path = Some(full);
+                }
                 let Some(filename) = matcher.matched(name) else { continue; };
                 let filename = if let Some(criteria) = criteria {
                     let Some(filename) = criteria.filename_match(name) else { continue; };
                     filename
                 } else { filename };
                 let matched = IndexedMatch { filename, hidden: node.flags & HIDDEN != 0 };
-                let mut candidate = empty_candidate(table.path(index), name.to_owned(), node.flags & DIRECTORY != 0, modified_at);
+                let mut candidate = empty_candidate(path.unwrap_or_else(|| table.path(index)), name.to_owned(), node.flags & DIRECTORY != 0, modified_at);
+                if !candidate.is_folder {
+                    candidate.size_bytes = size;
+                    if criteria.is_none() && candidate.size_bytes.is_none() && needs_size {
+                        candidate.size_bytes = std::fs::metadata(&candidate.path).ok().map(|m| m.len());
+                    }
+                }
+                if !sidebar.is_empty() && !sidebar.iter().any(|q| files.matches_filter(&candidate, q, now)) { continue; }
                 if criteria.is_some_and(|criteria| !criteria.accepts_base(&candidate)) { continue; }
                 let hide_low = hide_low && !criteria.is_some_and(|criteria| files.explicitly_includes_uncommon(&candidate, criteria));
                 let Some(file_match) = files.matched_indexed(&candidate, query, now, hide_low, &matched) else { continue; };
@@ -618,7 +670,7 @@ fn field<T: Copy>(record: &[u8], offset: usize) -> Option<T> {
     Some(unsafe { std::ptr::read_unaligned(bytes.as_ptr().cast()) })
 }
 
-struct Listed { name: String, flags: u8, mtime: u32, directory: Option<(Vec<u8>, String)> }
+struct Listed { name: String, flags: u8, mtime: u32, size: i64, directory: Option<(Vec<u8>, String)> }
 
 struct Walk<'a> {
     index: &'a FolderIndex,
@@ -643,7 +695,7 @@ impl Walk<'_> {
             let (snapshot, directories) = &mut *output;
             for entry in listed {
                 if entry.directory.as_ref().is_some_and(|(_, path)| directories.contains_key(path)) { continue; }
-                let child = match snapshot.push(id, &entry.name, entry.flags, entry.mtime) {
+                let child = match snapshot.push(id, &entry.name, entry.flags, entry.mtime, entry.size) {
                     Ok(child) => child,
                     Err(failure) => { *self.failure.lock().expect("scan failure") = Some(failure); return; },
                 };
@@ -666,7 +718,7 @@ impl Walk<'_> {
         let mut request = libc::attrlist { bitmapcount: libc::ATTR_BIT_MAP_COUNT, reserved: 0,
             commonattr: libc::ATTR_CMN_RETURNED_ATTRS | ATTR_CMN_ERROR | libc::ATTR_CMN_NAME | libc::ATTR_CMN_OBJTYPE
                 | libc::ATTR_CMN_MODTIME | libc::ATTR_CMN_FLAGS,
-            volattr: 0, dirattr: libc::ATTR_DIR_MOUNTSTATUS, fileattr: 0, forkattr: 0 };
+            volattr: 0, dirattr: libc::ATTR_DIR_MOUNTSTATUS, fileattr: libc::ATTR_FILE_DATALENGTH, forkattr: 0 };
         ATTRIBUTE_BUFFER.with_borrow_mut(|buffer| loop {
             let count = unsafe { libc::getattrlistbulk(descriptor, &mut request as *mut libc::attrlist as *mut libc::c_void,
                 buffer.as_mut_ptr().cast(), buffer.len(), 0) };
@@ -712,6 +764,8 @@ impl Walk<'_> {
         let mount_point = returned.dirattr & libc::ATTR_DIR_MOUNTSTATUS != 0
             && field::<u32>(record, offset)? & libc::DIR_MNTSTATUS_MNTPOINT != 0;
 
+        if returned.dirattr & libc::ATTR_DIR_MOUNTSTATUS != 0 { offset += 4; }
+        let size = if returned.fileattr & libc::ATTR_FILE_DATALENGTH != 0 { field::<i64>(record, offset)? } else { -1 };
         let name = std::str::from_utf8(raw_name).ok()?;
         let name: String = if name.is_ascii() { name.to_owned() } else { name.nfc().collect() };
         let is_directory = kind == VDIR;
@@ -728,7 +782,7 @@ impl Walk<'_> {
         if self.files.priority(&empty_candidate(child.clone(), name.clone(), is_directory, None)) == PriorityLevel::NoIndex { return None; }
         let hidden = hidden || name.starts_with('.') || file_flags & libc::UF_HIDDEN != 0;
         let flags = if is_directory { DIRECTORY } else { 0 } | if kind == VLNK { SYMLINK } else { 0 } | if hidden { HIDDEN } else { 0 };
-        Some(Listed { name, flags, mtime, directory: is_directory.then_some((raw_child, child)) })
+        Some(Listed { name, flags, mtime, size, directory: is_directory.then_some((raw_child, child)) })
     }
 }
 
@@ -778,10 +832,10 @@ mod tests {
     fn empty_query_recalls_index_by_category_or_date_and_prepares_spotlight() {
         let index = FolderIndex::new("/tmp/lightpath-condition-index-test");
         let mut snapshot = Snapshot::new(String::new(), 0);
-        let root = snapshot.push(ROOT, "/reports", DIRECTORY, 0).unwrap();
-        snapshot.push(root, "report.pdf", 0, 100000).unwrap();
-        snapshot.push(root, "old.pdf", 0, 1).unwrap();
-        snapshot.push(root, "note.txt", 0, 100000).unwrap();
+        let root = snapshot.push(ROOT, "/reports", DIRECTORY, 0, -1).unwrap();
+        snapshot.push(root, "report.pdf", 0, 100000, -1).unwrap();
+        snapshot.push(root, "old.pdf", 0, 1, -1).unwrap();
+        snapshot.push(root, "note.txt", 0, 100000, -1).unwrap();
         index.state.lock().unwrap().table = Some(Arc::new(Table::Owned(snapshot)));
         let files = FileConfig::new(&crate::SearchConfig { keywords: Vec::new(), priority_rules: Vec::new(), home_path: "/Users/test".into(),
             filters: vec![crate::SearchFilter { keyword: "pdf".into(), title: "PDF".into(), search_for_files: true, search_for_folders: false,
@@ -806,13 +860,13 @@ mod tests {
     fn file_search_window_retains_all_index_matches() {
         let index = FolderIndex::new("/tmp/lightpath-window-index-test");
         let mut snapshot = Snapshot::new(String::new(), 0);
-        let root = snapshot.push(ROOT, "/reports", DIRECTORY, 0).unwrap();
+        let root = snapshot.push(ROOT, "/reports", DIRECTORY, 0, -1).unwrap();
         let expected: HashSet<_> = (0..3072).map(|number| {
             let name = format!("风控报告-{number}.pdf");
-            snapshot.push(root, &name, 0, 0).unwrap();
+            snapshot.push(root, &name, 0, 0, -1).unwrap();
             format!("/reports/{name}")
         }).collect();
-        snapshot.push(root, "说明.txt", 0, 0).unwrap();
+        snapshot.push(root, "说明.txt", 0, 0, -1).unwrap();
         index.state.lock().unwrap().table = Some(Arc::new(Table::Owned(snapshot)));
         let files = FileConfig::empty();
         let options = FileSearchOptions::default();

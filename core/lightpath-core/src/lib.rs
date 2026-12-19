@@ -128,6 +128,11 @@ pub fn match_text(text: String, query: String) -> Option<TextMatch> {
 }
 
 #[uniffi::export]
+pub fn validate_search_config(config: SearchConfig) -> Result<(), SearchError> {
+    files::FileConfig::new(&config).map(|_| ())
+}
+
+#[uniffi::export]
 pub fn validate_filename_regex(pattern: String) -> Result<(), SearchError> {
     regex::Regex::new(&pattern).map(|_| ()).map_err(|error| SearchError::Configuration { message: format!("文件名正则无效：{error}") })
 }
@@ -154,7 +159,7 @@ pub struct Results {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
-pub enum FileSearchSort { Relevance, Name, Modified }
+pub enum FileSearchSort { Relevance, Name, Modified, Path, Size }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
 pub enum FileSearchItemType { Any, File, Folder }
@@ -243,12 +248,16 @@ pub struct FileSearchOptions {
     pub include_uncommon: bool,
     pub sort: FileSearchSort,
     pub ascending: bool,
+    #[uniffi(default = [])]
+    pub filter_keywords: Vec<String>,
+    #[uniffi(default = [])]
+    pub removed_paths: Vec<String>,
 }
 
 impl Default for FileSearchOptions {
     fn default() -> Self {
         Self { criteria: None, filter_keyword: None, modified_within_days: None, include_uncommon: false,
-            sort: FileSearchSort::Relevance, ascending: false }
+            sort: FileSearchSort::Relevance, ascending: false, filter_keywords: vec![], removed_paths: vec![] }
     }
 }
 
@@ -275,7 +284,19 @@ pub struct FileSearchResults {
     pub query_id: u64,
     pub rows: Vec<FileSearchRow>,
     pub total: u64,
+    pub filter_counts: std::collections::HashMap<String, u64>,
+    pub date_counts: std::collections::HashMap<u32, u64>,
 }
+
+#[derive(Default, uniffi::Record)]
+pub struct FileProjection {
+    pub indices: Vec<u32>,
+    pub filter_counts: std::collections::HashMap<String, u64>,
+    pub date_counts: std::collections::HashMap<u32, u64>,
+}
+
+#[derive(uniffi::Enum, PartialEq, Debug)]
+pub enum IndexDiagnosis { Missing, Ignored, Excluded, Disabled, OutsideRoots, Preparing, NotIndexed, LowPriority, Indexed }
 
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct FolderIndexRoot { pub path: String, pub volume_id: String }

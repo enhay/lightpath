@@ -50,7 +50,12 @@ public enum ChatFileLocations {
         // user rules follow them, so an explicit hidden, excluded, low or high rule still wins.
         let defaults = settings.priorityRules.filter(isShippedDemotion)
         let explicit = settings.priorityRules.filter { !isShippedDemotion($0) }
-        result.priorityRules = defaults + directories.map {
+        // An automatic exception must not outrank a user rule on its parent.
+        let parents = explicit.filter { $0.kind == "folder" }.map { canonical($0.pattern) }
+        let exceptions = directories.filter { path in
+            !parents.contains { $0 != path && within(path, root: $0) }
+        }
+        result.priorityRules = defaults + exceptions.map {
             PriorityRuleDefinition(kind: "folder", pattern: $0, level: "normal")
         } + explicit
         return result

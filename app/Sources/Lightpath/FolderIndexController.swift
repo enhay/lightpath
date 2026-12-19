@@ -87,6 +87,23 @@ final class FolderIndexController: ObservableObject {
         permissionWindow?.close()
     }
 
+    func diagnose(_ url: URL) async -> String {
+        if needsPermission { return L10n.text("增强索引需要完全磁盘访问权限") }
+        let engine = engine
+        let result = await Task.detached { engine.diagnoseIndex(path: url.path) }.value
+        switch result {
+        case .disabled: return L10n.text("增强索引未开启")
+        case .missing: return L10n.text("文件不存在或无法访问")
+        case .ignored: return L10n.text("搜索优先级已设为忽略")
+        case .excluded: return L10n.text("已排除索引")
+        case .outsideRoots: return L10n.text("不在索引目录内")
+        case .preparing: return L10n.text("正在准备增强搜索，普通搜索仍可使用。")
+        case .notIndexed: return L10n.text("未收录，请重建索引")
+        case .lowPriority: return L10n.text("已收录，需勾选“不常用文件”")
+        case .indexed: return L10n.text("已收录")
+        }
+    }
+
     func rebuild() throws {
         guard configuration.value.fileSearch.enhancedIndexEnabled else {
             throw Self.failure(L10n.text("请先在菜单中开启增强索引"))

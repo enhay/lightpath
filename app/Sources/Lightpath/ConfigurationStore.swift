@@ -155,9 +155,13 @@ enum ConfigurationDefaults {
         ("amazon", "Amazon", "https://www.amazon.com/s?field-keywords={query}"),
         ("ebay", "eBay", "https://www.ebay.com/sch/?_nkw={query}"),
         ("imdb", "IMDb", "https://www.imdb.com/find?s=all&q={query}"),
-        ("gmail", "Gmail", "https://mail.google.com/"),
-        ("twitter", "Twitter", "https://twitter.com/"),
-        ("facebook", "Facebook", "https://www.facebook.com/")
+        ("gmail", "Gmail", "https://mail.google.com/mail/u/0/#search/{query}"),
+        ("x", "X", "https://x.com/search?q={query}"),
+        ("facebook", "Facebook", "https://www.facebook.com/search/top/?q={query}"),
+        ("bilibili", "Bilibili", "https://search.bilibili.com/all?keyword={query}"),
+        ("douyin", "抖音", "https://www.douyin.com/search/{query}"),
+        ("taobao", "淘宝", "https://s.taobao.com/search?q={query}"),
+        ("yandex", "Yandex", "https://yandex.com/search/?text={query}")
     ].map { keyword, title, url in
         WebSearchDefinition(id: "web.\(keyword)", title: title, keyword: keyword, url: url)
     }
@@ -311,14 +315,44 @@ public final class ConfigurationStore: ObservableObject {
         root[key] = child
     }
 
+    private var backupURL: URL { url.deletingLastPathComponent().appendingPathComponent("config.last-good.json") }
+
+    private func restore(_ backup: Data, replacing damaged: Data) throws {
+        let manager = FileManager.default
+        let staging = try manager.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: url, create: true)
+        defer { try? manager.removeItem(at: staging) }
+        let replacement = staging.appendingPathComponent(url.lastPathComponent)
+        try backup.write(to: replacement)
+        // An editor can finish saving while the backup is being validated.
+        guard try Data(contentsOf: url) == damaged else {
+            throw ConfigurationIssue(line: 1, message: L10n.text("这项设置已在其他地方修改。请取消编辑后重新打开，以免覆盖新内容。"))
+        }
+        _ = try manager.replaceItemAt(url, withItemAt: replacement, backupItemName: "config.corrupt-\(UUID().uuidString).json",
+                                      options: .withoutDeletingBackupItem)
+    }
+
     func reload() {
         do {
-            let data = try Data(contentsOf: url)
+            var data = try Data(contentsOf: url)
             guard data != lastReadData else { issue = nil; return }
-            let next = try Self.decode(data)
-            lastReadData = data
-            value = next
-            didReload.send(next)
+            let next: AppConfiguration
+            do { next = try Self.decode(data) }
+            catch {
+                // Preserve well-formed edits with invalid settings for the user to correct.
+                guard (try? JSONSerialization.jsonObject(with: data, options: .fragmentsAllowed)) == nil,
+                      let backup = lastReadData ?? (try? Data(contentsOf: backupURL)),
+                      let recovered = try? Self.decode(backup) else { throw error }
+                try restore(backup, replacing: data)
+                data = backup
+                next = recovered
+            }
+            if data != lastReadData {
+                lastReadData = data
+                value = next
+                didReload.send(next)
+            }
+            // Preserve unknown fields and publish permission changes even if backup creation fails.
+            if (try? Data(contentsOf: backupURL)) != data { try data.write(to: backupURL, options: .atomic) }
             issue = nil
         } catch let problem as ConfigurationIssue { issue = problem }
         catch { issue = ConfigurationIssue(line: 1, message: error.localizedDescription) }
@@ -425,6 +459,11 @@ public final class ConfigurationStore: ObservableObject {
             }
             let configuration = try JSONDecoder().decode(AppConfiguration.self, from: JSONSerialization.data(withJSONObject: merged))
             try validate(configuration, text: text)
+            do { try validateSearchConfig(config: SearchService.searchConfig(configuration)) }
+            catch {
+                throw ConfigurationIssue(line: lineFor("fileSearch", in: text),
+                    message: L10n.text("无法应用搜索配置：%1$@", error.localizedDescription))
+            }
             try SearchFeatures.current?.validateConfiguration(merged, text: text)
             return configuration
         } catch let issue as ConfigurationIssue { throw issue }
@@ -511,7 +550,7 @@ public final class ConfigurationStore: ObservableObject {
                         "enhancedIndexExcludedDirectories", L10n.text("排除项须为目录名称，不能包含路径分隔符"))
         }
         for filter in config.fileSearch.filters {
-            try require(!filter.keyword.isEmpty && !filter.keyword.contains(where: { $0.isWhitespace || $0 == ":" || $0 == "/" || $0 == "\\" })
+            try require(!filter.keyword.isEmpty && !filter.keyword.contains(where: { $0.isWhitespace || $0 == ":" || $0 == "：" || $0 == "/" || $0 == "\\" })
                         && filterKeywords.insert(filter.keyword.lowercased()).inserted,
                         "keyword", L10n.text("筛选关键字必须非空、不重复，不能包含空白或路径分隔符"))
             try require(!filter.title.isEmpty, "title", L10n.text("筛选条件必须提供标题"))
