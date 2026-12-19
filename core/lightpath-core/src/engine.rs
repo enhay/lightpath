@@ -3,7 +3,7 @@ use crate::content_index::{ContentIndex, ContentTask, Evidence};
 use crate::{FileProjection, IndexDiagnosis, FolderIndexConfig, FolderIndexEvent, FolderIndexStatus};
 use crate::files::{file_item, merge_candidate, normalize_path, within, FileConfig, FileOrder, IndexedMatch, IndexedNameMatcher};
 use crate::history::{Execution, History, PathHistory};
-use crate::matcher::fuzzy_match;
+use crate::matcher::PreparedFuzzy;
 use crate::{FileSearchOptions, FileSearchSort, FileSearchRow, FileSearchResults, AppEntry, Candidate, HistoryKey, KeywordEntry, PathHistoryEntry, Results, SearchConfig, SearchContext, SearchError, SearchItem, SearchItemKind};
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
@@ -594,12 +594,23 @@ fn identity(item: &SearchItem) -> String {
     if path_kind(&item.kind) { format!("path:{}", item.target.to_lowercase()) } else { format!("{:?}:{}", item.kind, item.id) }
 }
 
+type HistoryById<'a> = HashMap<&'a str, Vec<&'a Execution>>;
+
+fn history_by_id(entries: &[Execution]) -> HistoryById<'_> {
+    let mut by_id = HistoryById::new();
+    for entry in entries {
+        by_id.entry(&entry.key.id).or_default().push(entry);
+    }
+    by_id
+}
+
 fn collect_ranked(state: &SearchSources, request: &Session) -> Vec<RankedItem> {
+    let history = history_by_id(&state.history);
     let mut candidates = match request.context {
-        SearchContext::Launcher => launch_candidates(&state.apps, &state.keywords, &state.history, &request.query),
+        SearchContext::Launcher => launch_candidates(&state.apps, &state.keywords, &history, &request.query),
         SearchContext::FileManager => keyword_candidates(
             state.keywords.iter().filter(|keyword| keyword.kind == SearchItemKind::Command),
-            &state.history, &request.query,
+            &history, &request.query,
         ),
         _ => Vec::new(),
     };
@@ -607,13 +618,6 @@ fn collect_ranked(state: &SearchSources, request: &Session) -> Vec<RankedItem> {
     if matches!(request.context, SearchContext::FileSearch) && parsed.filename_words.is_empty() && parsed.path_groups.is_empty()
         && !state.files.browses(&parsed, request.file_options.as_ref()) { return candidates; }
     let now = SystemTime::now().duration_since(UNIX_EPOCH).expect("clock after Unix epoch").as_secs() as i64;
-    // The file window ranks every match before paging. Only scan each path's own executions.
-    let mut by_path: HashMap<&str, Vec<&Execution>> = HashMap::new();
-    for entry in &state.history {
-        if matches!(entry.key.kind, SearchItemKind::File | SearchItemKind::Folder) {
-            by_path.entry(&entry.key.id).or_default().push(entry);
-        }
-    }
     let matcher = IndexedNameMatcher::new(&parsed);
     let mut paths: Vec<_> = request.candidates.values().collect();
     paths.sort_by(|left, right| left.path.cmp(&right.path));
@@ -625,15 +629,17 @@ fn collect_ranked(state: &SearchSources, request: &Session) -> Vec<RankedItem> {
         if criteria.is_some_and(|criteria| !criteria.accepts(candidate, evidence)) { continue; }
         let hide_low = options.is_some_and(|options| !options.include_uncommon)
             && !criteria.is_some_and(|criteria| state.files.explicitly_includes_uncommon(candidate, criteria));
-        let history = by_path.get(candidate.path.as_str());
+        let path_history = history.get(candidate.path.as_str());
+        let previously_selected = path_history.is_some_and(|entries| entries.iter().any(|entry|
+            matches!(entry.key.kind, SearchItemKind::File | SearchItemKind::Folder)));
         let indexed = request.indexed_matches.get(&candidate.path);
-        if let Some((order, mut matched)) = state.files.matched(candidate, &matcher, now, hide_low, history.is_some(), indexed) {
+        if let Some((order, mut matched)) = state.files.matched(candidate, &matcher, now, hide_low, previously_selected, indexed) {
             if let Some(criteria) = criteria {
                 let Some(filename) = criteria.filename_match(&candidate.name) else { continue; };
                 matched = filename;
                 matched.score = matched.score.saturating_add(criteria.relevance(candidate, &request.recent_folders, now, evidence));
             }
-            let history = history.into_iter().flatten().copied();
+            let history = path_history.into_iter().flatten().copied();
             let mut ranked = RankedItem::from_history(file_item(candidate, matched.positions), matched.score, history, &request.query);
             if let Some(criteria) = criteria {
                 let mut priority = order.priority;
@@ -661,7 +667,7 @@ fn collect_ranked(state: &SearchSources, request: &Session) -> Vec<RankedItem> {
                 target: completion, keyword: Some(format!("{}:", filter.keyword)), parameters: None,
                 highlight_positions: Vec::new(), hotkey: None, history_key: key,
             };
-            candidates.push(RankedItem::new(item, 1, &state.history, &request.query));
+            candidates.push(RankedItem::new(item, 1, &history, &request.query));
             for path in &filter.search_in_folders {
                 let candidate = Candidate { path: path.clone(), name: std::path::Path::new(path).file_name().and_then(|name| name.to_str()).unwrap_or("/").to_owned(),
                     is_folder: true, content_types: Vec::new(), modified_at: None, last_used_at: None, use_count: 0 , ..Default::default() };
@@ -669,7 +675,7 @@ fn collect_ranked(state: &SearchSources, request: &Session) -> Vec<RankedItem> {
                 let mut item = file_item(&candidate, Vec::new());
                 item.kind = SearchItemKind::FilterFolder;
                 item.keyword = Some(format!("{}:", filter.keyword));
-                candidates.push(RankedItem::new(item, 1, &state.history, &request.query));
+                candidates.push(RankedItem::new(item, 1, &history, &request.query));
             }
         }
     }
@@ -797,7 +803,8 @@ fn project<'a>(files: &FileConfig, options: &FileSearchOptions,
 }
 
 fn update_results(state: &SearchSources, request: &mut Session) {
-    let mut ordered = merge(collect_ranked(state, request));
+    let launcher = matches!(request.context, SearchContext::Launcher);
+    let mut ordered = merge(collect_ranked(state, request), launcher);
     // Keep relevance within each type, including after a later source supplies more matches.
     match request.context {
         SearchContext::Dialog => ordered.sort_by_key(|item| item.kind != SearchItemKind::File),
@@ -832,11 +839,19 @@ fn update_results(state: &SearchSources, request: &mut Session) {
         }
     }
     let total = ordered.len();
-    let launcher = matches!(request.context, SearchContext::Launcher);
     let limit = if launcher { 50 } else if matches!(request.context, SearchContext::FileSearch) { usize::MAX } else { 300 };
     let shape = ResultShape::new(total, launcher, limit);
     request.results = shape.apply(ordered, &request.query);
     request.total = total as u64;
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum RankGroup {
+    ExactQuery,
+    Keyword,
+    AppName,
+    Ordinary,
+    WeakApp,
 }
 
 struct RankedItem {
@@ -852,8 +867,9 @@ struct RankedItem {
 }
 
 impl RankedItem {
-    fn new(item: SearchItem, score: i32, entries: &[Execution], query: &str) -> Self {
-        Self::from_history(item, score, entries.iter(), query)
+    fn new(item: SearchItem, score: i32, history: &HistoryById<'_>, query: &str) -> Self {
+        let entries = history.get(item.history_key.id.as_str()).into_iter().flatten().copied();
+        Self::from_history(item, score, entries, query)
     }
 
     fn from_history<'a>(item: SearchItem, score: i32, entries: impl Iterator<Item = &'a Execution>, query: &str) -> Self {
@@ -869,8 +885,7 @@ impl RankedItem {
             let input = normalized.get_or_insert_with(|| query.to_lowercase());
             let used = entry.used_query.to_lowercase();
             let exact = used == *input;
-            let prefix = matches!(ranked.item.kind, SearchItemKind::Command | SearchItemKind::WebSearch)
-                && used.starts_with(input.as_str());
+            let prefix = ranked.item.keyword.is_some() && used.starts_with(input.as_str());
             if !spellings.contains(&used) {
                 if spellings.len() == 8 { continue; }
                 spellings.push(used);
@@ -882,43 +897,56 @@ impl RankedItem {
                 ranked.prefix = ranked.prefix.max(Some(entry.timestamp));
             }
         }
-        if ranked.item.keyword.is_some() { ranked.prefix = ranked.prefix.or(Some(0)); }
         ranked
     }
 
-    fn bucket(&self) -> usize {
-        if self.exact.is_some() { 0 }
-        else if self.prefix.is_some() { 1 }
-        else { 2 }
-    }
-
-    fn tier(&self) -> (bool, FileOrder) {
-        (self.item.kind == SearchItemKind::Application, self.order)
+    fn group(&self) -> RankGroup {
+        if self.exact.is_some() { RankGroup::ExactQuery }
+        else if self.item.keyword.is_some() { RankGroup::Keyword }
+        else if self.item.kind != SearchItemKind::Application { RankGroup::Ordinary }
+        // The matcher reserves 1 for fallback subsequences and 0 for purpose-only hits.
+        else if self.score > 1 { RankGroup::AppName }
+        else { RankGroup::WeakApp }
     }
 }
 
-fn merge(mut candidates: Vec<RankedItem>) -> Vec<SearchItem> {
+fn merge(mut candidates: Vec<RankedItem>, launcher: bool) -> Vec<SearchItem> {
+    use RankGroup::*;
     candidates.sort_by(|left, right| {
-        left.bucket().cmp(&right.bucket()).then_with(|| match left.bucket() {
-            0 => right.exact_count.cmp(&left.exact_count).then_with(|| right.exact.cmp(&left.exact)),
-            1 => right.prefix.cmp(&left.prefix),
-            _ => right.tier().cmp(&left.tier())
+        let group = left.group();
+        group.cmp(&right.group()).then_with(|| match group {
+            ExactQuery => right.exact_count.cmp(&left.exact_count).then_with(|| right.exact.cmp(&left.exact)),
+            Keyword => right.prefix.cmp(&left.prefix),
+            AppName | WeakApp => right.score.cmp(&left.score).then_with(|| right.recent.cmp(&left.recent)),
+            Ordinary if launcher => right.order.cmp(&left.order)
+                .then_with(|| right.score.cmp(&left.score))
+                .then_with(|| right.modified_at.cmp(&left.modified_at))
+                .then_with(|| right.recent.cmp(&left.recent)),
+            Ordinary => right.order.cmp(&left.order)
                 .then_with(|| right.score.cmp(&left.score))
                 .then_with(|| right.selections.cmp(&left.selections))
                 .then_with(|| right.recent.cmp(&left.recent))
                 .then_with(|| right.modified_at.cmp(&left.modified_at)),
         })
     });
+    // Only ordinary results consume the ten slots before weak apps. More rows are added later.
+    if candidates.last().is_some_and(|item| item.group() == WeakApp) {
+        let ordinary = candidates.partition_point(|item| item.group() < Ordinary);
+        let weak = candidates.partition_point(|item| item.group() < WeakApp);
+        let split = ordinary + 10;
+        if split < weak { candidates[split..].rotate_left(weak - split); }
+    }
     candidates.into_iter().map(|candidate| candidate.item).collect()
 }
 
-fn launch_candidates(apps: &[AppEntry], keywords: &[KeywordEntry], history: &[Execution], query: &str) -> Vec<RankedItem> {
+fn launch_candidates(apps: &[AppEntry], keywords: &[KeywordEntry], history: &HistoryById<'_>, query: &str) -> Vec<RankedItem> {
     let mut candidates = Vec::new();
     let parsed = crate::query::parse(query);
     if !parsed.skip_apps {
+        let matcher = PreparedFuzzy::new(query, true);
         for app in apps {
-            let display_match = fuzzy_match(&app.display_name, query);
-            let alternate_match = fuzzy_match(&app.alternate_name, query);
+            let display_match = matcher.matched(&app.display_name);
+            let alternate_match = if app.alternate_name == app.display_name { None } else { matcher.matched(&app.alternate_name) };
             let (score, positions) = match (display_match, alternate_match) {
                 (Some(display), Some(alternate)) if alternate.score > display.score => (alternate.score, Vec::new()),
                 (Some(display), _) => (display.score, display.positions),
@@ -948,7 +976,7 @@ fn launch_candidates(apps: &[AppEntry], keywords: &[KeywordEntry], history: &[Ex
     candidates
 }
 
-fn keyword_candidates<'a>(keywords: impl Iterator<Item = &'a KeywordEntry>, history: &[Execution], query: &str) -> Vec<RankedItem> {
+fn keyword_candidates<'a>(keywords: impl Iterator<Item = &'a KeywordEntry>, history: &HistoryById<'_>, query: &str) -> Vec<RankedItem> {
     let mut candidates = Vec::new();
     let normalized_query = query.to_lowercase();
     for keyword in keywords {
@@ -974,7 +1002,7 @@ fn keyword_candidates<'a>(keywords: impl Iterator<Item = &'a KeywordEntry>, hist
 
 #[cfg(test)]
 fn collect_results(apps: &[AppEntry], keywords: &[KeywordEntry], history: &[Execution], query: &str) -> Vec<SearchItem> {
-    merge(launch_candidates(apps, keywords, history, query))
+    merge(launch_candidates(apps, keywords, &history_by_id(history), query), true)
 }
 
 fn url_target(query: &str) -> Option<String> {
@@ -1248,16 +1276,39 @@ mod tests {
         let apps = vec![AppEntry { path: "/Applications/Google Chrome.app".into(), display_name: "Google Chrome".into(), alternate_name: "Google Chrome".into(), search_terms: Vec::new() }];
         let files = crate::files::FileConfig::new(&SearchConfig { keywords: Vec::new(), filters: Vec::new(), priority_rules: Vec::new(), home_path: "/Users/test".into() }).unwrap();
         let parsed = files.prepare("chrome");
-        let mut candidates = launch_candidates(&apps, &[], &[], "chrome");
+        let mut candidates = launch_candidates(&apps, &[], &HistoryById::new(), "chrome");
         for path in ["/Users/test/Library/Chrome", "/Library/Google/Chrome"] {
             let candidate = Candidate { path: path.into(), name: "Chrome".into(), is_folder: true, content_types: Vec::new(), modified_at: None, last_used_at: None, use_count: 0 , ..Default::default() };
             let (order, matched) = files.matched(&candidate, &IndexedNameMatcher::new(&parsed), 0, false, false, None).unwrap();
-            let mut ranked = RankedItem::new(file_item(&candidate, matched.positions), matched.score, &[], "chrome");
+            let mut ranked = RankedItem::new(file_item(&candidate, matched.positions), matched.score, &HistoryById::new(), "chrome");
             ranked.order = order;
             candidates.push(ranked);
         }
-        assert_eq!(merge(candidates).iter().map(|item| item.target.as_str()).collect::<Vec<_>>(),
+        assert_eq!(merge(candidates, true).iter().map(|item| item.target.as_str()).collect::<Vec<_>>(),
             vec!["/Applications/Google Chrome.app", "/Library/Google/Chrome", "/Users/test/Library/Chrome"]);
+    }
+
+    // Sorting every application ahead of paths would bury the first ten files under purpose-only hits.
+    #[test]
+    fn launcher_inserts_weak_apps_after_the_first_ten_paths() {
+        let root = std::env::temp_dir().join(format!("lightpath-weak-apps-{}", std::process::id()));
+        let engine = SearchEngine::new(root.to_str().unwrap().into()).unwrap();
+        engine.replace_apps(["Safari", "Browser Notes"].map(|name| AppEntry {
+            path: format!("/Applications/{name}.app"), display_name: name.into(), alternate_name: name.into(),
+            search_terms: vec!["browser".into()],
+        }).into());
+        let session = engine.open_session();
+        engine.search(session, 1, "browser".into(), SearchContext::Launcher);
+        engine.ingest_candidates(session, 1, (0..11).map(|i| Candidate {
+            path: format!("/work/{i}/browser.txt"), name: "browser.txt".into(), modified_at: Some(i),
+            last_used_at: (i == 0).then_some(100), ..Default::default()
+        }).collect());
+        let paths: Vec<_> = engine.get_search_results(session, 1, 0, 50).items.into_iter()
+            .filter(|item| item.kind != SearchItemKind::MoreResults).map(|item| item.target).collect();
+        let mut expected = vec!["/Applications/Browser Notes.app".to_owned()];
+        expected.extend((1..=10).rev().map(|i| format!("/work/{i}/browser.txt")));
+        expected.extend(["/Applications/Safari.app".into(), "/work/0/browser.txt".into()]);
+        assert_eq!(paths, expected);
     }
 
     // Name-only prefilters must not lose concepts carried by parent directories in either source.
@@ -1522,12 +1573,12 @@ mod tests {
         let mut candidates = Vec::new();
         for (path, modified_at) in [("/tmp/first", -100), ("/tmp/second", 100)] {
             let candidate = Candidate { path: path.into(), name: "report".into(), is_folder: false, content_types: Vec::new(), modified_at: None, last_used_at: None, use_count: 0 , ..Default::default() };
-            let match_score = fuzzy_match(&candidate.name, "report").unwrap().score;
-            let mut ranked = RankedItem::new(file_item(&candidate, Vec::new()), match_score, &[], "report");
+            let match_score = crate::matcher::fuzzy_match(&candidate.name, "report").unwrap().score;
+            let mut ranked = RankedItem::new(file_item(&candidate, Vec::new()), match_score, &HistoryById::new(), "report");
             ranked.modified_at = Some(modified_at);
             candidates.push(ranked);
         }
-        assert_eq!(merge(candidates).iter().map(|item| item.id.as_str()).collect::<Vec<_>>(), vec!["/tmp/second", "/tmp/first"]);
+        assert_eq!(merge(candidates, true).iter().map(|item| item.id.as_str()).collect::<Vec<_>>(), vec!["/tmp/second", "/tmp/first"]);
     }
 
     // The "more" row counts toward the launcher's 50 rows, so exactly 50 matches are already truncated.
