@@ -153,16 +153,26 @@ impl crate::FileSearchCriteria {
             || self.modified_before.is_some_and(|before| !candidate.modified_at.is_some_and(|time| time < before)) { return false; }
         let parent = Path::new(&candidate.path).parent().and_then(|value| value.to_str()).unwrap_or("/").to_lowercase();
         if !self.path_fragments.iter().all(|fragment| parent.contains(&fragment.to_lowercase())) { return false; }
-        let matches = |concept: &crate::FileSearchConcept| concept.terms.iter().any(|term| {
-            let name = concept.scope != FileSearchConceptScope::Directory && keyword_matches(&candidate.name, &format!("{term} "));
-            let directory = concept.scope != FileSearchConceptScope::Name
-                && term.to_lowercase().split_whitespace().all(|word| parent.contains(word));
-            name || directory || (concept.scope == FileSearchConceptScope::NameOrDirectory
-                && content.is_some_and(|hit| hit.terms.contains(term)))
-        });
-        if !self.concepts.iter().filter(|concept| concept.required).all(matches) { return false; }
-        let mut optional = self.concepts.iter().filter(|concept| !concept.required).peekable();
-        if optional.peek().is_some() && !optional.any(matches) && !content.is_some_and(|hit| hit.fallback) { return false; }
+        // A partial hit in a shared ancestor alone would admit a whole project.
+        let mut optional_hit = content.is_some_and(|hit| hit.fallback);
+        let mut all_optional_in_path = true;
+        for concept in &self.concepts {
+            if !concept.required && optional_hit { continue; }
+            let direct = concept.scope != FileSearchConceptScope::Directory && concept.terms.iter().any(|term| {
+                keyword_matches(&candidate.name, &format!("{term} ")) || (concept.scope == FileSearchConceptScope::NameOrDirectory
+                    && content.is_some_and(|hit| hit.terms.contains(term)))
+            });
+            let directory = !direct && concept.scope != FileSearchConceptScope::Name && concept.terms.iter().any(|term| {
+                term.to_lowercase().split_whitespace().all(|word| parent.contains(word))
+            });
+            if concept.required {
+                if !direct && !directory { return false; }
+            } else {
+                optional_hit = direct || (directory && concept.scope == FileSearchConceptScope::Directory);
+                all_optional_in_path &= directory;
+            }
+        }
+        if !optional_hit && !all_optional_in_path { return false; }
         self.filename_match(&candidate.name).is_some()
     }
 

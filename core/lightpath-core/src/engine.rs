@@ -741,6 +741,8 @@ struct RankedItem {
     score: i32,
     engine_score: Option<i32>,
     exact: Option<u64>,
+    exact_count: usize,
+    selections: usize,
     prefix: Option<u64>,
     recent: Option<u64>,
     low: bool,
@@ -748,10 +750,14 @@ struct RankedItem {
 
 impl RankedItem {
     fn new(item: SearchItem, score: i32, entries: &[Execution], query: &str) -> Self {
-        let mut ranked = Self { item, score, engine_score: None, exact: None, prefix: None, recent: None, low: false };
+        let mut ranked = Self { item, score, engine_score: None, exact: None, exact_count: 0, selections: 0, prefix: None, recent: None, low: false };
         for entry in entries.iter().filter(|entry| entry.key == ranked.item.history_key) {
+            ranked.selections += 1;
             ranked.recent = ranked.recent.max(Some(entry.timestamp));
-            if !query.trim().is_empty() && entry.used_query == query { ranked.exact = ranked.exact.max(Some(entry.timestamp)); }
+            if !query.trim().is_empty() && entry.used_query == query {
+                ranked.exact_count += 1;
+                ranked.exact = ranked.exact.max(Some(entry.timestamp));
+            }
             if matches!(ranked.item.kind, SearchItemKind::Command | SearchItemKind::WebSearch) && entry.used_query.starts_with(query) {
                 ranked.prefix = ranked.prefix.max(Some(entry.timestamp));
             }
@@ -775,10 +781,11 @@ impl RankedItem {
 fn merge(mut candidates: Vec<RankedItem>) -> Vec<SearchItem> {
     candidates.sort_by(|left, right| {
         left.bucket().cmp(&right.bucket()).then_with(|| match left.bucket() {
-            0 => right.exact.cmp(&left.exact),
+            0 => right.exact_count.cmp(&left.exact_count).then_with(|| right.exact.cmp(&left.exact)),
             1 => right.prefix.cmp(&left.prefix),
             _ => left.tier().cmp(&right.tier())
                 .then_with(|| right.score.cmp(&left.score))
+                .then_with(|| right.selections.cmp(&left.selections))
                 .then_with(|| right.engine_score.unwrap_or(right.score).cmp(&left.engine_score.unwrap_or(left.score)))
                 .then_with(|| right.recent.cmp(&left.recent)),
         })
@@ -1027,6 +1034,18 @@ mod tests {
         assert_eq!(collect_results(&apps, &[], &history, "report")[0].target, apps[1].path);
     }
 
+    #[test]
+    fn frequent_choice_for_the_same_query_beats_a_more_recent_one_off() {
+        let apps = ["Report", "Report Archive"].map(|name| AppEntry {
+            path: format!("/Applications/{name}.app"), display_name: name.into(), alternate_name: name.into(), search_terms: vec![],
+        });
+        let history = [1, 1, 0].into_iter().enumerate().map(|(i, index)| Execution {
+            timestamp: i as u64, key: HistoryKey { kind: SearchItemKind::Application, id: apps[index].path.clone() },
+            used_query: "report".into(), parameters: None,
+        }).collect::<Vec<_>>();
+        assert_eq!(collect_results(&apps, &[], &history, "report")[0].target, apps[1].path);
+    }
+
     // A better-named file must not bury an application, and low-priority files follow normal ones.
     #[test]
     fn applications_precede_files_and_low_priority_files_follow() {
@@ -1105,6 +1124,7 @@ mod tests {
         engine.ingest_candidates(session, 1, vec![
             file("/work/notes/plan.md", week_start + 86400),
             file("/work/src/main.rs", week_start + 86400),
+            file("/work/门店/src/main.rs", week_start + 86400),
             file("/work/docs/plans/门店工作台.md", week_end + 3 * 86400)]);
         let paths: Vec<_> = engine.get_file_search_results(session, 1, 0, 10).rows.into_iter().map(|row| row.item.target).collect();
         assert_eq!(paths, ["/work/docs/plans/门店工作台.md", "/work/notes/plan.md"]);

@@ -144,30 +144,34 @@ struct LauncherView: View {
     }
 
     private var results: some View {
-        ScrollViewReader { reader in
+        let listHeight = model.listHeight
+        return ScrollViewReader { reader in
             ScrollView(.vertical) {
                 LazyVStack(spacing: 0) {
                     ForEach(model.items.indices, id: \.self) { index in
-                        if let section = model.featureState?.sections.first(where: { $0.startIndex == index }), model.actionTarget == nil {
-                            Text(section.title).font(.system(size: 11)).foregroundStyle(ThemeToken.foregroundSecondary.color)
-                                .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 20).frame(height: 24)
+                        VStack(spacing: 0) {
+                            if let section = model.featureState?.sections.first(where: { $0.startIndex == index }), model.actionTarget == nil {
+                                Text(section.title).font(.system(size: 11)).foregroundStyle(ThemeToken.foregroundSecondary.color)
+                                    .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 20).frame(height: 24)
+                            }
+                            resultRow(index)
+                                .contentShape(Rectangle())
+                                .onTapGesture { model.executeRow(index) }
+                                .accessibilityElement(children: .combine)
+                                .accessibilityAddTraits(model.selectedIndex == index ? [.isSelected, .isButton] : .isButton)
+                                .accessibilityAction { model.executeRow(index) }
+                                .background(GeometryReader { geometry in
+                                    let frame = geometry.frame(in: .named("launcher-results"))
+                                    ThemeToken.clear.color.preference(key: VisibleSearchRows.self,
+                                        value: frame.maxY > 0 && frame.minY < listHeight ? [index] : [])
+                                })
+                                .id(model.items[index].id)
                         }
-                        resultRow(index)
-                            .contentShape(Rectangle())
-                            .onTapGesture { model.executeRow(index) }
-                            .accessibilityElement(children: .combine)
-                            .accessibilityAddTraits(model.selectedIndex == index ? [.isSelected, .isButton] : .isButton)
-                            .accessibilityAction { model.executeRow(index) }
-                            .background(GeometryReader { geometry in
-                                ThemeToken.clear.color.preference(key: LauncherRowFrames.self,
-                                    value: [index: geometry.frame(in: .named("launcher-results"))])
-                            })
-                            .id(model.items[index].id)
                     }
                 }
                 .background {
                     if let state = model.featureState, model.actionTarget == nil {
-                        SearchListScrollAnchor(ids: model.items.map(\.id), selectedID: model.selectedItem?.id,
+                        SearchListScrollAnchor(selectedID: model.selectedItem?.id, selectedIndex: model.selectedIndex,
                                                sectionIndices: state.sections.map(\.startIndex), rowHeight: model.rowHeight)
                             .frame(width: 0, height: 0)
                     }
@@ -175,11 +179,8 @@ struct LauncherView: View {
             }
             .coordinateSpace(name: "launcher-results")
             .scrollIndicators(.visible)
-            .frame(height: model.listHeight)
-            .onPreferenceChange(LauncherRowFrames.self) { frames in
-                let visible = frames.filter { $0.value.maxY > 0 && $0.value.minY < model.listHeight }.map(\.key)
-                model.setVisibleIndices(visible)
-            }
+            .frame(height: listHeight)
+            .onPreferenceChange(VisibleSearchRows.self) { model.setVisibleIndices($0) }
             .onChange(of: model.selectedItem?.id) { _, id in
                 let selection = model.selectedIndex
                 if !model.visibleIndices.contains(selection), let id {
@@ -191,11 +192,9 @@ struct LauncherView: View {
     }
 }
 
-private struct LauncherRowFrames: PreferenceKey {
-    static let defaultValue: [Int: CGRect] = [:]
-    static func reduce(value: inout [Int: CGRect], nextValue: () -> [Int: CGRect]) {
-        value.merge(nextValue(), uniquingKeysWith: { _, newer in newer })
-    }
+struct VisibleSearchRows: PreferenceKey {
+    static let defaultValue: [Int] = []
+    static func reduce(value: inout [Int], nextValue: () -> [Int]) { value.append(contentsOf: nextValue()) }
 }
 
 private struct LauncherResultRow: View {
@@ -378,20 +377,20 @@ private struct LauncherLogoRing: Shape {
 // The existing SwiftUI list scrolls on selection changes. A reorder keeps the selected file
 // at the same viewport offset instead, including every section header.
 struct SearchListScrollAnchor: NSViewRepresentable {
-    let ids: [String]
     let selectedID: String?
+    let selectedIndex: Int
     let sectionIndices: [Int]
     let rowHeight: CGFloat
     func makeCoordinator() -> Coordinator { Coordinator() }
     func makeNSView(context: Context) -> NSView { NSView() }
     func updateNSView(_ view: NSView, context: Context) {
         let coordinator = context.coordinator
-        let previous = coordinator.ids, previousID = coordinator.selectedID, oldGroups = coordinator.sectionIndices
-        coordinator.ids = ids; coordinator.selectedID = selectedID; coordinator.sectionIndices = sectionIndices
-        guard previousID == selectedID, let selectedID, let old = previous.firstIndex(of: selectedID),
-              let new = ids.firstIndex(of: selectedID), (previous != ids || oldGroups != sectionIndices) else { return }
-        let header = CGFloat(sectionIndices.filter { $0 <= new }.count - oldGroups.filter { $0 <= old }.count) * 24
-        let delta = CGFloat(new - old) * rowHeight + header
+        let offset = CGFloat(selectedIndex) * rowHeight + CGFloat(sectionIndices.filter { $0 <= selectedIndex }.count) * 24
+        let delta = offset - coordinator.offset
+        let previousID = coordinator.selectedID
+        coordinator.selectedID = selectedID
+        coordinator.offset = offset
+        guard selectedID != nil, previousID == selectedID, delta != 0 else { return }
         DispatchQueue.main.async { [weak view] in
             guard let scroll = view?.enclosingScrollView, let document = scroll.documentView else { return }
             var point = scroll.contentView.bounds.origin
@@ -399,5 +398,5 @@ struct SearchListScrollAnchor: NSViewRepresentable {
             scroll.contentView.scroll(to: point); scroll.reflectScrolledClipView(scroll.contentView)
         }
     }
-    final class Coordinator { var ids = [String](); var selectedID: String?; var sectionIndices = [Int]() }
+    final class Coordinator { var selectedID: String?; var offset: CGFloat = 0 }
 }

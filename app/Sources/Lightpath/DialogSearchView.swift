@@ -201,27 +201,29 @@ struct DialogSearchView: View {
             ScrollView {
                 LazyVStack(spacing: 0) {
                     ForEach(model.items.indices, id: \.self) { index in
-                        if let section = model.featureState?.sections.first(where: { $0.startIndex == index }), model.actionTarget == nil {
-                            Text(section.title).font(.system(size: 11)).foregroundStyle(ThemeToken.foregroundSecondary.color)
-                                .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 12).frame(height: 24)
+                        VStack(spacing: 0) {
+                            if let section = model.featureState?.sections.first(where: { $0.startIndex == index }), model.actionTarget == nil {
+                                Text(section.title).font(.system(size: 11)).foregroundStyle(ThemeToken.foregroundSecondary.color)
+                                    .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 12).frame(height: 24)
+                            }
+                            row(index)
+                                .contentShape(Rectangle())
+                                .onTapGesture { model.executeRow(index) }
+                                .overlay(LauncherRightClick { _ = model.enterActionMode(at: index) })
+                                .accessibilityElement(children: .combine)
+                                .accessibilityAddTraits(model.selectedIndex == index ? [.isSelected, .isButton] : .isButton)
+                                .accessibilityAction { model.executeRow(index) }
+                                .background(GeometryReader { geometry in
+                                    let frame = geometry.frame(in: .named("dialog-results"))
+                                    ThemeToken.clear.color.preference(key: VisibleSearchRows.self,
+                                        value: frame.maxY > 0 && frame.minY < listHeight ? [index] : [])
+                                }).id(model.items[index].id)
                         }
-                        row(index)
-                            .contentShape(Rectangle())
-                            .onTapGesture { model.executeRow(index) }
-                            .overlay(LauncherRightClick { _ = model.enterActionMode(at: index) })
-                            .accessibilityElement(children: .combine)
-                            .accessibilityAddTraits(model.selectedIndex == index ? [.isSelected, .isButton] : .isButton)
-                            .accessibilityAction { model.executeRow(index) }
-                            .background(GeometryReader { geometry in
-                                let frame = geometry.frame(in: .named("dialog-results"))
-                                ThemeToken.clear.color.preference(key: VisibleDialogRows.self,
-                                    value: frame.maxY > 0 && frame.minY < listHeight ? [index] : [])
-                            }).id(model.items[index].id)
                     }
                 }
                 .background {
                     if let state = model.featureState, model.actionTarget == nil {
-                        SearchListScrollAnchor(ids: model.items.map(\.id), selectedID: model.selectedItem?.id,
+                        SearchListScrollAnchor(selectedID: model.selectedItem?.id, selectedIndex: model.selectedIndex,
                                                sectionIndices: state.sections.map(\.startIndex), rowHeight: model.rowHeight)
                             .frame(width: 0, height: 0)
                     }
@@ -229,7 +231,7 @@ struct DialogSearchView: View {
             }
             .frame(height: listHeight)
             .coordinateSpace(name: "dialog-results")
-            .onPreferenceChange(VisibleDialogRows.self) { model.setVisibleIndices($0) }
+            .onPreferenceChange(VisibleSearchRows.self) { model.setVisibleIndices($0) }
             .onChange(of: listHeight) { old, new in
                 if new < old, let id = model.selectedItem?.id { reader.scrollTo(id) }
             }
@@ -343,10 +345,6 @@ private struct DialogBarLayout: Layout {
 private struct DialogClippedRows: PreferenceKey {
     static let defaultValue: [Int: Bool] = [:]
     static func reduce(value: inout [Int: Bool], nextValue: () -> [Int: Bool]) { value.merge(nextValue(), uniquingKeysWith: { _, next in next }) }
-}
-private struct VisibleDialogRows: PreferenceKey {
-    static let defaultValue: [Int] = []
-    static func reduce(value: inout [Int], nextValue: () -> [Int]) { value.append(contentsOf: nextValue()) }
 }
 private struct DialogInfoHeight: PreferenceKey {
     static let defaultValue: CGFloat = 0
