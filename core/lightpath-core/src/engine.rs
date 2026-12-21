@@ -1703,6 +1703,39 @@ mod tests {
         std::fs::remove_dir_all(root).unwrap();
     }
 
+    // A damaged but valid-looking name must not let the checkpoint advance past the lost event.
+    #[test]
+    fn damaged_delta_replays_from_the_verified_snapshot() {
+        let root = std::env::temp_dir().join(format!("lightpath-replay-{}", std::process::id()));
+        let files = root.join("files");
+        std::fs::create_dir_all(&files).unwrap();
+        let history = root.join("state");
+        let config = FolderIndexConfig { enabled: true,
+            roots: vec![crate::FolderIndexRoot { path: files.to_str().unwrap().into(), volume_id: "test".into() }],
+            excluded_directory_names: vec![] };
+        let open = || SearchEngine::new(history.to_str().unwrap().into()).unwrap();
+        let engine = open();
+        let generation = engine.configure_folder_index(config.clone()).unwrap().generation;
+        engine.rebuild_folder_index(generation, 10).unwrap();
+        let file = files.join("report.md");
+        std::fs::write(&file, b"new").unwrap();
+        engine.apply_fs_events(generation, vec![
+            FolderIndexEvent { path: file.to_str().unwrap().into(), event_id: 11, flags: 0 },
+            FolderIndexEvent { path: String::new(), event_id: 12, flags: 16 },
+        ]).unwrap();
+        engine.flush_folder_index(generation, true).unwrap();
+        drop(engine);
+        let path = history.join("index/snapshot.delta");
+        let mut bytes = std::fs::read(&path).unwrap();
+        let name = b"report.md";
+        let offset = bytes.windows(name.len()).position(|w| w == name).unwrap();
+        bytes[offset] = b's';
+        std::fs::write(path, bytes).unwrap();
+        let restored = open().configure_folder_index(config).unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+        assert_eq!(restored.event_id, 10);
+    }
+
     // A future checkpoint-only write must not skip unpersisted file changes on restart.
     #[test]
     fn unpersisted_index_events_keep_the_disk_replay_checkpoint() {

@@ -19,6 +19,7 @@ public final class ContentIndexController {
     private let engine: SearchEngine
     private var worker: Task<Void, Never>?
     private var needsRefresh = false
+    private var clearPending = false
     private var foreground = 0
     private var paused: CheckedContinuation<Void, Never>?
     private var powerObserver: AnyCancellable?
@@ -62,6 +63,14 @@ public final class ContentIndexController {
         worker?.cancel()
         wake()
         worker = nil
+        // Termination may arrive while a privacy clear is waiting for extraction.
+        // Finish that request before the ordinary shutdown checkpoint can save excerpts.
+        if clearPending {
+            do {
+                try engine.resetContentIndex(removeFiles: true)
+                clearPending = false
+            } catch { failed(error) }
+        }
     }
 
     func configure(_ settings: (enabled: Bool, contentMatching: Bool), enhanced: Bool, preparing: Bool) {
@@ -73,8 +82,9 @@ public final class ContentIndexController {
     }
 
     private func reset(removeFiles: Bool) {
-        // Finish any in-flight Rust write before resetting the snapshot. Even a rapid
-        // re-enable must wait for the preceding privacy clear to complete.
+        // A rapid re-enable can cancel the task, but must carry its clear request forward.
+        clearPending = clearPending || removeFiles
+        let clear = clearPending
         let previous = worker
         previous?.cancel()
         wake()
@@ -82,12 +92,13 @@ public final class ContentIndexController {
         Self.status.phase = mode == .onDemand ? .onDemand : .idle
         worker = Task { [weak self] in
             await previous?.value
-            guard let self else { return }
+            guard let self, !Task.isCancelled else { return }
             do {
                 try await Task.detached(priority: .utility) { [engine] in
-                    try engine.resetContentIndex(removeFiles: removeFiles)
+                    try engine.resetContentIndex(removeFiles: clear)
                 }.value
                 guard !Task.isCancelled else { return }
+                clearPending = false
                 Self.status.bytes = engine.contentIndexBytes()
                 worker = nil
                 if needsRefresh { changed() }

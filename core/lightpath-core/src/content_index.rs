@@ -1,18 +1,15 @@
 use crate::files::FileConfig;
+use crate::index_cache::{self, error, Mapping, Origin};
 use crate::{Candidate, FileSearchConceptScope, FileSearchCriteria, PriorityLevel, SearchError};
-use memmap2::Mmap;
 use rayon::prelude::*;
 use rkyv::{Archive, Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
-use std::fs::{self, File, OpenOptions};
-use std::io::{BufWriter, Write};
+use std::fs::{self, OpenOptions};
 use std::ops::Bound::{Included, Unbounded};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use unicode_normalization::UnicodeNormalization;
-
-fn error(e: impl ToString) -> SearchError { SearchError::Index { message: e.to_string() } }
 
 #[derive(Clone, Debug, uniffi::Record)]
 pub struct ContentTask {
@@ -94,27 +91,47 @@ impl Snapshot {
     }
 }
 
-struct View(Mmap);
+struct View(Mapping);
 impl View {
     fn load(path: &Path) -> Result<Self, SearchError> {
-        let file = File::open(path).map_err(error)?;
-        // Published inodes are immutable. Writers always replace by rename.
-        let bytes = unsafe { Mmap::map(&file) }.map_err(error)?;
-        let snapshot = rkyv::access::<ArchivedSnapshot, rkyv::rancor::Error>(&bytes).map_err(error)?;
+        let mapping = Mapping::open(path)?;
+        let snapshot = rkyv::access::<ArchivedSnapshot, rkyv::rancor::Error>(&mapping.bytes).map_err(error)?;
         for (_, e) in snapshot.entries.iter() {
             if snapshot.pool.get(e.start.to_native() as usize..e.end.to_native() as usize).is_none() {
                 return Err(error("内容索引摘录范围无效"));
             }
         }
-        Ok(Self(bytes))
+        Ok(Self(mapping))
     }
     fn snapshot(&self) -> &ArchivedSnapshot {
         // load validated this mapping before publishing it.
-        unsafe { rkyv::access_unchecked(&self.0) }
+        unsafe { rkyv::access_unchecked(&self.0.bytes) }
     }
     fn text(&self, entry: &ArchivedEntry) -> &str {
         &self.snapshot().pool[entry.start.to_native() as usize..entry.end.to_native() as usize]
     }
+
+    fn load_changes(&self, path: &Path) -> Option<Changes> {
+        let mapping = Mapping::open(path).ok()?;
+        let saved = rkyv::access::<ArchivedContentDelta, rkyv::rancor::Error>(mapping.delta().ok()?).ok()?;
+        if saved.origin != self.0.origin { return None; }
+        rkyv::deserialize::<Changes, rkyv::rancor::Error>(&saved.changes).ok()
+    }
+}
+
+#[derive(Archive, Serialize, Deserialize)]
+struct Excerpt {
+    modified_ns: i64,
+    size: u64,
+    text: String,
+}
+
+type Changes = BTreeMap<String, Option<Arc<Excerpt>>>;
+
+#[derive(Archive, Serialize, Deserialize)]
+struct ContentDelta {
+    origin: Origin,
+    changes: Changes,
 }
 
 // A first build may contain hundreds of thousands of files. Publish every completed batch
@@ -123,21 +140,34 @@ impl View {
 struct Published {
     generation: Option<u64>,
     base: Option<Arc<View>>,
-    changes: BTreeMap<String, Option<Arc<ContentTask>>>,
+    changes: Changes,
 }
 
 impl Published {
     fn lookup(&self, path: &str) -> Option<(i64, u64, &str)> {
         if let Some(entry) = self.changes.get(path) {
-            let task = entry.as_ref()?;
-            return Some((task.modified_ns, task.size, task.excerpt.as_deref().unwrap_or("")));
+            let excerpt = entry.as_ref()?;
+            return Some((excerpt.modified_ns, excerpt.size, &excerpt.text));
         }
         let view = self.base.as_ref()?;
         let e = view.snapshot().entries.get(path)?;
         Some((e.modified_ns.to_native(), e.size.to_native(), view.text(e)))
     }
 
-    fn persist(&self, path: &Path) -> Result<View, SearchError> {
+    fn merge_threshold(&self) -> usize {
+        self.base.as_ref().map_or(128, |base| (base.snapshot().entries.len() / 8).max(128))
+    }
+
+    fn persist(&self, path: &Path) -> Result<Option<View>, SearchError> {
+        let temporary = path.with_extension("pending");
+        let delta = path.with_extension("delta");
+        if let Some(base) = self.base.as_ref().filter(|_| self.changes.len() < self.merge_threshold()) {
+            let saved = ContentDelta { origin: base.0.origin, changes: self.changes.clone() };
+            index_cache::write_delta(&temporary, &saved)?;
+            fs::rename(temporary, delta).map_err(error)?;
+            index_cache::sync_directory(path.parent().unwrap())?;
+            return Ok(None);
+        }
         let mut snapshot = Snapshot::default();
         if let Some(base) = &self.base {
             snapshot.pool.reserve(base.snapshot().pool.len());
@@ -147,26 +177,22 @@ impl Published {
                 }
             }
         }
-        for task in self.changes.values().flatten() {
-            snapshot.push(task.path.clone(), task.modified_ns, task.size, task.excerpt.as_deref().unwrap_or(""));
+        for (path, change) in &self.changes {
+            if let Some(e) = change { snapshot.push(path.clone(), e.modified_ns, e.size, &e.text); }
         }
-        let temporary = path.with_extension("pending");
-        let _ = fs::remove_file(&temporary);
-        let file = OpenOptions::new().create_new(true).write(true).mode(0o600).open(&temporary).map_err(error)?;
-        // Stream the archive to keep only one owned copy of the excerpt pool.
-        let mut writer = BufWriter::new(file);
-        rkyv::api::high::to_bytes_in::<_, rkyv::rancor::Error>(&snapshot, rkyv::ser::writer::IoWriter::new(&mut writer)).map_err(error)?;
+        index_cache::write_snapshot(&temporary, &snapshot)?;
         drop(snapshot);
-        writer.flush().map_err(error)?;
-        writer.get_ref().sync_all().map_err(error)?;
         let base = View::load(&temporary)?;
         fs::rename(temporary, path).map_err(error)?;
-        Ok(base)
+        index_cache::remove(&delta)?;
+        index_cache::sync_directory(path.parent().unwrap())?;
+        Ok(Some(base))
     }
 }
 
 #[derive(Default)]
 struct Writer {
+    dirty: bool,
     pending: BTreeMap<Arc<str>, i64>,
     queue: BTreeSet<(i64, Arc<str>)>,
     indexed: BTreeSet<Arc<str>>,
@@ -190,39 +216,52 @@ impl ContentIndex {
     }
 
     pub fn bytes(&self) -> i64 {
-        fs::metadata(&self.path).map_or(0, |meta| meta.len() as i64)
+        [&self.path, &self.path.with_extension("delta")].iter()
+            .filter_map(|path| fs::metadata(path).ok()).map(|meta| meta.len() as i64).sum()
     }
 
     pub fn reset(&self, index: &crate::folder_index::FolderIndex, remove_files: bool) -> Result<(), SearchError> {
         let mut writer = self.writer.lock().unwrap();
         let previous = std::mem::take(&mut *self.view.lock().unwrap());
-        *writer = Writer::default();
+        let dirty = std::mem::take(&mut *writer).dirty;
         // A cancelled batch was already dequeued. Resume with a fresh file inventory.
         index.reset_content_tracking();
         if !remove_files {
-            if !previous.changes.is_empty() { previous.persist(&self.path)?; }
+            if dirty { previous.persist(&self.path)?; }
+            else if index_cache::remove(&self.path.with_extension("pending"))? {
+                // A terminated initial build may have left only unpublished excerpts.
+                index_cache::sync_directory(self.path.parent().unwrap())?;
+            }
             return Ok(());
         }
-        for path in [&self.path, &self.path.with_extension("pending")] {
-            match fs::remove_file(path) {
-                Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(error(e)),
-                _ => (),
+        // A failure removing one file must not prevent clearing the other excerpts.
+        let mut failure = None;
+        let mut removed = false;
+        for path in [&self.path, &self.path.with_extension("delta"), &self.path.with_extension("pending")] {
+            match index_cache::remove(path) {
+                Ok(deleted) => removed |= deleted,
+                Err(e) => { failure.get_or_insert(e); }
             }
         }
-        Ok(())
+        if removed { index_cache::sync_directory(self.path.parent().unwrap())?; }
+        failure.map_or(Ok(()), Err)
     }
 
     pub fn refresh(&self, index: &crate::folder_index::FolderIndex, generation: u64) -> Result<(), SearchError> {
         let mut w = self.writer.lock().unwrap();
         let Some((paths, changes)) = index.content_changes(generation) else { return Ok(()); };
         if paths.is_empty() && changes.as_ref().is_some_and(Vec::is_empty) { return Ok(()); }
-        let mut published = self.view.lock().unwrap().clone();
-        if published.generation.is_none() {
+        if self.view.lock().unwrap().generation.is_none() {
             if let Ok(view) = View::load(&self.path) {
-                w.indexed.extend(view.snapshot().entries.iter().map(|(path, _)| Arc::from(path.as_str())));
-                Arc::make_mut(&mut published).base = Some(Arc::new(view));
+                // A missing or stale delta is safe: the file inventory below rechecks all stamps.
+                let changes = view.load_changes(&self.path.with_extension("delta")).unwrap_or_default();
+                w.indexed.extend(view.snapshot().entries.iter().filter(|(path, _)| !changes.contains_key(path.as_str()))
+                    .map(|(path, _)| Arc::from(path.as_str())));
+                w.indexed.extend(changes.iter().filter(|(_, value)| value.is_some()).map(|(path, _)| Arc::from(path.as_str())));
+                *self.view.lock().unwrap() = Arc::new(Published { generation: None, base: Some(Arc::new(view)), changes });
             }
         }
+        let published = self.view.lock().unwrap().clone();
         let mut invalidated = Vec::new();
         let incoming: HashSet<_> = paths.into_iter().collect();
         let mut removed = Vec::new();
@@ -258,11 +297,10 @@ impl ContentIndex {
             } else { w.indexed.remove(path.as_str()); }
         }
         if invalidated.is_empty() && published.generation == Some(generation) { return Ok(()); }
-        let base = published.base.clone();
         drop(published);
-        self.publish(&w, |view| {
+        w.dirty |= !invalidated.is_empty();
+        self.publish(&mut w, |view| {
             view.generation = Some(generation);
-            view.base = base;
             for path in invalidated { view.changes.insert(path, None); }
         })
     }
@@ -280,50 +318,55 @@ impl ContentIndex {
     }
 
     pub fn save(&self, generation: u64, tasks: Vec<ContentTask>) -> Result<(), SearchError> {
-        let w = self.writer.lock().unwrap();
+        let mut w = self.writer.lock().unwrap();
         if self.view.lock().unwrap().generation != Some(generation) { return Ok(()); }
         let mut completed = Vec::new();
-        for mut task in tasks {
+        for task in tasks {
             if !w.indexed.contains(task.path.as_str()) || !task.valid() { continue; }
-            task.excerpt = task.excerpt.map(|s| clean(&s));
-            completed.push(task);
+            completed.push((task.path, Excerpt { modified_ns: task.modified_ns, size: task.size,
+                text: task.excerpt.map(|s| clean(&s)).unwrap_or_default() }));
         }
         if completed.is_empty() { return Ok(()); }
-        self.publish(&w, |view| {
-            for task in completed { view.changes.insert(task.path.clone(), Some(Arc::new(task))); }
+        w.dirty = true;
+        self.publish(&mut w, |view| {
+            for (path, excerpt) in completed { view.changes.insert(path, Some(Arc::new(excerpt))); }
         })
     }
 
-    fn publish(&self, w: &Writer, update: impl FnOnce(&mut Published)) -> Result<(), SearchError> {
+    fn publish(&self, w: &mut Writer, update: impl FnOnce(&mut Published)) -> Result<(), SearchError> {
         // Copy the delta only if a search is still reading the prior version.
         let mut published = self.view.lock().unwrap();
         let view = Arc::make_mut(&mut published);
         update(view);
-        let batch = view.base.as_ref().map_or(128, |base| (base.snapshot().entries.len() / 8).max(128));
-        // The folder checkpoint also persists small edits once the burst settles.
-        if view.changes.len() >= batch || (view.base.is_none() && w.queue.is_empty() && !view.changes.is_empty()) {
+        // Do not rewrite the base once for invalidations and again for their replacements.
+        let threshold = view.merge_threshold();
+        let full_batch = view.changes.len() >= threshold && (w.queue.is_empty()
+            || view.changes.values().flatten().nth(threshold - 1).is_some());
+        if w.dirty && (full_batch || (view.base.is_none() && w.queue.is_empty())) {
             let pending = published.clone();
             drop(published);
-            self.flush_locked(&pending)?;
+            self.flush_locked(w, &pending)?;
         }
         Ok(())
     }
 
     pub fn flush(&self, generation: u64, wait_for_writer: bool) -> Result<bool, SearchError> {
-        let _writer = if wait_for_writer { self.writer.lock().unwrap() } else {
+        let mut writer = if wait_for_writer { self.writer.lock().unwrap() } else {
             match self.writer.try_lock() {
                 Ok(writer) => writer,
                 Err(std::sync::TryLockError::WouldBlock) => return Ok(false),
                 Err(std::sync::TryLockError::Poisoned(_)) => panic!("content writer poisoned"),
             }
         };
-        if let Some(view) = self.view(generation).filter(|v| !v.changes.is_empty()) { self.flush_locked(&view)?; }
+        if let Some(view) = self.view(generation).filter(|_| writer.dirty) { self.flush_locked(&mut writer, &view)?; }
         Ok(true)
     }
 
-    fn flush_locked(&self, view: &Published) -> Result<(), SearchError> {
-        let base = view.persist(&self.path)?;
-        *self.view.lock().unwrap() = Arc::new(Published { generation: view.generation, base: Some(Arc::new(base)), changes: BTreeMap::new() });
+    fn flush_locked(&self, writer: &mut Writer, view: &Published) -> Result<(), SearchError> {
+        if let Some(base) = view.persist(&self.path)? {
+            *self.view.lock().unwrap() = Arc::new(Published { generation: view.generation, base: Some(Arc::new(base)), changes: BTreeMap::new() });
+        }
+        writer.dirty = false;
         Ok(())
     }
 
@@ -445,7 +488,9 @@ impl ContentIndex {
             rows.extend(base.snapshot().entries.iter().filter(|(path, _)| !view.changes.contains_key(path.as_str()))
                 .map(|(path, e)| (path.as_str(), e.modified_ns.to_native(), e.size.to_native(), base.text(e))));
         }
-        rows.extend(view.changes.values().flatten().map(|t| (t.path.as_str(), t.modified_ns, t.size, t.excerpt.as_deref().unwrap_or(""))));
+        rows.extend(view.changes.iter().filter_map(|(path, change)| {
+            change.as_ref().map(|e| (path.as_str(), e.modified_ns, e.size, e.text.as_str()))
+        }));
         rows.into_par_iter().filter_map(|(path, modified, size, text)| {
             if cancelled.load(std::sync::atomic::Ordering::Relaxed) { return None; }
             query.hit(path, modified, size, text, false, names.contains(path))
@@ -585,6 +630,8 @@ mod tests {
         restarted.search_files_with_criteria(session, 1, FileSearchCriteria { concepts: vec![concept], ..Default::default() }).unwrap();
         restarted.search_index(session, 1);
         let hits = restarted.get_file_search_results(session, 1, 0, 10).rows;
+        restarted.reset_content_index(true).unwrap();
+        assert_eq!(restarted.content_index_bytes(), 0);
         fs::remove_dir_all(root).unwrap();
         assert_eq!(hits.first().and_then(|row| row.content_snippet.as_deref()), Some("合同已盖章"));
     }

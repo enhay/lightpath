@@ -7,6 +7,7 @@ mod files;
 mod file_metadata;
 mod folder_index;
 mod history;
+mod index_cache;
 mod matcher;
 mod query;
 

@@ -1,18 +1,16 @@
 use crate::files::{normalize_path, within, FileConfig, FileOrder, IndexedMatch, IndexedNameMatcher};
+use crate::index_cache::{self, error, Mapping, Origin};
 use crate::matcher::letter_mask;
 use crate::query::ParsedQuery;
 use crate::{Candidate, FileSearchOptions, FolderIndexConfig, FolderIndexEvent, FolderIndexStatus, PriorityLevel, SearchError};
-use memmap2::{Mmap, MmapOptions};
 use rayon::prelude::*;
 use rkyv::{Archive, Deserialize, Serialize};
 use rkyv::vec::{ArchivedVec, VecResolver};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::ffi::{CString, OsStr};
-use std::fs::{File, OpenOptions};
-use std::io::{BufWriter, Write};
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -31,8 +29,6 @@ const ROOT_CHANGED: u32 = 32;
 const MOUNT_CHANGED: u32 = 64 | 128;
 const RESULT_LIMIT: usize = 2000;
 const QUERY_CHUNK: usize = 16384;
-
-fn error(message: impl ToString) -> SearchError { SearchError::Index { message: message.to_string() } }
 
 #[derive(Clone, Archive, Serialize, Deserialize)]
 struct Node {
@@ -73,11 +69,18 @@ impl Snapshot {
 
 }
 
+#[derive(Archive, Serialize, Deserialize)]
+struct FolderDelta {
+    origin: Origin,
+    rows: Snapshot,
+    removed: Vec<u32>,
+}
+
 // Rows keep their IDs until compaction. Readers share the mapped base while
 // changes append to its node and name spaces and hide superseded base rows.
 #[derive(Clone)]
 struct Table {
-    base: Option<Arc<Mmap>>,
+    base: Option<Arc<Mapping>>,
     delta: Snapshot,
     removed: Vec<u64>,
 }
@@ -87,7 +90,7 @@ impl Table {
 
     fn archived(&self) -> Option<&ArchivedSnapshot> {
         // load() validated the archive and parent/name invariants before publication.
-        self.base.as_ref().map(|bytes| unsafe { rkyv::access_unchecked::<ArchivedSnapshot>(bytes) })
+        self.base.as_ref().map(|base| unsafe { rkyv::access_unchecked::<ArchivedSnapshot>(&base.bytes) })
     }
     fn len(&self) -> usize {
         self.archived().map_or(0, |base| base.nodes.len()) + self.delta.nodes.len()
@@ -139,45 +142,90 @@ impl Table {
         self.delta.names.extend(batch.names);
     }
 
-    fn compact(&self) -> Snapshot {
+    // Compact either the whole table or only the mutable tail. Parents in
+    // the immutable prefix keep their IDs when writing a small checkpoint.
+    fn compact(&self, first_node: usize, first_byte: usize) -> Snapshot {
         let mut compact = Snapshot::new(self.delta.config_key.clone(), self.delta.event_id);
-        let mut moved = vec![ROOT; self.len()];
-        for i in 0..self.len() {
+        let mut moved = vec![ROOT; self.len() - first_node];
+        for i in first_node..self.len() {
             let mut node = self.node(i);
             if node.flags & DELETED != 0 { continue; }
             let name = self.name(&node);
-            if node.parent != ROOT { node.parent = moved[node.parent as usize]; }
-            node.name_offset = compact.names.len() as u32;
-            moved[i] = compact.nodes.len() as u32;
+            if node.parent != ROOT && node.parent as usize >= first_node {
+                node.parent = moved[node.parent as usize - first_node];
+            }
+            node.name_offset = (first_byte + compact.names.len()) as u32;
+            moved[i - first_node] = (first_node + compact.nodes.len()) as u32;
             compact.names.extend_from_slice(name.as_bytes());
             compact.nodes.push(node);
         }
         compact
     }
 
-    fn load(path: &Path) -> Result<Self, SearchError> {
-        let file = File::open(path).map_err(error)?;
-        // The app exclusively writes snapshots with atomic replacement and never
-        // mutates a published file. Maps hold the old inode across replacement.
-        let mapping = unsafe { MmapOptions::new().map(&file) }.map_err(error)?;
-        let archived = rkyv::access::<ArchivedSnapshot, rkyv::rancor::Error>(&mapping).map_err(error)?;
+    fn validate(archived: &ArchivedSnapshot, first_node: usize, first_byte: usize) -> Result<(), SearchError> {
         if archived.version.to_native() != 4 { return Err(error("索引快照版本不兼容，请重建索引")); }
-        for (index, node) in archived.nodes.iter().enumerate() {
+        if archived.nodes.len() + first_node > ROOT as usize || archived.names.len() + first_byte > u32::MAX as usize {
+            return Err(error("索引快照超出表容量"));
+        }
+        archived.nodes.par_iter().enumerate().with_min_len(QUERY_CHUNK).try_for_each(|(index, node)| {
             let parent = node.parent.to_native();
-            if parent != ROOT && parent as usize >= index { return Err(error("索引快照父节点无效")); }
-            let start = node.name_offset.to_native() as usize;
+            if parent != ROOT && parent as usize >= first_node + index { return Err(error("索引快照父节点无效")); }
+            let start = (node.name_offset.to_native() as usize).checked_sub(first_byte).ok_or_else(|| error("索引快照名称范围无效"))?;
             let length = node.name_len.to_native() as usize;
             let end = start.checked_add(length).ok_or_else(|| error("索引快照名称范围无效"))?;
             let name = archived.names.get(start..end).ok_or_else(|| error("索引快照名称范围无效"))?;
             let name = std::str::from_utf8(name).map_err(error)?;
-            if name.is_empty() || (parent == ROOT && !name.starts_with('/'))
+            if name.is_empty() || name.contains('\0') || (parent == ROOT && !name.starts_with('/'))
                 || (parent != ROOT && (name.contains('/') || name == "." || name == "..")) {
                 return Err(error("索引快照名称无效"));
             }
-        }
+            Ok(())
+        })
+    }
+
+    fn load(path: &Path) -> Result<Self, SearchError> {
+        let mapping = Mapping::open(path)?;
+        let archived = rkyv::access::<ArchivedSnapshot, rkyv::rancor::Error>(&mapping.bytes).map_err(error)?;
+        Self::validate(archived, 0, 0)?;
         let delta = Snapshot::new(archived.config_key.to_string(), archived.event_id.to_native());
         let removed = vec![0; archived.nodes.len().div_ceil(64)];
         Ok(Self { base: Some(Arc::new(mapping)), delta, removed })
+    }
+
+    fn restore_delta(&mut self, path: &Path) -> Result<(), SearchError> {
+        let mapping = Mapping::open(path)?;
+        let saved = rkyv::access::<ArchivedFolderDelta, rkyv::rancor::Error>(mapping.delta()?).map_err(error)?;
+        let base = self.base.as_ref().expect("mapped base");
+        if saved.origin != base.origin || saved.rows.config_key.as_str() != self.delta.config_key
+            || saved.rows.event_id.to_native() < self.delta.event_id { return Ok(()); }
+        let base_len = self.len();
+        Self::validate(&saved.rows, base_len, self.name_bytes())?;
+        if saved.removed.iter().any(|id| id.to_native() as usize >= base_len) { return Err(error("索引移除记录无效")); }
+        // Publish the event position only after validating the complete change set.
+        self.delta = rkyv::deserialize::<Snapshot, rkyv::rancor::Error>(&saved.rows).map_err(error)?;
+        for id in saved.removed.iter().map(|id| id.to_native() as usize) {
+            self.removed[id / 64] |= 1 << (id % 64);
+        }
+        Ok(())
+    }
+
+    fn checkpoint(&self) -> Option<FolderDelta> {
+        let base = self.archived()?;
+        let threshold = (base.nodes.len() / 8).max(128);
+        if self.delta.nodes.len() >= threshold && self.delta.nodes.iter().filter(|n| n.flags & DELETED == 0).count() >= threshold {
+            return None;
+        }
+        // A bitset is faster during search. On disk store only superseded row IDs.
+        let mut removed = Vec::new();
+        for (index, &word) in self.removed.iter().enumerate() {
+            let mut bits = word;
+            while bits != 0 {
+                removed.push((index * 64) as u32 + bits.trailing_zeros());
+                bits &= bits - 1;
+            }
+        }
+        let rows = self.compact(base.nodes.len(), base.names.len());
+        Some(FolderDelta { origin: self.base.as_ref().unwrap().origin, rows, removed })
     }
 }
 
@@ -222,11 +270,19 @@ impl Children {
     fn build(table: &Table) -> (Self, u64) {
         let mut children = Self::default();
         let mut count = 0;
-        for i in 0..table.len() {
+        let mut live = (0..table.len()).filter_map(|i| {
             let node = table.node(i);
-            if node.flags & DELETED != 0 { continue; }
-            children.0.entry(node.parent).or_default().push(i as u32);
+            (node.flags & DELETED == 0).then_some((node.parent, i as u32))
+        }).peekable();
+        // The walker emits siblings together. Resolve their parent only once per run.
+        while let Some((parent, id)) = live.next() {
+            let siblings = children.0.entry(parent).or_default();
+            siblings.push(id);
             count += 1;
+            while let Some((_, id)) = live.next_if(|(p, _)| *p == parent) {
+                siblings.push(id);
+                count += 1;
+            }
         }
         (children, count)
     }
@@ -451,7 +507,9 @@ impl FolderIndex {
         // A corrupt or obsolete derived index is rebuilt from the filesystem;
         // never expose unchecked bytes or block the explicit rebuild command.
         let table = if snapshot.exists() { Table::load(&snapshot).ok() } else { None };
-        if let Some(table) = table.filter(|table| table.delta.config_key == key) {
+        if let Some(mut table) = table.filter(|table| table.delta.config_key == key) {
+            // Corrupt or missing deltas replay from the main snapshot's earlier FSEvents position.
+            let _ = table.restore_delta(&snapshot.with_extension("delta"));
             let (children, entry_count) = Children::build(&table);
             let mut state = self.state.lock().expect("index state");
             if self.current(generation) {
@@ -586,7 +644,7 @@ impl FolderIndex {
         if len - count as usize > len / 4 {
             let mut updated = (*table).clone();
             updated.append(batch, &removed);
-            self.replace(updated.compact(), generation, replaying);
+            self.replace(updated.compact(0, 0), generation, replaying);
             // Publish a mapped base before the next event, even if a search still holds the compacted rows.
             self.flush_locked(generation)?;
             return Ok(self.status());
@@ -638,18 +696,18 @@ impl FolderIndex {
             if !self.current(generation) || !state.dirty { return Ok(true); }
             state.table.clone().expect("dirty index table")
         };
-        // Write the checkpoint and rows together. Streaming avoids another
-        // archive-sized buffer, and remapping releases the heap after flush.
+        // Rows and their FSEvents position must be installed atomically.
         std::fs::create_dir_all(&self.directory).map_err(error)?;
-        let temporary = self.directory.join(format!("snapshot-{generation}.pending"));
-        let file = OpenOptions::new().create(true).truncate(true).write(true).mode(0o600).open(&temporary).map_err(error)?;
-        let mut writer = BufWriter::new(file);
-        rkyv::api::high::to_bytes_in::<_, rkyv::rancor::Error>(table.as_ref(),
-            rkyv::ser::writer::IoWriter::new(&mut writer)).map_err(error)?;
-        writer.flush().map_err(error)?;
-        writer.get_ref().sync_all().map_err(error)?;
-        drop(writer);
-        let mapped = Table::load(&temporary)?;
+        let main = self.directory.join("snapshot.rkyv");
+        let delta = main.with_extension("delta");
+        let temporary = main.with_extension("pending");
+        let mapped = if let Some(changes) = table.checkpoint() {
+            index_cache::write_delta(&temporary, &changes)?;
+            None
+        } else {
+            index_cache::write_snapshot(&temporary, table.as_ref())?;
+            Some(Table::load(&temporary)?)
+        };
         {
             let state = self.state.lock().expect("index state");
             if !self.current(generation) {
@@ -657,12 +715,13 @@ impl FolderIndex {
                 std::fs::remove_file(temporary).map_err(error)?;
                 return Ok(true);
             }
-            std::fs::rename(&temporary, self.directory.join("snapshot.rkyv")).map_err(error)?;
+            std::fs::rename(&temporary, if mapped.is_some() { &main } else { &delta }).map_err(error)?;
+            if mapped.is_some() { index_cache::remove(&delta)?; }
         }
-        File::open(&self.directory).and_then(|directory| directory.sync_all()).map_err(error)?;
+        index_cache::sync_directory(&self.directory)?;
         let mut state = self.state.lock().expect("index state");
         if self.current(generation) {
-            state.table = Some(Arc::new(mapped));
+            if let Some(mapped) = mapped { state.table = Some(Arc::new(mapped)); }
             state.dirty = false;
         }
         Ok(true)
