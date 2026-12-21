@@ -61,6 +61,9 @@ final class SearchRequest<Output: Sendable> {
         if expression != nil { pending += 1 }
         let engine = engine, session = session, queryID = queryID
         indexTask = Task { [weak self] in
+            guard !Task.isCancelled else { return }
+            ContentIndexController.beginSearch()
+            defer { ContentIndexController.endSearch() }
             let changed = await Task.detached(priority: .userInitiated) {
                 engine.searchIndex(session: session, queryId: queryID)
             }.value

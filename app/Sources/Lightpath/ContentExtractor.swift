@@ -7,41 +7,48 @@ import Vision
 
 public enum ContentExtractor {
     public static func isResident(path: String) -> Bool {
-        withoutDownloads {
-            var info = stat()
-            var volume = statfs()
-            return fstatat(AT_FDCWD, path, &info, AT_SYMLINK_NOFOLLOW_ANY) == 0 && eligible(info)
-                && statfs(path, &volume) == 0 && volume.f_flags & UInt32(MNT_LOCAL) != 0
-        } ?? false
+        withResidentFile(path: path) { _ in true } ?? false
     }
 
     public static func extract(path: String) -> String? {
-        guard isResident(path: path) else { return nil }
-        return withoutDownloads { () -> String? in
-            let fd = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW_ANY | O_NONBLOCK)
-            guard fd >= 0 else { return nil }
-            let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
-            defer { try? handle.close() }
+        withResidentFile(path: path) { readNative in readNative() } ?? nil
+    }
+
+    // Native parsing and Rust text extraction share one residency check and one thread policy.
+    static func withResidentFile<T>(path: String, _ body: (_ readNative: () -> String?) -> T) -> T? {
+        withoutDownloads { () -> T? in
             var info = stat()
             var volume = statfs()
-            guard fstat(fd, &info) == 0, eligible(info),
-                  fstatfs(fd, &volume) == 0, volume.f_flags & UInt32(MNT_LOCAL) != 0,
-                  let data = try? handle.read(upToCount: Int(info.st_size)), data.count == info.st_size else { return nil }
-            return autoreleasepool {
-                let ext = (path as NSString).pathExtension.lowercased()
-                let text: String?
-                switch ext {
-                case "pdf": text = pdfText(data)
-                case "jpg", "jpeg", "png", "heic", "webp", "tiff", "bmp":
-                    text = thumbnail(data).flatMap(recognize)
-                case "rtf", "doc", "xls", "ppt", "pages", "numbers", "key":
-                    text = documentText(data, extension: ext)
-                default: return nil
-                }
-                guard let value = text?.trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty else { return nil }
-                return String(value.prefix(1000))
-            }
+            guard fstatat(AT_FDCWD, path, &info, AT_SYMLINK_NOFOLLOW_ANY) == 0, eligible(info),
+                  statfs(path, &volume) == 0, volume.f_flags & UInt32(MNT_LOCAL) != 0 else { return nil }
+            return body { readNative(path) }
         } ?? nil
+    }
+
+    private static func readNative(_ path: String) -> String? {
+        let fd = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW_ANY | O_NONBLOCK)
+        guard fd >= 0 else { return nil }
+        let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        defer { try? handle.close() }
+        var info = stat()
+        var volume = statfs()
+        guard fstat(fd, &info) == 0, eligible(info),
+              fstatfs(fd, &volume) == 0, volume.f_flags & UInt32(MNT_LOCAL) != 0,
+              let data = try? handle.read(upToCount: Int(info.st_size)), data.count == info.st_size else { return nil }
+        return autoreleasepool {
+            let ext = (path as NSString).pathExtension.lowercased()
+            let text: String?
+            switch ext {
+            case "pdf": text = pdfText(data)
+            case "jpg", "jpeg", "png", "heic", "webp", "tiff", "bmp":
+                text = thumbnail(data).flatMap(recognize)
+            case "rtf", "doc", "xls", "ppt", "pages", "numbers", "key":
+                text = documentText(data, extension: ext)
+            default: return nil
+            }
+            guard let value = text?.trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty else { return nil }
+            return String(value.prefix(1000))
+        }
     }
 
     // A file provider can evict a file after stat. Keep the policy on this thread through the last read.
@@ -120,6 +127,7 @@ public enum ContentExtractor {
 
     private static func recognize(_ image: CGImage) -> String? {
         let request = VNRecognizeTextRequest()
+        request.preferBackgroundProcessing = Task.currentPriority == .background
         request.recognitionLevel = .accurate
         request.recognitionLanguages = ["zh-Hans", "en-US"]
         do { try VNImageRequestHandler(cgImage: image).perform([request]) }

@@ -5,7 +5,8 @@ use rayon::prelude::*;
 use rkyv::{Archive, Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fs::{self, File, OpenOptions};
-use std::io::Write;
+use std::io::{BufWriter, Write};
+use std::ops::Bound::{Included, Unbounded};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -135,18 +136,45 @@ impl Published {
         let e = view.snapshot().entries.get(path)?;
         Some((e.modified_ns.to_native(), e.size.to_native(), view.text(e)))
     }
+
+    fn persist(&self, path: &Path) -> Result<View, SearchError> {
+        let mut snapshot = Snapshot::default();
+        if let Some(base) = &self.base {
+            snapshot.pool.reserve(base.snapshot().pool.len());
+            for (path, entry) in base.snapshot().entries.iter() {
+                if !self.changes.contains_key(path.as_str()) {
+                    snapshot.push(path.to_string(), entry.modified_ns.to_native(), entry.size.to_native(), base.text(entry));
+                }
+            }
+        }
+        for task in self.changes.values().flatten() {
+            snapshot.push(task.path.clone(), task.modified_ns, task.size, task.excerpt.as_deref().unwrap_or(""));
+        }
+        let temporary = path.with_extension("pending");
+        let _ = fs::remove_file(&temporary);
+        let file = OpenOptions::new().create_new(true).write(true).mode(0o600).open(&temporary).map_err(error)?;
+        // Stream the archive to keep only one owned copy of the excerpt pool.
+        let mut writer = BufWriter::new(file);
+        rkyv::api::high::to_bytes_in::<_, rkyv::rancor::Error>(&snapshot, rkyv::ser::writer::IoWriter::new(&mut writer)).map_err(error)?;
+        drop(snapshot);
+        writer.flush().map_err(error)?;
+        writer.get_ref().sync_all().map_err(error)?;
+        let base = View::load(&temporary)?;
+        fs::rename(temporary, path).map_err(error)?;
+        Ok(base)
+    }
 }
 
 #[derive(Default)]
 struct Writer {
-    pending: BTreeMap<String, i64>,
-    queue: std::collections::BTreeSet<(i64, String)>,
-    indexed: std::collections::BTreeSet<String>,
+    pending: BTreeMap<Arc<str>, i64>,
+    queue: BTreeSet<(i64, Arc<str>)>,
+    indexed: BTreeSet<Arc<str>>,
 }
 
 impl Writer {
     fn dequeue(&mut self, path: &str) {
-        if let Some(time) = self.pending.remove(path) { self.queue.remove(&(time, path.into())); }
+        if let Some((path, time)) = self.pending.remove_entry(path) { self.queue.remove(&(time, path)); }
     }
 }
 
@@ -167,11 +195,14 @@ impl ContentIndex {
 
     pub fn reset(&self, index: &crate::folder_index::FolderIndex, remove_files: bool) -> Result<(), SearchError> {
         let mut writer = self.writer.lock().unwrap();
-        *self.view.lock().unwrap() = Arc::default();
+        let previous = std::mem::take(&mut *self.view.lock().unwrap());
         *writer = Writer::default();
         // A cancelled batch was already dequeued. Resume with a fresh file inventory.
         index.reset_content_tracking();
-        if !remove_files { return Ok(()); }
+        if !remove_files {
+            if !previous.changes.is_empty() { previous.persist(&self.path)?; }
+            return Ok(());
+        }
         for path in [&self.path, &self.path.with_extension("pending")] {
             match fs::remove_file(path) {
                 Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(error(e)),
@@ -188,44 +219,52 @@ impl ContentIndex {
         let mut published = self.view.lock().unwrap().clone();
         if published.generation.is_none() {
             if let Ok(view) = View::load(&self.path) {
-                w.indexed.extend(view.snapshot().entries.iter().map(|(path, _)| path.to_string()));
+                w.indexed.extend(view.snapshot().entries.iter().map(|(path, _)| Arc::from(path.as_str())));
                 Arc::make_mut(&mut published).base = Some(Arc::new(view));
             }
         }
-        let view = Arc::make_mut(&mut published);
-        view.generation = Some(generation);
+        let mut invalidated = Vec::new();
         let incoming: HashSet<_> = paths.into_iter().collect();
         let mut removed = Vec::new();
         if let Some(roots) = changes {
             for root in roots {
-                if w.indexed.contains(&root) && !incoming.contains(&root) { removed.push(root.clone()); }
-                let prefix = root + "/";
-                removed.extend(w.indexed.range(prefix.clone()..).take_while(|path| path.starts_with(&prefix))
-                    .filter(|path| !incoming.contains(*path)).cloned());
+                if let Some(path) = w.indexed.get(root.as_str()).filter(|_| !incoming.contains(&root)) { removed.push(path.clone()); }
+                let prefix = if root == "/" { root } else { root + "/" };
+                removed.extend(w.indexed.range::<str, _>((Included(prefix.as_str()), Unbounded))
+                    .take_while(|path| path.starts_with(&prefix))
+                    .filter(|path| !incoming.contains(path.as_ref())).cloned());
             }
         } else {
-            removed.extend(w.indexed.iter().filter(|path| !incoming.contains(*path)).cloned());
+            removed.extend(w.indexed.iter().filter(|path| !incoming.contains(path.as_ref())).cloned());
         }
         for path in removed {
             w.indexed.remove(&path);
             w.dequeue(&path);
-            if view.lookup(&path).is_some() { view.changes.insert(path, None); }
+            if published.lookup(&path).is_some() { invalidated.push(path.to_string()); }
         }
         for path in incoming {
             if index.generation() != generation { return Ok(()); }
             let stamp = current(&path);
-            if let Some((modified, size, _)) = view.lookup(&path) {
+            if let Some((modified, size, _)) = published.lookup(&path) {
                 if stamp == Some((modified, size)) { continue; }
-                view.changes.insert(path.clone(), None);
+                invalidated.push(path.clone());
             }
             w.dequeue(&path);
             if let Some((modified, _)) = stamp {
-                w.indexed.insert(path.clone());
+                let path: Arc<str> = path.into();
+                w.indexed.replace(path.clone());
                 w.pending.insert(path.clone(), modified);
                 w.queue.insert((modified, path));
-            } else { w.indexed.remove(&path); }
+            } else { w.indexed.remove(path.as_str()); }
         }
-        self.publish(&w, published)
+        if invalidated.is_empty() && published.generation == Some(generation) { return Ok(()); }
+        let base = published.base.clone();
+        drop(published);
+        self.publish(&w, |view| {
+            view.generation = Some(generation);
+            view.base = base;
+            for path in invalidated { view.changes.insert(path, None); }
+        })
     }
 
     pub fn tasks(&self, generation: u64) -> Vec<ContentTask> {
@@ -235,53 +274,56 @@ impl ContentIndex {
         while batch.len() < 128 {
             let Some((_, path)) = w.queue.pop_last() else { break; };
             w.pending.remove(&path);
-            if let Some(task) = ContentTask::new(path) { batch.push(task); }
+            if let Some(task) = ContentTask::new(path.to_string()) { batch.push(task); }
         }
         batch
     }
 
     pub fn save(&self, generation: u64, tasks: Vec<ContentTask>) -> Result<(), SearchError> {
         let w = self.writer.lock().unwrap();
-        let mut published = self.view.lock().unwrap().clone();
-        if published.generation != Some(generation) { return Ok(()); }
-        let view = Arc::make_mut(&mut published);
+        if self.view.lock().unwrap().generation != Some(generation) { return Ok(()); }
+        let mut completed = Vec::new();
         for mut task in tasks {
-            if !w.indexed.contains(&task.path) || !task.valid() { continue; }
+            if !w.indexed.contains(task.path.as_str()) || !task.valid() { continue; }
             task.excerpt = task.excerpt.map(|s| clean(&s));
-            view.changes.insert(task.path.clone(), Some(Arc::new(task)));
+            completed.push(task);
         }
-        self.publish(&w, published)
+        if completed.is_empty() { return Ok(()); }
+        self.publish(&w, |view| {
+            for task in completed { view.changes.insert(task.path.clone(), Some(Arc::new(task))); }
+        })
     }
 
-    fn publish(&self, w: &Writer, mut published: Arc<Published>) -> Result<(), SearchError> {
+    fn publish(&self, w: &Writer, update: impl FnOnce(&mut Published)) -> Result<(), SearchError> {
+        // Copy the delta only if a search is still reading the prior version.
+        let mut published = self.view.lock().unwrap();
         let view = Arc::make_mut(&mut published);
+        update(view);
         let batch = view.base.as_ref().map_or(128, |base| (base.snapshot().entries.len() / 8).max(128));
-        if !view.changes.is_empty() && (w.queue.is_empty() || view.changes.len() >= batch) {
-            let mut snapshot = Snapshot::default();
-            if let Some(base) = &view.base {
-                for (path, entry) in base.snapshot().entries.iter() {
-                    if !view.changes.contains_key(path.as_str()) {
-                        snapshot.push(path.to_string(), entry.modified_ns.to_native(), entry.size.to_native(), base.text(entry));
-                    }
-                }
-            }
-            for task in view.changes.values().flatten() {
-                snapshot.push(task.path.clone(), task.modified_ns, task.size, task.excerpt.as_deref().unwrap_or(""));
-            }
-            let bytes = rkyv::to_bytes::<rkyv::rancor::Error>(&snapshot).map_err(error)?;
-            drop(snapshot);
-            let temporary = self.path.with_extension("pending");
-            let _ = fs::remove_file(&temporary);
-            let mut file = OpenOptions::new().create_new(true).write(true).mode(0o600).open(&temporary).map_err(error)?;
-            file.write_all(&bytes).map_err(error)?;
-            file.sync_all().map_err(error)?;
-            drop(bytes);
-            let base = View::load(&temporary)?;
-            fs::rename(temporary, &self.path).map_err(error)?;
-            view.base = Some(Arc::new(base));
-            view.changes.clear();
+        // The folder checkpoint also persists small edits once the burst settles.
+        if view.changes.len() >= batch || (view.base.is_none() && w.queue.is_empty() && !view.changes.is_empty()) {
+            let pending = published.clone();
+            drop(published);
+            self.flush_locked(&pending)?;
         }
-        *self.view.lock().unwrap() = published;
+        Ok(())
+    }
+
+    pub fn flush(&self, generation: u64, wait_for_writer: bool) -> Result<bool, SearchError> {
+        let _writer = if wait_for_writer { self.writer.lock().unwrap() } else {
+            match self.writer.try_lock() {
+                Ok(writer) => writer,
+                Err(std::sync::TryLockError::WouldBlock) => return Ok(false),
+                Err(std::sync::TryLockError::Poisoned(_)) => panic!("content writer poisoned"),
+            }
+        };
+        if let Some(view) = self.view(generation).filter(|v| !v.changes.is_empty()) { self.flush_locked(&view)?; }
+        Ok(true)
+    }
+
+    fn flush_locked(&self, view: &Published) -> Result<(), SearchError> {
+        let base = view.persist(&self.path)?;
+        *self.view.lock().unwrap() = Arc::new(Published { generation: view.generation, base: Some(Arc::new(base)), changes: BTreeMap::new() });
         Ok(())
     }
 
@@ -506,6 +548,46 @@ mod tests {
     use super::*;
     use crate::{FileSearchConcept, FolderIndexConfig, FolderIndexEvent, FolderIndexRoot, SearchEngine};
     use std::time::{SystemTime, UNIX_EPOCH};
+
+    // Folding a delta into an older snapshot must preserve the final replacement across restart.
+    #[test]
+    fn checkpoint_restores_the_last_excerpt_without_reextracting() {
+        let root = std::env::temp_dir().join(format!("checkpoint-{}", SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()));
+        fs::create_dir_all(&root).unwrap();
+        let root = root.canonicalize().unwrap();
+        let path = root.join("notes.md");
+        let config = FolderIndexConfig { enabled: true, roots: vec![FolderIndexRoot {
+            path: root.to_str().unwrap().into(), volume_id: "test".into() }], excluded_directory_names: vec![] };
+        let open = || SearchEngine::new(root.join("state").to_str().unwrap().into()).unwrap();
+        let engine = open();
+        let generation = engine.configure_folder_index(config.clone()).unwrap().generation;
+        fs::write(&path, "合同").unwrap();
+        engine.rebuild_folder_index(generation, 1).unwrap();
+        let process = || {
+            engine.refresh_content_index(generation).unwrap();
+            let mut batch = engine.content_tasks(generation);
+            for task in &mut batch { task.excerpt = engine.extract_text(task.clone()); }
+            engine.save_content(generation, batch).unwrap();
+        };
+        process();
+        for (event_id, text) in [(2, "合同草案"), (3, "合同已盖章")] {
+            fs::write(&path, text).unwrap();
+            engine.apply_fs_events(generation, vec![FolderIndexEvent { path: path.to_str().unwrap().into(), flags: 0, event_id }]).unwrap();
+            process();
+        }
+        engine.flush_folder_index(generation, true).unwrap();
+        drop(engine);
+        let restarted = open();
+        let generation = restarted.configure_folder_index(config).unwrap().generation;
+        restarted.refresh_content_index(generation).unwrap();
+        let session = restarted.open_session();
+        let concept = FileSearchConcept { terms: vec!["合同".into()], scope: FileSearchConceptScope::NameOrDirectory, required: true };
+        restarted.search_files_with_criteria(session, 1, FileSearchCriteria { concepts: vec![concept], ..Default::default() }).unwrap();
+        restarted.search_index(session, 1);
+        let hits = restarted.get_file_search_results(session, 1, 0, 10).rows;
+        fs::remove_dir_all(root).unwrap();
+        assert_eq!(hits.first().and_then(|row| row.content_snippet.as_deref()), Some("合同已盖章"));
+    }
 
     #[test]
     fn structured_content_respects_name_scope_and_replacement() {

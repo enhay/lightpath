@@ -38,6 +38,7 @@ final class FolderIndexController: ObservableObject {
         self.engine = engine
         content = ContentIndexController(engine: engine)
         snapshotDirectory = configuration.url.deletingLastPathComponent().appendingPathComponent("index").path
+        content.onBatchSaved = { [weak self] in self?.noteChanges() }
     }
 
     func start() {
@@ -273,10 +274,7 @@ final class FolderIndexController: ObservableObject {
                     return
                 }
                 self.publishChange()
-                let now = ProcessInfo.processInfo.systemUptime
-                if self.firstUnpersistedAt == nil { self.firstUnpersistedAt = now }
-                self.lastBatchCompletedAt = now
-                self.schedulePersistence()
+                self.noteChanges()
                 self.processPending()
             } catch {
                 guard let self, self.generation == token, !Task.isCancelled else { return }
@@ -286,6 +284,13 @@ final class FolderIndexController: ObservableObject {
                 self.schedulePersistence()
             }
         }
+    }
+
+    private func noteChanges() {
+        let now = ProcessInfo.processInfo.systemUptime
+        if firstUnpersistedAt == nil { firstUnpersistedAt = now }
+        lastBatchCompletedAt = now
+        schedulePersistence()
     }
 
     private func schedulePersistence() {
@@ -305,8 +310,10 @@ final class FolderIndexController: ObservableObject {
         persistenceTimer = nil
         // An active batch reschedules on completion. Waiting here avoids racing
         // its detached task for the writer before that task has actually started.
-        guard !stopped, !isBusy, firstUnpersistedAt != nil else { return }
-        // Queue subsequent batches until the persisted snapshot is acknowledged.
+        guard !stopped, !isBusy, let first = firstUnpersistedAt, let last = lastBatchCompletedAt else { return }
+        // Content extraction can finish during this write and needs its own deadline.
+        firstUnpersistedAt = nil
+        lastBatchCompletedAt = nil
         let token = generation, coreToken = coreGeneration, engine = engine
         persistenceOperation = Task { [weak self] in
             do {
@@ -314,14 +321,15 @@ final class FolderIndexController: ObservableObject {
                     try engine.flushFolderIndex(generation: coreToken, waitForWriter: true)
                 }.value
                 guard let self, self.generation == token, !Task.isCancelled else { return }
-                self.firstUnpersistedAt = nil
-                self.lastBatchCompletedAt = nil
-                self.persistenceTimer?.invalidate(); self.persistenceTimer = nil
                 self.persistenceOperation = nil
+                self.content.refreshBytes()
+                self.schedulePersistence()
                 self.processPending()
             } catch {
                 guard let self, self.generation == token, !Task.isCancelled else { return }
                 self.persistenceOperation = nil
+                self.firstUnpersistedAt = first
+                if self.lastBatchCompletedAt == nil { self.lastBatchCompletedAt = last }
                 NSLog("LessFinder: index flush failed: %@", error.localizedDescription)
                 self.processPending()
             }

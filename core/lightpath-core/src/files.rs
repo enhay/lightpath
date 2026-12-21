@@ -23,7 +23,8 @@ pub(crate) fn normalize_path(path: &str) -> Option<String> {
             _ => {},
         }
     }
-    Some(format!("/{}", parts.join("/")).nfc().collect())
+    let path = format!("/{}", parts.join("/"));
+    Some(if path.is_ascii() { path } else { path.nfc().collect() })
 }
 
 pub(crate) fn within(path: &str, folder: &str) -> bool {
@@ -349,6 +350,11 @@ fn spotlight_words(term: &str) -> String {
     term.split_whitespace().map(spotlight_escape).collect::<Vec<_>>().join("*")
 }
 
+fn han_word(word: &str) -> bool {
+    static HAN: std::sync::LazyLock<Regex> = std::sync::LazyLock::new(|| Regex::new(r"^\p{Han}+$").unwrap());
+    !word.is_ascii() && HAN.is_match(word)
+}
+
 fn spotlight_escape(value: &str) -> String {
     value.replace('\\', "\\\\").replace('"', "\\\"").replace('*', "\\*").replace('?', "\\?")
 }
@@ -452,8 +458,19 @@ impl FileConfig {
     /// Only `browse` contexts recall by conditions alone, without a name word.
     pub fn spotlight_query(&self, query: &ParsedQuery, options: Option<&crate::FileSearchOptions>, browse: bool) -> Option<String> {
         if let Some(criteria) = options.and_then(|options| options.criteria.as_ref()) { return Some(criteria.spotlight_expression()); }
-        let mut clauses: Vec<String> = query.filename_words.iter().filter(|word| word.chars().count() >= 2)
-            .map(|word| format!("kMDItemFSName == \"*{}*\"cd", spotlight_escape(word))).collect();
+        let mut clauses = Vec::new();
+        let mut characters = HashSet::new();
+        for word in query.filename_words.iter().filter(|word| word.chars().count() >= 2) {
+            if han_word(word) {
+                // Spotlight does not reliably match internal wildcards. Require
+                // each character here, then verify order and repetitions locally.
+                for c in word.chars().filter(|c| characters.insert(*c)) {
+                    clauses.push(format!("kMDItemFSName == \"*{c}*\"cd"));
+                }
+            } else {
+                clauses.push(format!("kMDItemFSName == \"*{}*\"cd", spotlight_escape(word)));
+            }
+        }
         for phrase in &query.phrases {
             clauses.push(format!("kMDItemFSName == \"*{}*\"cd", spotlight_escape(phrase)));
         }
@@ -506,18 +523,24 @@ impl FileConfig {
     pub fn priority(&self, candidate: &Candidate) -> PriorityLevel { self.priority_with_hidden(candidate, false) }
 
     pub(crate) fn priority_with_hidden(&self, candidate: &Candidate, hidden: bool) -> PriorityLevel {
+        if let Some(level) = self.rule_priority(&candidate.path, &candidate.name) { return level; }
         let noisy = hidden || candidate.path.split('/').any(|part| part == "node_modules" || part.starts_with('.'))
-            || (!self.home_path.is_empty() && within(&candidate.path, &format!("{}/Library", self.home_path)));
-        let mut level = if noisy { PriorityLevel::Low } else { PriorityLevel::Normal };
+            || (!self.home_path.is_empty() && candidate.path.strip_prefix(&self.home_path).is_some_and(|rest| within(rest, "/Library")));
+        if noisy { PriorityLevel::Low } else { PriorityLevel::Normal }
+    }
+
+    // Directory traversal only needs explicit exclusions, not a candidate or a default search priority.
+    pub(crate) fn rule_priority(&self, path: &str, name: &str) -> Option<PriorityLevel> {
+        let mut level = None;
         let mut specificity = 0;
         for rule in &self.rules {
             if let Some(folder) = &rule.folder {
-                if folder.len() >= specificity && within(&candidate.path, folder) {
+                if folder.len() >= specificity && within(path, folder) {
                     specificity = folder.len();
-                    level = rule.level;
+                    level = Some(rule.level);
                 }
-            } else if rule.filename.as_ref().is_some_and(|regex| regex.is_match(&candidate.name)) {
-                level = rule.level;
+            } else if rule.filename.as_ref().is_some_and(|regex| regex.is_match(name)) {
+                level = Some(rule.level);
             }
         }
         level
@@ -554,16 +577,18 @@ impl FileConfig {
 
     pub fn matched(&self, candidate: &Candidate, matcher: &IndexedNameMatcher, now: i64, hide_low: bool,
         previously_selected: bool, indexed: Option<&IndexedMatch>) -> Option<(FileOrder, Match)> {
-        let order = self.file_order(candidate, matcher.query, now, hide_low, indexed.is_some_and(|m| m.hidden))?;
-        if let Some(indexed) = indexed { return Some((order, indexed.filename.clone())); }
-        if !previously_selected && candidate.use_count == 0 && candidate.last_used_at.is_none() && !matcher.contiguous(&candidate.name) {
-            return None;
-        }
-        Some((order, matcher.matched(&candidate.name)?))
+        let mut order = self.file_order(candidate, matcher.query, now, hide_low, indexed)?;
+        let matched = match indexed {
+            Some(indexed) => indexed.clone(),
+            None => matcher.matched(&candidate.name, false, ||
+                previously_selected || candidate.use_count > 0 || candidate.last_used_at.is_some())?,
+        };
+        order.supplemental = std::cmp::Reverse(matched.supplemental);
+        Some((order, matched.filename))
     }
 
-    pub fn file_order(&self, candidate: &Candidate, query: &ParsedQuery, now: i64, hide_low: bool, hidden: bool) -> Option<FileOrder> {
-        let priority = self.priority_with_hidden(candidate, hidden);
+    pub fn file_order(&self, candidate: &Candidate, query: &ParsedQuery, now: i64, hide_low: bool, indexed: Option<&IndexedMatch>) -> Option<FileOrder> {
+        let priority = self.priority_with_hidden(candidate, indexed.is_some_and(|matched| matched.hidden));
         if matches!(priority, PriorityLevel::Ignore | PriorityLevel::NoIndex) || (hide_low && priority == PriorityLevel::Low) { return None; }
         if !self.matches_constraints(candidate, query, now) { return None; }
         let proximity = query.filters.iter().filter_map(|key|
@@ -574,7 +599,7 @@ impl FileConfig {
                 let relative = candidate.path[root.len()..].trim_start_matches('/');
                 10 - relative.bytes().filter(|&b| b == b'/').take(9).count() as u8
             }).max().unwrap_or(0);
-        Some(FileOrder { direct: proximity == 10, priority: match priority {
+        Some(FileOrder { supplemental: std::cmp::Reverse(indexed.is_some_and(|matched| matched.supplemental)), direct: proximity == 10, priority: match priority {
             PriorityLevel::Low => -1, PriorityLevel::High => 1, _ => 0,
         }, proximity })
     }
@@ -583,32 +608,47 @@ impl FileConfig {
 #[derive(Clone)]
 pub(crate) struct IndexedMatch {
     pub filename: Match,
-    pub hidden: bool,
+    hidden: bool,
+    supplemental: bool,
 }
 
-pub(crate) struct IndexedNameMatcher<'a> { query: &'a ParsedQuery, terms: Vec<PreparedFuzzy> }
+pub(crate) struct IndexedNameMatcher<'a> {
+    query: &'a ParsedQuery,
+    terms: Vec<(PreparedFuzzy, Option<&'a str>)>,
+}
 
 impl<'a> IndexedNameMatcher<'a> {
     pub fn new(query: &'a ParsedQuery) -> Self {
         Self { query, terms: query.filename_words.iter().enumerate().map(|(index, word)| {
-            PreparedFuzzy::new(word, query.allow_final_pinyin_prefix && index + 1 == query.filename_words.len())
+            let term = PreparedFuzzy::new(word, query.allow_final_pinyin_prefix && index + 1 == query.filename_words.len());
+            (term, han_word(word).then_some(word.as_str()))
         }).collect() }
     }
 
-    pub fn contiguous(&self, name: &str) -> bool {
-        self.terms.iter().all(|term| term.matches_contiguous(name))
-    }
-
-    pub fn matched(&self, name: &str) -> Option<Match> {
+    pub fn matched(&self, name: &str, hidden: bool, mut previously_selected: impl FnMut() -> bool) -> Option<IndexedMatch> {
         let mut score = 0i32;
         let mut positions = Vec::new();
-        for term in &self.terms {
+        let mut supplemental = false;
+        for (term, han) in &self.terms {
+            if let Some(word) = han {
+                if name.is_ascii() { return None; }
+                if !name.contains(word) {
+                    // Only literal Han characters may skip intervening text.
+                    // Greedy positions preserve original character offsets.
+                    let mut chars = name.chars().enumerate();
+                    for c in word.chars() {
+                        positions.push(chars.find(|(_, ch)| *ch == c)?.0 as u32);
+                    }
+                    supplemental = true;
+                    continue;
+                }
+            } else if !term.matches_contiguous(name) && !previously_selected() { return None; }
             let matched = term.matched(name)?;
             score = score.saturating_add(matched.score);
             positions.extend(matched.positions);
         }
         positions.sort_unstable(); positions.dedup();
-        Some(Match { score: score.max(1), positions })
+        Some(IndexedMatch { filename: Match { score: score.max(1), positions }, hidden, supplemental })
     }
 }
 
@@ -616,6 +656,7 @@ impl<'a> IndexedNameMatcher<'a> {
 // priority precedes relative depth. Unscoped searches have no absolute depth penalty.
 #[derive(Clone, Copy, Default, Eq, PartialEq, Ord, PartialOrd)]
 pub(crate) struct FileOrder {
+    pub supplemental: std::cmp::Reverse<bool>,
     direct: bool,
     pub priority: i8,
     proximity: u8,

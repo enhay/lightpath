@@ -49,7 +49,10 @@ pub(crate) fn letter_mask(text: &str) -> u64 {
 }
 
 fn normalize(text: &str) -> Vec<char> {
-    text.chars().flat_map(|c| normalized_character(c).chars().collect::<Vec<_>>()).collect()
+    if text.is_ascii() { return text.chars().map(|c| c.to_ascii_lowercase()).collect(); }
+    let mut query = Vec::new();
+    for c in text.chars() { query.extend(normalized_character(c).chars()); }
+    query
 }
 
 #[derive(Clone, Debug)]
@@ -76,8 +79,8 @@ fn consumptions(character: char, query: &[char], incomplete: bool) -> Vec<Consum
     }
     if let Some(readings) = transliteration().pinyin.get(&character) {
         for reading in readings.split(',') {
+            if !reading.starts_with(query[0]) { continue; }
             let pinyin: Vec<char> = reading.chars().collect();
-            if pinyin.first() != query.first() { continue; }
             matches.push(Consumption { length: 1, penalty: 0 });
             if query.starts_with(&pinyin) {
                 matches.push(Consumption { length: pinyin.len(), penalty: 50 });
@@ -95,11 +98,6 @@ fn separator(character: char) -> bool {
     matches!(character, ' ' | '-' | '_' | '.' | '\\' | '/')
 }
 
-fn starts_word(target: &[char], index: usize) -> bool {
-    index == 0 || separator(target[index - 1]) || (target[index].is_uppercase()
-        && (!target[index - 1].is_uppercase() || target.get(index + 1).is_some_and(|c| c.is_lowercase())))
-}
-
 fn next_boundary(target: &[char], start: usize) -> usize {
     (start + 1..target.len()).find(|index| {
         separator(target[*index]) || (target[*index].is_uppercase()
@@ -113,56 +111,31 @@ fn update(destination: &mut Option<Match>, candidate: Match) {
     }
 }
 
-fn matches_at(target: &[char], position: usize, query: &[char], consumed: usize, alignment: Option<&[Option<Consumption>]>) -> Vec<Consumption> {
+// Scoring sees either an already chosen transliteration or plain ASCII. In both
+// cases each position has at most one transition.
+fn matches_at(target: &[char], position: usize, query: &[char], consumed: usize, alignment: Option<&[Option<Consumption>]>) -> Option<Consumption> {
     match alignment {
-        Some(alignment) => alignment[position].into_iter().collect(),
-        None => consumptions(target[position], &query[consumed..], true),
+        Some(alignment) => alignment[position],
+        None => (target[position].to_ascii_lowercase() == query[consumed]).then_some(Consumption { length: 1, penalty: 0 }),
     }
-}
-
-fn subsequence(target: &[char], query: &[char]) -> Option<Vec<u32>> {
-    let mut paths = vec![None; query.len() + 1];
-    paths[0] = Some(Vec::<u32>::new());
-    for (position, character) in target.iter().enumerate() {
-        for consumed in (0..query.len()).rev() {
-            let Some(path) = paths[consumed].clone() else { continue; };
-            for matched in consumptions(*character, &query[consumed..], true) {
-                let next = consumed + matched.length;
-                if paths[next].is_none() {
-                    let mut extended = path.clone();
-                    extended.push(position as u32);
-                    paths[next] = Some(extended);
-                }
-            }
-        }
-    }
-    paths.pop().flatten()
 }
 
 fn initials(target: &[char], query: &[char], base: i32, alignment: Option<&[Option<Consumption>]>) -> Option<Match> {
-    let mut states = vec![None; query.len() + 1];
-    states[0] = Some(Match { score: base - 100, positions: Vec::new() });
+    let mut result = Match { score: base - 100, positions: Vec::new() };
+    let mut consumed = 0;
     let mut position = 0;
     while position < target.len() {
-        let previous = states;
-        states = vec![None; query.len() + 1];
-        for (consumed, state) in previous.into_iter().enumerate() {
-            let Some(state) = state else { continue; };
-            if consumed == query.len() { update(&mut states[consumed], state); continue; }
-            let matches = matches_at(target, position, query, consumed, alignment);
-            if matches.is_empty() {
-                update(&mut states[consumed], Match { score: state.score - 50, positions: state.positions });
-            } else {
-                for matched in matches {
-                    let mut positions = state.positions.clone();
-                    positions.push(position as u32);
-                    update(&mut states[consumed + matched.length], Match { score: state.score - matched.penalty, positions });
-                }
-            }
+        if let Some(matched) = matches_at(target, position, query, consumed, alignment) {
+            result.score -= matched.penalty;
+            result.positions.push(position as u32);
+            consumed += matched.length;
+            if consumed == query.len() { return Some(result); }
+        } else {
+            result.score -= 50;
         }
         position = next_boundary(target, position);
     }
-    states.pop().flatten()
+    None
 }
 
 fn scored_words(target: &[char], query: &[char], base: i32, alignment: Option<&[Option<Consumption>]>) -> Option<Match> {
@@ -172,11 +145,12 @@ fn scored_words(target: &[char], query: &[char], base: i32, alignment: Option<&[
     let mut word_offset = 0;
     let mut start = 0;
     while start < target.len() {
-        let before = best.clone();
+        // Every transition increases progress. Descending starts keep the original
+        // prefix intact while continuations can use the strongest route so far.
         if separator(target[start]) {
-            for consumed in 0..query.len() {
+            for consumed in (0..query.len()).rev() {
                 if query[consumed] == target[start] {
-                    if let Some(mut state) = before[consumed].clone() {
+                    if let Some(mut state) = best[consumed].clone() {
                         state.positions.push(start as u32);
                         update(&mut best[consumed + 1], state);
                     }
@@ -186,30 +160,33 @@ fn scored_words(target: &[char], query: &[char], base: i32, alignment: Option<&[
             start += 1;
             continue;
         }
-        let end = (start + 1..target.len()).find(|index| separator(target[*index]) || starts_word(target, *index)).unwrap_or(target.len());
+        let end = next_boundary(target, start);
         for beginning_query in (0..query.len()).rev() {
-            if before[beginning_query].is_none() { continue; }
-            let mut routes = vec![(start, beginning_query, word_offset, false)];
-            while let Some((position, consumed, offset, skipped)) = routes.pop() {
-                if position == end || consumed == query.len() { continue; }
-                let next_offset = offset + target[position].len_utf8();
-                let matches = matches_at(target, position, query, consumed, alignment);
-                if matches.is_empty() {
-                    if position > start { routes.push((position + 1, consumed, next_offset, true)); }
+            if best[beginning_query].is_none() { continue; }
+            let mut consumed = beginning_query;
+            let mut offset = word_offset;
+            let mut skipped = false;
+            for position in start..end {
+                let char_offset = offset;
+                offset += target[position].len_utf8();
+                let Some(matched) = matches_at(target, position, query, consumed, alignment) else {
+                    if position == start { break; }
+                    skipped = true;
                     continue;
-                }
-                for matched in matches {
-                    let source = if position == start { &before[consumed] } else { &best[consumed] };
-                    let Some(source) = source else { continue; };
-                    let transition_penalty = if position == start { 100 } else if skipped { 400 } else { 0 };
-                    let mut positions = source.positions.clone();
+                };
+                let (prefixes, remaining) = best.split_at_mut(consumed + 1);
+                let source = prefixes[consumed].as_ref().expect("matched prefix");
+                let transition_penalty = if position == start { 100 } else if skipped { 400 } else { 0 };
+                let score = source.score - 2 * char_offset as i32 - transition_penalty - matched.penalty;
+                for slot in &mut remaining[..matched.length] {
+                    if slot.as_ref().is_some_and(|old| old.score >= score) { continue; }
+                    let mut positions = Vec::with_capacity(source.positions.len() + 1);
+                    positions.extend_from_slice(&source.positions);
                     positions.push(position as u32);
-                    let next = Match { score: source.score - 2 * offset as i32 - transition_penalty - matched.penalty, positions };
-                    for progress in consumed + 1..=consumed + matched.length {
-                        update(&mut best[progress], next.clone());
-                    }
-                    routes.push((position + 1, consumed + matched.length, next_offset, skipped));
+                    *slot = Some(Match { score, positions });
                 }
+                consumed += matched.length;
+                if consumed == query.len() { break; }
             }
         }
         word_offset += target[start..end].iter().map(|c| c.len_utf8()).sum::<usize>();
@@ -254,6 +231,7 @@ impl PreparedFuzzy {
     pub fn matches_contiguous(&self, target: &str) -> bool {
         if self.query.is_empty() { return true; }
         if target.is_ascii() {
+            if !self.query[0].is_ascii() { return false; }
             return target.as_bytes().windows(self.query.len()).any(|window| window.iter()
                 .zip(&self.query).all(|(byte, expected)| char::from(byte.to_ascii_lowercase()) == *expected));
         }
@@ -265,19 +243,15 @@ impl PreparedFuzzy {
         let query = &self.query;
         if query.is_empty() { return Some(Match { score: 1, positions: Vec::new() }); }
         if target.is_ascii() {
-            // ASCII characters consume only themselves, so `subsequence` reduces to this
-            // greedy scan; rejecting here skips its allocations for most index entries.
-            let mut pending = query.iter().peekable();
-            for byte in target.bytes() {
-                if pending.peek().is_some_and(|next| **next == char::from(byte.to_ascii_lowercase())) { pending.next(); }
-            }
-            if pending.peek().is_some() { return None; }
-        }
-        let target: Vec<char> = target.chars().collect();
-        if target.iter().all(char::is_ascii) {
-            let positions = subsequence(&target, query)?;
-            Some(score_alignment(&target, query, None, positions))
+            // The earliest subsequence gives the fallback highlights. Every ASCII
+            // character consumes exactly one letter, so greedy positions suffice.
+            if query.len() > target.len() { return None; }
+            let mut bytes = target.bytes().enumerate();
+            let positions = query.iter().map(|&letter| bytes.find_map(|(i, b)|
+                (char::from(b.to_ascii_lowercase()) == letter).then_some(i as u32))).collect::<Option<Vec<_>>>()?;
+            Some(score_alignment(&target.chars().collect::<Vec<_>>(), query, None, positions))
         } else {
+            let target: Vec<char> = target.chars().collect();
             // Keep each Han character's consumption fixed during scoring.
             let mut best = None;
             visit_alignments(&target, query, self.allow_prefix, 0, 0, &mut vec![None; target.len()], &mut best);
@@ -304,6 +278,9 @@ pub(crate) fn keyword_matches(target: &str, query: &str) -> bool {
 fn contiguous(target: &[char], query: &[char], incomplete: bool) -> bool {
     if query.is_empty() { return true; }
     let Some(character) = target.first() else { return false; };
+    if character.is_ascii() {
+        return character.to_ascii_lowercase() == query[0] && contiguous(&target[1..], &query[1..], incomplete);
+    }
     if normalized_character(*character).is_empty() {
         return contiguous(&target[1..], query, incomplete);
     }

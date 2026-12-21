@@ -1,15 +1,16 @@
-use crate::files::{normalize_path, within, FileConfig, IndexedMatch, IndexedNameMatcher};
+use crate::files::{normalize_path, within, FileConfig, FileOrder, IndexedMatch, IndexedNameMatcher};
 use crate::matcher::letter_mask;
 use crate::query::ParsedQuery;
 use crate::{Candidate, FileSearchOptions, FolderIndexConfig, FolderIndexEvent, FolderIndexStatus, PriorityLevel, SearchError};
 use memmap2::{Mmap, MmapOptions};
 use rayon::prelude::*;
 use rkyv::{Archive, Deserialize, Serialize};
+use rkyv::vec::{ArchivedVec, VecResolver};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::ffi::{CString, OsStr};
 use std::fs::{File, OpenOptions};
-use std::io::Write;
+use std::io::{BufWriter, Write};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
@@ -60,61 +61,58 @@ impl Snapshot {
     }
 
     fn push(&mut self, parent: u32, name: &str, flags: u8, mtime: u32, size: i64) -> Result<u32, SearchError> {
-        let name: String = name.nfc().collect();
         let id = u32::try_from(self.nodes.len()).map_err(error)?;
         if id == ROOT { return Err(error("索引条目超出表容量")); }
         let name_offset = u32::try_from(self.names.len()).map_err(error)?;
         let name_len = u32::try_from(name.len()).map_err(error)?;
         name_offset.checked_add(name_len).ok_or_else(|| error("索引名称池超出容量"))?;
         self.names.extend_from_slice(name.as_bytes());
-        self.nodes.push(Node { parent, name_offset, name_len, flags, mtime, size, letters: letter_mask(&name) });
+        self.nodes.push(Node { parent, name_offset, name_len, flags, mtime, size, letters: letter_mask(name) });
         Ok(id)
     }
 
-    fn compact(&mut self) -> Result<(), SearchError> {
-        let mut compact = Self::new(self.config_key.clone(), self.event_id);
-        let mut moved = vec![ROOT; self.nodes.len()];
-        for (index, node) in self.nodes.iter().enumerate() {
-            if node.flags & DELETED != 0 { continue; }
-            let parent = if node.parent == ROOT { ROOT } else { moved[node.parent as usize] };
-            let name = std::str::from_utf8(&self.names[node.name_offset as usize..(node.name_offset + node.name_len) as usize]).map_err(error)?;
-            moved[index] = compact.push(parent, name, node.flags, node.mtime, node.size)?;
-        }
-        *self = compact;
-        Ok(())
-    }
 }
 
-// Mapped snapshots are immutable. Writers publish a new inode by rename, so an
-// in-flight query keeps a valid mapping while a later generation is installed.
-enum Table { Owned(Snapshot), Mapped(Mmap) }
+// Rows keep their IDs until compaction. Readers share the mapped base while
+// changes append to its node and name spaces and hide superseded base rows.
+#[derive(Clone)]
+struct Table {
+    base: Option<Arc<Mmap>>,
+    delta: Snapshot,
+    removed: Vec<u64>,
+}
 
 impl Table {
+    fn new(snapshot: Snapshot) -> Self { Self { base: None, delta: snapshot, removed: Vec::new() } }
+
     fn archived(&self) -> Option<&ArchivedSnapshot> {
-        match self {
-            Self::Mapped(bytes) => {
-                // load() validated both the archive and our parent/name invariants.
-                Some(unsafe { rkyv::access_unchecked::<ArchivedSnapshot>(bytes) })
-            },
-            Self::Owned(_) => None,
-        }
+        // load() validated the archive and parent/name invariants before publication.
+        self.base.as_ref().map(|bytes| unsafe { rkyv::access_unchecked::<ArchivedSnapshot>(bytes) })
     }
     fn len(&self) -> usize {
-        match self { Self::Owned(snapshot) => snapshot.nodes.len(), _ => self.archived().unwrap().nodes.len() }
+        self.archived().map_or(0, |base| base.nodes.len()) + self.delta.nodes.len()
+    }
+    fn name_bytes(&self) -> usize {
+        self.archived().map_or(0, |base| base.names.len()) + self.delta.names.len()
     }
     fn node(&self, index: usize) -> Node {
-        match self {
-            Self::Owned(snapshot) => snapshot.nodes[index].clone(),
-            _ => { let node = &self.archived().unwrap().nodes[index]; Node {
-                parent: node.parent.to_native(), name_offset: node.name_offset.to_native(),
-                name_len: node.name_len.to_native(), flags: node.flags, mtime: node.mtime.to_native(),
-                letters: node.letters.to_native(), size: node.size.to_native(),
-            } },
+        let Some(base) = self.archived() else { return self.delta.nodes[index].clone(); };
+        let Some(node) = base.nodes.get(index) else { return self.delta.nodes[index - base.nodes.len()].clone(); };
+        let deleted = self.removed[index / 64] & (1 << (index % 64)) != 0;
+        Node {
+            parent: node.parent.to_native(), name_offset: node.name_offset.to_native(),
+            name_len: node.name_len.to_native(), flags: node.flags | if deleted { DELETED } else { 0 },
+            mtime: node.mtime.to_native(), letters: node.letters.to_native(), size: node.size.to_native(),
         }
     }
     fn name(&self, node: &Node) -> &str {
-        let names: &[u8] = match self { Self::Owned(snapshot) => &snapshot.names, _ => &self.archived().unwrap().names };
-        std::str::from_utf8(&names[node.name_offset as usize..(node.name_offset + node.name_len) as usize]).expect("validated UTF-8 pool")
+        let offset = node.name_offset as usize;
+        let (names, start): (&[u8], usize) = match self.archived() {
+            Some(base) if offset < base.names.len() => (&base.names, offset),
+            Some(base) => (&self.delta.names, offset - base.names.len()),
+            None => (&self.delta.names, offset),
+        };
+        std::str::from_utf8(&names[start..start + node.name_len as usize]).expect("validated UTF-8 pool")
     }
     fn path(&self, mut index: usize) -> String {
         let mut components = Vec::new();
@@ -129,23 +127,33 @@ impl Table {
         if components.len() == 1 { return if root.is_empty() { "/".into() } else { root.into() }; }
         format!("{}/{}", root, components[1..].join("/"))
     }
-    fn event_id(&self) -> u64 {
-        match self { Self::Owned(snapshot) => snapshot.event_id, _ => self.archived().unwrap().event_id.to_native() }
-    }
-    fn config_key(&self) -> &str {
-        match self { Self::Owned(snapshot) => &snapshot.config_key, _ => self.archived().unwrap().config_key.as_str() }
-    }
-    fn owned(&self) -> Result<Snapshot, SearchError> {
-        match self {
-            Self::Owned(snapshot) => Ok(snapshot.clone()),
-            _ => rkyv::deserialize::<Snapshot, rkyv::rancor::Error>(self.archived().unwrap()).map_err(error),
+    fn append(&mut self, batch: Snapshot, removed: &[u32]) {
+        let base_len = self.archived().map_or(0, |base| base.nodes.len());
+        for &id in removed {
+            let i = id as usize;
+            if i < base_len { self.removed[i / 64] |= 1 << (i % 64); }
+            else { self.delta.nodes[i - base_len].flags |= DELETED; }
         }
+        self.delta.event_id = batch.event_id;
+        self.delta.nodes.extend(batch.nodes);
+        self.delta.names.extend(batch.names);
     }
-    fn directories(&self) -> HashMap<String, u32> {
-        (0..self.len()).filter(|index| self.node(*index).flags & (DIRECTORY | DELETED) == DIRECTORY)
-            .map(|index| (self.path(index), index as u32)).collect()
+
+    fn compact(&self) -> Snapshot {
+        let mut compact = Snapshot::new(self.delta.config_key.clone(), self.delta.event_id);
+        let mut moved = vec![ROOT; self.len()];
+        for i in 0..self.len() {
+            let mut node = self.node(i);
+            if node.flags & DELETED != 0 { continue; }
+            let name = self.name(&node);
+            if node.parent != ROOT { node.parent = moved[node.parent as usize]; }
+            node.name_offset = compact.names.len() as u32;
+            moved[i] = compact.nodes.len() as u32;
+            compact.names.extend_from_slice(name.as_bytes());
+            compact.nodes.push(node);
+        }
+        compact
     }
-    fn count(&self) -> u64 { (0..self.len()).filter(|index| self.node(*index).flags & DELETED == 0).count() as u64 }
 
     fn load(path: &Path) -> Result<Self, SearchError> {
         let file = File::open(path).map_err(error)?;
@@ -167,7 +175,104 @@ impl Table {
                 return Err(error("索引快照名称无效"));
             }
         }
-        Ok(Self::Mapped(mapping))
+        let delta = Snapshot::new(archived.config_key.to_string(), archived.event_id.to_native());
+        let removed = vec![0; archived.nodes.len().div_ceil(64)];
+        Ok(Self { base: Some(Arc::new(mapping)), delta, removed })
+    }
+}
+
+// Write the same v4 snapshot directly from the two row ranges. Joining them
+// in a temporary Snapshot costs another full index worth of resident memory.
+impl Archive for Table {
+    type Archived = ArchivedSnapshot;
+    type Resolver = SnapshotResolver;
+
+    fn resolve(&self, resolver: SnapshotResolver, out: rkyv::Place<ArchivedSnapshot>) {
+        rkyv::munge::munge!(let ArchivedSnapshot { version, config_key, event_id, nodes, names } = out);
+        self.delta.version.resolve(resolver.version, version);
+        self.delta.config_key.resolve(resolver.config_key, config_key);
+        self.delta.event_id.resolve(resolver.event_id, event_id);
+        ArchivedVec::resolve_from_len(self.len(), resolver.nodes, nodes);
+        ArchivedVec::resolve_from_len(self.name_bytes(), resolver.names, names);
+    }
+}
+
+impl<S> Serialize<S> for Table
+where
+    S: rkyv::rancor::Fallible + rkyv::ser::Allocator + rkyv::ser::Writer + ?Sized,
+    S::Error: rkyv::rancor::Source,
+{
+    fn serialize(&self, serializer: &mut S) -> Result<SnapshotResolver, S::Error> {
+        let config_key = self.delta.config_key.serialize(serializer)?;
+        // Nodes are fixed-size records with no out-of-line fields.
+        let nodes = ArchivedVec::serialize_from_unknown_length_iter(&mut (0..self.len()).map(|i| self.node(i)), serializer)?;
+        let names = VecResolver::from_pos(serializer.pos());
+        if let Some(base) = self.archived() { serializer.write(&base.names)?; }
+        serializer.write(&self.delta.names)?;
+        Ok(SnapshotResolver { version: (), config_key, event_id: (), nodes, names })
+    }
+}
+
+// Only the event writer needs reverse links. Cache row IDs instead of all
+// absolute paths, and visit only siblings and the subtrees being replaced.
+#[derive(Default)]
+struct Children(HashMap<u32, Vec<u32>>);
+
+impl Children {
+    fn build(table: &Table) -> (Self, u64) {
+        let mut children = Self::default();
+        let mut count = 0;
+        for i in 0..table.len() {
+            let node = table.node(i);
+            if node.flags & DELETED != 0 { continue; }
+            children.0.entry(node.parent).or_default().push(i as u32);
+            count += 1;
+        }
+        (children, count)
+    }
+
+    // Coalesced creation events may name a file under a directory we have
+    // never seen. Start the rescan at the first missing component.
+    fn locate(&self, table: &Table, path: &str, config: &FolderIndexConfig) -> (String, u32) {
+        let root = self.0.get(&ROOT).into_iter().flatten().filter_map(|&id| {
+            let name = table.name(&table.node(id as usize));
+            within(path, name).then_some((name, id))
+        }).max_by_key(|(name, _)| name.len());
+        let Some((name, mut parent)) = root else {
+            let root = config.roots.iter().find(|r| within(path, &r.path)).expect("event in configured root");
+            return (root.path.clone(), ROOT);
+        };
+        if path == name { return (path.to_owned(), ROOT); }
+        let mut rest = path[name.len()..].trim_start_matches('/');
+        while let Some((component, tail)) = rest.split_once('/') {
+            let child = self.0.get(&parent).and_then(|items| items.iter().find(|&&id| {
+                let node = table.node(id as usize);
+                node.flags & DIRECTORY != 0 && table.name(&node) == component
+            }));
+            let Some(&id) = child else { return (path[..path.len() - tail.len() - 1].to_owned(), parent); };
+            parent = id;
+            rest = tail;
+        }
+        (path.to_owned(), parent)
+    }
+
+    fn remove(&mut self, table: &Table, targets: &HashMap<u32, HashSet<&str>>) -> Vec<u32> {
+        let mut removed = Vec::new();
+        for (parent, names) in targets {
+            if let Some(items) = self.0.get_mut(parent) {
+                items.retain(|&id| {
+                    if !names.contains(table.name(&table.node(id as usize))) { return true; }
+                    removed.push(id);
+                    false
+                });
+            }
+        }
+        let mut cursor = 0;
+        while cursor < removed.len() {
+            if let Some(children) = self.0.remove(&removed[cursor]) { removed.extend(children); }
+            cursor += 1;
+        }
+        removed
     }
 }
 
@@ -175,7 +280,7 @@ struct IndexState {
     config: Option<FolderIndexConfig>,
     files: Arc<FileConfig>,
     table: Option<Arc<Table>>,
-    directories: Option<HashMap<String, u32>>,
+    children: Option<Children>,
     dirty: bool,
     ready: bool,
     needs_rebuild: bool,
@@ -199,7 +304,7 @@ impl FolderIndex {
         Self {
             directory: Path::new(history_dir).join("index"), generation: Arc::new(AtomicU64::new(0)),
             state: Mutex::new(IndexState { config: None, files: Arc::new(FileConfig::empty()), table: None,
-                directories: None, dirty: false, ready: false, needs_rebuild: false, replaying: true, entry_count: 0, content_delta: None }), writer: Mutex::new(()),
+                children: None, dirty: false, ready: false, needs_rebuild: false, replaying: true, entry_count: 0, content_delta: None }), writer: Mutex::new(()),
         }
     }
     pub fn generation(&self) -> u64 { self.generation.load(Ordering::Acquire) }
@@ -209,7 +314,7 @@ impl FolderIndex {
         self.status_locked(&state)
     }
     fn status_locked(&self, state: &IndexState) -> FolderIndexStatus {
-        FolderIndexStatus { generation: self.generation(), event_id: state.table.as_ref().map_or(0, |table| table.event_id()),
+        FolderIndexStatus { generation: self.generation(), event_id: state.table.as_ref().map_or(0, |table| table.delta.event_id),
             entry_count: state.entry_count, ready: state.ready, needs_rebuild: state.needs_rebuild }
     }
     pub fn reset_content_tracking(&self) {
@@ -306,7 +411,7 @@ impl FolderIndex {
         if state.files.index_fingerprint != files.index_fingerprint {
             self.generation.fetch_add(1, Ordering::AcqRel);
             state.table = None;
-            state.directories = None;
+            state.children = None;
             state.dirty = false;
             state.ready = false;
             state.entry_count = 0;
@@ -338,7 +443,7 @@ impl FolderIndex {
                 return Ok(self.status_locked(&state));
             }
             generation = self.generation.fetch_add(1, Ordering::AcqRel) + 1;
-            *state = IndexState { config: Some(config.clone()), files, table: None, directories: None, dirty: false, ready: false,
+            *state = IndexState { config: Some(config.clone()), files, table: None, children: None, dirty: false, ready: false,
                 needs_rebuild: config.enabled, replaying: true, entry_count: 0, content_delta: None };
         }
         if !config.enabled { return Ok(self.status()); }
@@ -346,11 +451,11 @@ impl FolderIndex {
         // A corrupt or obsolete derived index is rebuilt from the filesystem;
         // never expose unchecked bytes or block the explicit rebuild command.
         let table = if snapshot.exists() { Table::load(&snapshot).ok() } else { None };
-        if let Some(table) = table.filter(|table| table.config_key() == key) {
-            let entry_count = table.count();
+        if let Some(table) = table.filter(|table| table.delta.config_key == key) {
+            let (children, entry_count) = Children::build(&table);
             let mut state = self.state.lock().expect("index state");
             if self.current(generation) {
-                state.table = Some(Arc::new(table)); state.ready = true; state.needs_rebuild = false; state.entry_count = entry_count;
+                state.table = Some(Arc::new(table)); state.children = Some(children); state.ready = true; state.needs_rebuild = false; state.entry_count = entry_count;
             }
         }
         Ok(self.status())
@@ -360,12 +465,12 @@ impl FolderIndex {
         let _writer = self.writer.lock().expect("index writer");
         let Some((config, files, _)) = self.inputs(generation) else { return Ok(self.status()); };
         let mut snapshot = Snapshot::new(config_key(&config, &files), event_id);
-        let mut directories = HashMap::new();
+        let mut scanned = HashSet::new();
         for root in &config.roots {
-            self.scan(&root.path, ROOT, &config, &files, generation, &mut snapshot, &mut directories)?;
+            self.scan(&root.path, ROOT, None, &config, &files, generation, &mut snapshot, &mut scanned)?;
             if !self.current(generation) { return Ok(self.status()); }
         }
-        self.publish(snapshot, directories, generation, true, None)?;
+        self.replace(snapshot, generation, true);
         self.flush_locked(generation)?;
         Ok(self.status())
     }
@@ -378,9 +483,9 @@ impl FolderIndex {
 
     fn own_directory(&self) -> String { normalize_path(self.directory.to_str().unwrap_or("")).unwrap_or_default() }
 
-    fn scan(&self, path: &str, parent: u32, config: &FolderIndexConfig, files: &Arc<FileConfig>, generation: u64,
-        snapshot: &mut Snapshot, directories: &mut HashMap<String, u32>) -> Result<(), SearchError> {
-        if !self.current(generation) || directories.contains_key(path) { return Ok(()); }
+    fn scan(&self, path: &str, parent: u32, base: Option<&Table>, config: &FolderIndexConfig, files: &Arc<FileConfig>, generation: u64,
+        snapshot: &mut Snapshot, scanned: &mut HashSet<String>) -> Result<(), SearchError> {
+        if !self.current(generation) || scanned.contains(path) { return Ok(()); }
         let root_metadata = match std::fs::symlink_metadata(path) {
             Ok(metadata) => metadata,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
@@ -391,19 +496,20 @@ impl FolderIndex {
         if within(path, &own_directory) { return Ok(()); }
         let root_name = Path::new(path).file_name().and_then(|name| name.to_str()).unwrap_or(path);
         if root_metadata.is_dir() && config.excluded_directory_names.iter().any(|name| name == root_name) { return Ok(()); }
-        if files.priority(&empty_candidate(path.to_owned(), root_name.to_owned(), root_metadata.is_dir(), None)) == PriorityLevel::NoIndex { return Ok(()); }
+        if files.rule_priority(path, root_name) == Some(PriorityLevel::NoIndex) { return Ok(()); }
         let name = if parent == ROOT { path } else { root_name };
         let mtime = root_metadata.modified().ok().and_then(|time| time.duration_since(UNIX_EPOCH).ok())
             .map(|time| time.as_secs().min(u64::from(u32::MAX)) as u32).unwrap_or(0);
         let hidden = root_name.starts_with('.') || metadata_hidden(&root_metadata)
-            || (parent != ROOT && snapshot.nodes[parent as usize].flags & HIDDEN != 0);
+            || (parent != ROOT && base.unwrap().node(parent as usize).flags & HIDDEN != 0);
         let flags = if root_metadata.is_dir() { DIRECTORY } else { 0 } | if root_metadata.is_symlink() { SYMLINK } else { 0 }
             | if hidden { HIDDEN } else { 0 };
         let id = snapshot.push(parent, name, flags, mtime, if root_metadata.is_file() { root_metadata.len() as i64 } else { -1 })?;
         if !root_metadata.is_dir() { return Ok(()); }
-        directories.insert(path.to_owned(), id);
+        let offset = base.map_or(0, Table::len) as u32;
+        let id = offset.checked_add(id).ok_or_else(|| error("索引条目超出表容量"))?;
         let walk = Walk { index: self, generation, config, files, own_directory, device,
-            output: Mutex::new((snapshot, directories)), failure: Mutex::new(None) };
+            offset, output: Mutex::new((snapshot, scanned)), failure: Mutex::new(None) };
         scan_pool().scope(|scope| walk.read(scope, path.as_bytes().to_vec(), path.to_owned(), id, hidden));
         walk.failure.into_inner().expect("scan failure").map_or(Ok(()), Err)
     }
@@ -414,7 +520,7 @@ impl FolderIndex {
         let Some(table) = table else { return Err(error("增强索引尚未构建")); };
         let previous_replaying = self.state.lock().expect("index state").replaying;
         let replaying = previous_replaying && !events.iter().any(|event| event.flags & HISTORY_DONE != 0);
-        let previous_checkpoint = table.event_id();
+        let previous_checkpoint = table.delta.event_id;
         let checkpoint = if replaying { previous_checkpoint } else {
             events.iter().map(|event| event.event_id).max().unwrap_or(previous_checkpoint).max(previous_checkpoint)
         };
@@ -435,84 +541,84 @@ impl FolderIndex {
                 }
             }
         }
-        affected.sort(); affected.dedup();
         if affected.is_empty() && !(previous_replaying && !replaying) { return Ok(self.status()); }
-        let mut minimal: Vec<String> = Vec::new();
-        for path in affected {
-            if !minimal.iter().any(|parent| within(&path, parent)) { minimal.push(path); }
-        }
-        // A missing parent means a coalesced creation event did not name each
-        // intermediate directory. Rescan the nearest indexed ancestor instead.
-        let cached = self.state.lock().expect("index state").directories.take();
-        let mut directories = cached.unwrap_or_else(|| table.directories());
-        for path in &mut minimal {
-            if config.roots.iter().any(|root| root.path == *path) { continue; }
-            while let Some(parent) = Path::new(path).parent().and_then(|parent| parent.to_str()) {
-                if directories.contains_key(parent) { break; }
-                if config.roots.iter().any(|root| root.path == parent) { *path = parent.to_owned(); break; }
-                *path = parent.to_owned();
-            }
-        }
-        minimal.sort(); minimal.dedup();
-        let mut roots: Vec<String> = Vec::new();
-        for path in minimal {
-            if !roots.iter().any(|parent| within(&path, parent)) { roots.push(path); }
-        }
-        let minimal = roots;
-        let mut snapshot = table.owned()?;
-        snapshot.event_id = checkpoint;
+        let (cached, count) = {
+            let mut state = self.state.lock().expect("index state");
+            if !self.current(generation) { return Ok(self.status_locked(&state)); }
+            (state.children.take(), state.entry_count)
+        };
+        // A failed traversal discards the writer's cache, never the searchable table.
+        let mut children = cached.unwrap_or_else(|| Children::build(&table).0);
+        affected.sort_unstable();
+        affected.dedup();
+        let mut roots: Vec<_> = affected.iter().map(|path| children.locate(&table, path, &config)).collect();
+        // Path ordering groups descendants even when 'a-b' sorts before 'a/b' as bytes.
+        roots.sort_unstable_by(|a, b| Path::new(&a.0).cmp(Path::new(&b.0)));
+        roots.dedup_by(|child, parent| within(&child.0, &parent.0));
+        let mut batch = Snapshot::new(String::new(), checkpoint);
+        let mut scanned = HashSet::new();
         let mut targets: HashMap<u32, HashSet<&str>> = HashMap::new();
-        for path in &minimal {
-            // A configured root may also be indexed below another configured root.
-            // Match both representations, just as the full-path comparison did.
-            targets.entry(ROOT).or_default().insert(path);
-            if let Some(parent) = Path::new(path).parent().and_then(|parent| parent.to_str()).and_then(|parent| directories.get(parent)) {
-                if let Some(name) = Path::new(path).file_name().and_then(|name| name.to_str()) {
-                    targets.entry(*parent).or_default().insert(name);
+        for (path, parent) in &roots {
+            if !self.current(generation) { return Ok(self.status()); }
+            let name = if *parent == ROOT { path.as_str() } else { path.rsplit('/').next().unwrap() };
+            targets.entry(*parent).or_default().insert(name);
+            if allowed_event_path(path, &config, &files, &own_directory) {
+                self.scan(path, *parent, Some(&table), &config, &files, generation, &mut batch, &mut scanned)?;
+            }
+            for root in config.roots.iter().filter(|root| root.path != *path && within(&root.path, path)) {
+                targets.entry(ROOT).or_default().insert(&root.path);
+                if allowed_event_path(&root.path, &config, &files, &own_directory) {
+                    self.scan(&root.path, ROOT, Some(&table), &config, &files, generation, &mut batch, &mut scanned)?;
                 }
             }
         }
-        for index in 0..table.len() {
-            if index % 256 == 0 && !self.current(generation) { return Ok(self.status()); }
-            let node = table.node(index);
-            if node.flags & DELETED != 0 { continue; }
-            if (node.parent != ROOT && snapshot.nodes[node.parent as usize].flags & DELETED != 0)
-                || targets.get(&node.parent).is_some_and(|names| names.contains(table.name(&node))) {
-                snapshot.nodes[index].flags |= DELETED;
-            }
+        let len = table.len() + batch.nodes.len();
+        if len > ROOT as usize { return Err(error("索引条目超出表容量")); }
+        if table.name_bytes() + batch.names.len() > u32::MAX as usize { return Err(error("索引名称池超出容量")); }
+        let removed = children.remove(&table, &targets);
+        let changed = !removed.is_empty() || !batch.nodes.is_empty();
+        let count = count + batch.nodes.len() as u64 - removed.len() as u64;
+        let offset = table.name_bytes() as u32;
+        for (i, node) in batch.nodes.iter_mut().enumerate() {
+            node.name_offset += offset;
+            children.0.entry(node.parent).or_default().push((table.len() + i) as u32);
         }
-        directories.retain(|_, id| snapshot.nodes[*id as usize].flags & DELETED == 0);
-        for path in &minimal {
-            if !self.current(generation) { return Ok(self.status()); }
-            if !allowed_event_path(path, &config, &files, &own_directory) { continue; }
-            let parent = if config.roots.iter().any(|root| root.path == *path) { ROOT }
-                else { Path::new(path).parent().and_then(|parent| parent.to_str()).and_then(|parent| directories.get(parent)).copied().unwrap_or(ROOT) };
-            self.scan(path, parent, &config, &files, generation, &mut snapshot, &mut directories)?;
+        if len - count as usize > len / 4 {
+            let mut updated = (*table).clone();
+            updated.append(batch, &removed);
+            self.replace(updated.compact(), generation, replaying);
+            // Publish a mapped base before the next event, even if a search still holds the compacted rows.
+            self.flush_locked(generation)?;
+            return Ok(self.status());
         }
-        // Tombstones preserve row IDs within a batch; compact after a quarter of
-        // the table has been removed so rename-heavy directories stay bounded.
-        if snapshot.nodes.iter().filter(|node| node.flags & DELETED != 0).count() > snapshot.nodes.len() / 4 {
-            snapshot.compact()?;
-            let compacted = Table::Owned(snapshot);
-            directories = compacted.directories();
-            let Table::Owned(snapshot) = compacted else { unreachable!() };
-            return self.publish(snapshot, directories, generation, replaying, None);
-        }
-        self.publish(snapshot, directories, generation, replaying, Some(minimal))
-    }
-
-    fn publish(&self, snapshot: Snapshot, directories: HashMap<String, u32>, generation: u64, replaying: bool, changes: Option<Vec<String>>) -> Result<FolderIndexStatus, SearchError> {
-        let count = snapshot.nodes.iter().filter(|node| node.flags & DELETED == 0).count() as u64;
+        drop(table);
         let mut state = self.state.lock().expect("index state");
         if !self.current(generation) { return Ok(self.status_locked(&state)); }
-        if let Some(paths) = changes {
-            if let Some((_, pending)) = &mut state.content_delta { pending.extend(paths); }
-        } else { state.content_delta = None; }
-        state.table = Some(Arc::new(Table::Owned(snapshot)));
-        state.directories = Some(directories);
+        let table = Arc::make_mut(state.table.as_mut().expect("configured index"));
+        table.append(batch, &removed);
+        if changed {
+            if let Some((_, pending)) = &mut state.content_delta {
+                pending.extend(roots.into_iter().map(|(path, _)| path));
+            }
+        }
+        state.children = Some(children);
+        // Excluded-tree events can be replayed safely. Persist their checkpoint with the next real edit.
+        state.dirty |= changed || (previous_replaying && !replaying && checkpoint != previous_checkpoint);
+        state.entry_count = count;
+        state.replaying = replaying;
+        Ok(self.status_locked(&state))
+    }
+
+    fn replace(&self, snapshot: Snapshot, generation: u64, replaying: bool) {
+        let table = Table::new(snapshot);
+        let (children, count) = Children::build(&table);
+        let mut state = self.state.lock().expect("index state");
+        if !self.current(generation) { return; }
+        state.content_delta = None;
+        state.table = Some(Arc::new(table));
+        state.children = Some(children);
         state.dirty = true;
         state.entry_count = count; state.ready = true; state.needs_rebuild = false; state.replaying = replaying;
-        Ok(self.status_locked(&state))
     }
 
     pub fn flush(&self, generation: u64, wait_for_writer: bool) -> Result<bool, SearchError> {
@@ -532,17 +638,18 @@ impl FolderIndex {
             if !self.current(generation) || !state.dirty { return Ok(true); }
             state.table.clone().expect("dirty index table")
         };
-        // Only publish creates dirty tables, and it always owns the snapshot.
-        // Serialize its checkpoint together with its records, never status alone.
-        let Table::Owned(snapshot) = table.as_ref() else { unreachable!("dirty mapped index") };
-        let bytes = rkyv::to_bytes::<rkyv::rancor::Error>(snapshot).map_err(error)?;
-        if !self.current(generation) { return Ok(true); }
+        // Write the checkpoint and rows together. Streaming avoids another
+        // archive-sized buffer, and remapping releases the heap after flush.
         std::fs::create_dir_all(&self.directory).map_err(error)?;
         let temporary = self.directory.join(format!("snapshot-{generation}.pending"));
-        let mut file = OpenOptions::new().create(true).truncate(true).write(true).mode(0o600).open(&temporary).map_err(error)?;
-        file.write_all(&bytes).map_err(error)?;
-        file.sync_all().map_err(error)?;
-        drop(file);
+        let file = OpenOptions::new().create(true).truncate(true).write(true).mode(0o600).open(&temporary).map_err(error)?;
+        let mut writer = BufWriter::new(file);
+        rkyv::api::high::to_bytes_in::<_, rkyv::rancor::Error>(table.as_ref(),
+            rkyv::ser::writer::IoWriter::new(&mut writer)).map_err(error)?;
+        writer.flush().map_err(error)?;
+        writer.get_ref().sync_all().map_err(error)?;
+        drop(writer);
+        let mapped = Table::load(&temporary)?;
         {
             let state = self.state.lock().expect("index state");
             if !self.current(generation) {
@@ -554,13 +661,16 @@ impl FolderIndex {
         }
         File::open(&self.directory).and_then(|directory| directory.sync_all()).map_err(error)?;
         let mut state = self.state.lock().expect("index state");
-        if self.current(generation) { state.dirty = false; }
+        if self.current(generation) {
+            state.table = Some(Arc::new(mapped));
+            state.dirty = false;
+        }
         Ok(true)
     }
 
     /// File search windows page through all matches. Other contexts retain the best
     /// `RESULT_LIMIT` matches plus history matches, which have their own ranking.
-    pub fn query(&self, query: &ParsedQuery, files: &FileConfig, options: Option<&FileSearchOptions>, history: &HashSet<String>,
+    pub fn query(&self, query: &ParsedQuery, files: &FileConfig, options: Option<&FileSearchOptions>, prefer_folders: Option<bool>, history: &HashSet<String>,
         now: i64, cancelled: &AtomicBool) -> (u64, Vec<(Candidate, IndexedMatch)>) {
         let (generation, table) = {
             let state = self.state.lock().expect("index state");
@@ -585,9 +695,11 @@ impl FolderIndex {
             .map(|days| now.saturating_sub(i64::from(days) * 86400));
         let matcher = IndexedNameMatcher::new(query);
         let opened_names: HashSet<_> = history.iter().filter_map(|p| p.rsplit('/').next()).collect();
-        let chunks: Option<Vec<_>> = (0..table.len().div_ceil(QUERY_CHUNK)).into_par_iter().map(|chunk| {
+        let chunks = (0..table.len().div_ceil(QUERY_CHUNK)).into_par_iter().map(|chunk| {
             let mut kept = Vec::new();
             let mut ranked = Vec::new();
+            let mut parent = ROOT;
+            let mut prefix = String::new();
             for index in chunk * QUERY_CHUNK..((chunk + 1) * QUERY_CHUNK).min(table.len()) {
                 if index % 64 == 0 && (cancelled.load(Ordering::Acquire) || !self.current(generation)) { return None; }
                 let node = table.node(index);
@@ -600,20 +712,28 @@ impl FolderIndex {
                 let name = if node.parent == ROOT { Path::new(stored_name).file_name().and_then(|name| name.to_str()).unwrap_or(stored_name) } else { stored_name };
                 if !query.accepts_name(name, node.flags & DIRECTORY != 0) { continue; }
                 let mut path = None;
-                if !matcher.contiguous(name) {
-                    // A previous selection can still match an abbreviation even if its visit aged out.
-                    if !opened_names.contains(name) { continue; }
-                    let full = table.path(index);
-                    if !history.contains(&full) { continue; }
-                    path = Some(full);
-                }
-                let Some(filename) = matcher.matched(name) else { continue; };
-                let filename = if let Some(criteria) = criteria {
+                let Some(mut matched) = matcher.matched(name, node.flags & HIDDEN != 0, || {
+                    // Resolve a path only when this name could be a learned abbreviation.
+                    opened_names.contains(name) && history.contains(path.get_or_insert_with(|| table.path(index)))
+                }) else { continue; };
+                if let Some(criteria) = criteria {
                     let Some(filename) = criteria.filename_match(name) else { continue; };
-                    filename
-                } else { filename };
-                let matched = IndexedMatch { filename, hidden: node.flags & HIDDEN != 0 };
-                let mut candidate = empty_candidate(path.unwrap_or_else(|| table.path(index)), name.to_owned(), node.flags & DIRECTORY != 0, modified_at);
+                    matched.filename = filename;
+                }
+                let path = path.unwrap_or_else(|| {
+                    if node.parent == ROOT { return stored_name.to_owned(); }
+                    // Siblings arrive together in a directory scan.
+                    if parent != node.parent {
+                        parent = node.parent;
+                        prefix = table.path(parent as usize);
+                        if prefix != "/" { prefix.push('/'); }
+                    }
+                    let mut path = String::with_capacity(prefix.len() + name.len());
+                    path.push_str(&prefix);
+                    path.push_str(name);
+                    path
+                });
+                let mut candidate = empty_candidate(path, name.to_owned(), node.flags & DIRECTORY != 0, modified_at);
                 if !candidate.is_folder {
                     candidate.size_bytes = size;
                     if criteria.is_none() && candidate.size_bytes.is_none() && needs_size {
@@ -623,31 +743,43 @@ impl FolderIndex {
                 if !sidebar.is_empty() && !sidebar.iter().any(|q| files.matches_filter(&candidate, q, now)) { continue; }
                 if criteria.is_some_and(|criteria| !criteria.accepts_base(&candidate)) { continue; }
                 let hide_low = hide_low && !criteria.is_some_and(|criteria| files.explicitly_includes_uncommon(&candidate, criteria));
-                let Some(order) = files.file_order(&candidate, query, now, hide_low, matched.hidden) else { continue; };
+                let Some(order) = files.file_order(&candidate, query, now, hide_low, Some(&matched)) else { continue; };
                 if let Some(criteria) = criteria {
                     crate::file_metadata::enrich(&mut candidate, criteria);
                     if !criteria.accepts(&candidate, None) { continue; }
                 }
-                if history.contains(&candidate.path) { kept.push((candidate, matched)); }
-                else {
-                    let rank = (order, matched.filename.score, candidate.modified_at);
-                    ranked.push((candidate, matched, rank));
-                }
+                if options.is_some() || history.contains(&candidate.path) { kept.push((candidate, matched)); }
+                else { ranked.push((candidate, matched, order)); }
             }
+            retain_best(&mut ranked, prefer_folders);
             Some((kept, ranked))
-        }).collect();
-        let Some(chunks) = chunks else { return (generation, Vec::new()); };
-        let (mut kept, mut ranked) = (Vec::new(), Vec::new());
-        for (chunk_kept, chunk_ranked) in chunks { kept.extend(chunk_kept); ranked.extend(chunk_ranked); }
-        if options.is_none() && ranked.len() > RESULT_LIMIT {
-            ranked.select_nth_unstable_by(RESULT_LIMIT - 1, |left, right| {
-                right.2.cmp(&left.2).then_with(|| left.0.path.cmp(&right.0.path))
-            });
-            ranked.truncate(RESULT_LIMIT);
+        });
+        if options.is_some() {
+            let all: Option<Vec<_>> = chunks.collect();
+            return (generation, all.into_iter().flatten().flat_map(|(kept, _)| kept).collect());
         }
+        // No item below the cutoff in its own partition can enter the global
+        // top results. Keep learned paths outside the cutoff at every merge.
+        let result = chunks.try_reduce(|| (Vec::new(), Vec::new()), |(mut kept, mut ranked), (other, candidates)| {
+            kept.extend(other);
+            ranked.extend(candidates);
+            retain_best(&mut ranked, prefer_folders);
+            Some((kept, ranked))
+        });
+        let Some((mut kept, ranked)) = result else { return (generation, Vec::new()); };
         kept.extend(ranked.into_iter().map(|(candidate, matched, _)| (candidate, matched)));
         (generation, kept)
     }
+}
+
+fn retain_best(ranked: &mut Vec<(Candidate, IndexedMatch, FileOrder)>, prefer_folders: Option<bool>) {
+    if ranked.len() <= RESULT_LIMIT { return; }
+    ranked.select_nth_unstable_by(RESULT_LIMIT - 1, |(a, am, ao), (b, bm, bo)| {
+        let preferred = |candidate: &Candidate| prefer_folders == Some(candidate.is_folder);
+        preferred(b).cmp(&preferred(a)).then_with(|| bo.cmp(ao)).then_with(|| bm.filename.score.cmp(&am.filename.score))
+            .then_with(|| b.modified_at.cmp(&a.modified_at)).then_with(|| a.path.cmp(&b.path))
+    });
+    ranked.truncate(RESULT_LIMIT);
 }
 
 // Directory reads block in the kernel. A pool of their own keeps a rebuild from
@@ -682,7 +814,8 @@ struct Walk<'a> {
     files: &'a FileConfig,
     own_directory: String,
     device: u64,
-    output: Mutex<(&'a mut Snapshot, &'a mut HashMap<String, u32>)>,
+    offset: u32,
+    output: Mutex<(&'a mut Snapshot, &'a mut HashSet<String>)>,
     failure: Mutex<Option<SearchError>>,
 }
 
@@ -695,15 +828,22 @@ impl Walk<'_> {
         let mut subdirectories = Vec::new();
         {
             let mut output = self.output.lock().expect("scan output");
-            let (snapshot, directories) = &mut *output;
+            let (snapshot, scanned) = &mut *output;
             for entry in listed {
-                if entry.directory.as_ref().is_some_and(|(_, path)| directories.contains_key(path)) { continue; }
                 let child = match snapshot.push(id, &entry.name, entry.flags, entry.mtime, entry.size) {
                     Ok(child) => child,
                     Err(failure) => { *self.failure.lock().expect("scan failure") = Some(failure); return; },
                 };
                 if let Some((raw, path)) = entry.directory {
-                    directories.insert(path.clone(), child);
+                    // Explicit roots can overlap. Only those paths are needed
+                    // to avoid a second traversal of an already scanned root.
+                    if self.config.roots.len() > 1 && self.config.roots.iter().any(|r| r.path == path) {
+                        scanned.insert(path.clone());
+                    }
+                    let Some(child) = self.offset.checked_add(child) else {
+                        *self.failure.lock().expect("scan failure") = Some(error("索引条目超出表容量"));
+                        return;
+                    };
                     subdirectories.push((raw, path, child, entry.flags & HIDDEN != 0));
                 }
             }
@@ -775,17 +915,21 @@ impl Walk<'_> {
         let child = if path == "/" { format!("/{name}") } else { format!("{path}/{name}") };
         if within(&child, &self.own_directory) { return None; }
         if is_directory && self.config.excluded_directory_names.contains(&name) { return None; }
-        let mut raw_child = raw.to_vec();
-        raw_child.push(b'/');
-        raw_child.extend_from_slice(raw_name);
-        // A mount point reports the covered directory's device; only an lstat sees the mounted volume.
-        if mount_point && std::fs::symlink_metadata(OsStr::from_bytes(&raw_child)).is_ok_and(|metadata| metadata.dev() != self.device) {
-            return None;
-        }
-        if self.files.priority(&empty_candidate(child.clone(), name.clone(), is_directory, None)) == PriorityLevel::NoIndex { return None; }
+        if self.files.rule_priority(&child, &name) == Some(PriorityLevel::NoIndex) { return None; }
+        let directory = if is_directory {
+            let mut raw_child = Vec::with_capacity(raw.len() + 1 + raw_name.len());
+            raw_child.extend_from_slice(raw);
+            raw_child.push(b'/');
+            raw_child.extend_from_slice(raw_name);
+            // A mount point reports the covered directory's device; only an lstat sees the mounted volume.
+            if mount_point && std::fs::symlink_metadata(OsStr::from_bytes(&raw_child)).is_ok_and(|metadata| metadata.dev() != self.device) {
+                return None;
+            }
+            Some((raw_child, child))
+        } else { None };
         let hidden = hidden || name.starts_with('.') || file_flags & libc::UF_HIDDEN != 0;
         let flags = if is_directory { DIRECTORY } else { 0 } | if kind == VLNK { SYMLINK } else { 0 } | if hidden { HIDDEN } else { 0 };
-        Some(Listed { name, flags, mtime, size, directory: is_directory.then_some((raw_child, child)) })
+        Some(Listed { name, flags, mtime, size, directory })
     }
 }
 
@@ -808,8 +952,7 @@ fn allowed_event_path(path: &str, config: &FolderIndexConfig, files: &FileConfig
             if current != Path::new(path) && metadata.is_symlink() { return false; }
             if metadata.is_dir() && (config.excluded_directory_names.iter().any(|excluded| excluded == name)
                 || root_device.is_some_and(|device| metadata.dev() != device)) { return false; }
-            let candidate = empty_candidate(current.to_string_lossy().into_owned(), name.to_owned(), metadata.is_dir(), None);
-            if files.priority(&candidate) == PriorityLevel::NoIndex { return false; }
+            if files.rule_priority(&current.to_string_lossy(), name) == Some(PriorityLevel::NoIndex) { return false; }
         }
         if current == Path::new(&root.path) { return true; }
         let Some(parent) = current.parent() else { return false; };
@@ -839,7 +982,7 @@ mod tests {
         snapshot.push(root, "report.pdf", 0, 100000, -1).unwrap();
         snapshot.push(root, "old.pdf", 0, 1, -1).unwrap();
         snapshot.push(root, "note.txt", 0, 100000, -1).unwrap();
-        index.state.lock().unwrap().table = Some(Arc::new(Table::Owned(snapshot)));
+        index.state.lock().unwrap().table = Some(Arc::new(Table::new(snapshot)));
         let files = FileConfig::new(&crate::SearchConfig { keywords: Vec::new(), priority_rules: Vec::new(), home_path: "/Users/test".into(),
             filters: vec![crate::SearchFilter { keyword: "pdf".into(), title: "PDF".into(), search_for_files: true, search_for_folders: false,
                 extensions: vec!["pdf".into()], search_in_folders: Vec::new(), extra_query: String::new(), modified_within_days: None },
@@ -849,7 +992,7 @@ mod tests {
             ("", Some(1), vec!["note.txt", "report.pdf"]), ("pdf:", Some(1), vec!["report.pdf"]), ("file:", Some(1), vec!["note.txt", "report.pdf"])] {
             let options = FileSearchOptions { modified_within_days: days, ..FileSearchOptions::default() };
             let parsed = files.prepare(text);
-            let (_, matches) = index.query(&parsed, &files, Some(&options), &HashSet::new(), 100001, &AtomicBool::new(false));
+            let (_, matches) = index.query(&parsed, &files, Some(&options), None, &HashSet::new(), 100001, &AtomicBool::new(false));
             let mut names: Vec<_> = matches.into_iter().map(|(candidate, _)| candidate.name).collect();
             names.sort();
             assert_eq!(names, expected);
@@ -870,13 +1013,30 @@ mod tests {
             format!("/reports/{name}")
         }).collect();
         snapshot.push(root, "说明.txt", 0, 0, -1).unwrap();
-        index.state.lock().unwrap().table = Some(Arc::new(Table::Owned(snapshot)));
+        index.state.lock().unwrap().table = Some(Arc::new(Table::new(snapshot)));
         let files = FileConfig::empty();
         let options = FileSearchOptions::default();
         for text in [".pdf", "风控 .pdf"] {
-            let (_, matches) = index.query(&crate::query::parse(text), &files, Some(&options),
+            let (_, matches) = index.query(&crate::query::parse(text), &files, Some(&options), None,
                 &HashSet::new(), 0, &AtomicBool::new(false));
             assert_eq!(matches.into_iter().map(|(candidate, _)| candidate.path).collect::<HashSet<_>>(), expected);
         }
+    }
+
+    // Limiting a broad search by name alone can hide the only folder from a save panel.
+    #[test]
+    fn save_panel_keeps_folders_before_limiting_index_results() {
+        let index = FolderIndex::new("/tmp/lightpath-save-index-test");
+        let mut snapshot = Snapshot::new(String::new(), 0);
+        let root = snapshot.push(ROOT, "/documents", DIRECTORY, 0, -1).unwrap();
+        for number in 0..3072 {
+            snapshot.push(root, &format!("report-{number}.pdf"), 0, 0, -1).unwrap();
+        }
+        snapshot.push(root, "annual report archive", DIRECTORY, 0, -1).unwrap();
+        index.state.lock().unwrap().table = Some(Arc::new(Table::new(snapshot)));
+        let (_, matches) = index.query(&crate::query::parse("report"), &FileConfig::empty(), None, Some(true),
+            &HashSet::new(), 0, &AtomicBool::new(false));
+        let folders: Vec<_> = matches.into_iter().filter(|(item, _)| item.is_folder).map(|(item, _)| item.path).collect();
+        assert_eq!(folders, ["/documents/annual report archive"]);
     }
 }

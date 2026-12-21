@@ -24,6 +24,8 @@ struct Session {
     context: SearchContext,
     candidates: HashMap<String, Candidate>,
     cancelled: Arc<AtomicBool>,
+    merging: Arc<Mutex<()>>,
+    index_generation: Option<u64>,
     file_options: Option<FileSearchOptions>,
     indexed_matches: HashMap<String, IndexedMatch>,
     content: Option<HashMap<String, Evidence>>,
@@ -213,6 +215,7 @@ impl SearchEngine {
     pub fn ingest_candidates(&self, session: u64, query_id: u64, items: Vec<Candidate>) {
         self.merge_into(session, query_id, |request| {
             for mut item in items {
+                if request.cancelled.load(Ordering::Relaxed) { return; }
                 let Some(path) = normalize_path(&item.path) else { continue; };
                 item.path = path.clone();
                 match request.candidates.get_mut(&path) {
@@ -239,13 +242,16 @@ impl SearchEngine {
             .map(|entry| entry.key.id.clone()).collect();
         let now = SystemTime::now().duration_since(UNIX_EPOCH).expect("clock after Unix epoch").as_secs() as i64;
         let options = current.recall_options(&sources.files, &parsed);
-        let (index_generation, indexed) = self.folder_index.query(&parsed, &sources.files, options.as_ref(), &history, now, &current.cancelled);
+        let (index_generation, indexed) = self.folder_index.query(&parsed, &sources.files, options.as_ref(),
+            current.context.dialog_prefers_folders(), &history, now, &current.cancelled);
         let hits = current.content_criteria()
             .map(|criteria| self.content_index.search(index_generation, criteria, &indexed, &current.cancelled)).unwrap_or_default();
         if (indexed.is_empty() && hits.is_empty()) || self.folder_index.generation() != index_generation { return false; }
         self.merge_into(session, query_id, |request| {
+            request.index_generation = Some(index_generation);
             request.add_content(hits);
             for (candidate, matched) in indexed {
+                if request.cancelled.load(Ordering::Relaxed) { return; }
                 request.indexed_matches.insert(candidate.path.clone(), matched);
                 match request.candidates.get_mut(&candidate.path) {
                     Some(existing) => merge_candidate(existing, candidate),
@@ -351,7 +357,9 @@ impl SearchEngine {
 
     /// Returns false only when a non-waiting shutdown flush finds the writer busy.
     pub fn flush_folder_index(&self, generation: u64, wait_for_writer: bool) -> Result<bool, SearchError> {
-        self.folder_index.flush(generation, wait_for_writer)
+        if !self.folder_index.flush(generation, wait_for_writer)? { return Ok(false); }
+        if self.folder_index.generation() != generation { return Ok(true); }
+        self.content_index.flush(generation, wait_for_writer)
     }
 
     pub fn folder_index_status(&self) -> FolderIndexStatus { self.folder_index.status() }
@@ -406,22 +414,29 @@ impl SearchEngine {
             (request, state.sources(), state.path_history.entries.clone(), previous)
         };
         drop(previous);
-        for visit in &path_history {
-            let folder = if visit.is_folder { visit.path.clone() } else {
-                std::path::Path::new(&visit.path).parent().and_then(|parent| parent.to_str()).unwrap_or("/").to_owned()
-            };
-            if folder != "/" && !request.recent_folders.contains(&folder) { request.recent_folders.push(folder); }
-            if request.recent_folders.len() == 200 { break; }
+        let structured = request.file_options.as_ref().is_some_and(|o| o.criteria.is_some());
+        if structured {
+            for visit in &path_history {
+                let folder = if visit.is_folder { visit.path.clone() } else {
+                    std::path::Path::new(&visit.path).parent().and_then(|parent| parent.to_str()).unwrap_or("/").to_owned()
+                };
+                if folder != "/" && !request.recent_folders.contains(&folder) { request.recent_folders.push(folder); }
+                if request.recent_folders.len() == 200 { break; }
+            }
         }
         if let Some(options) = request.file_options.as_mut() {
             options.removed_paths.retain(|path| matches!(std::path::Path::new(path).try_exists(), Ok(false)));
         }
+        let parsed = sources.files.prepare(&effective_query(&request));
+        let matcher = IndexedNameMatcher::new(&parsed);
         for visit in path_history {
-            // Visits outlive their files; only existing paths can be recalled as search results.
+            if request.cancelled.load(Ordering::Relaxed) { return; }
+            let name = std::path::Path::new(&visit.path).file_name().and_then(|name| name.to_str()).unwrap_or("/");
+            // Skip filesystem lookups for unrelated visits, especially paths on slow volumes.
+            if !parsed.filename_words.is_empty() && matcher.matched(name, false, || true).is_none() { continue; }
             let Ok(metadata) = std::fs::metadata(&visit.path) else { continue; };
-            let name = std::path::Path::new(&visit.path).file_name().and_then(|name| name.to_str()).unwrap_or("/").to_owned();
             let mut candidate = Candidate {
-                path: visit.path.clone(), name, is_folder: visit.is_folder, content_types: Vec::new(),
+                path: visit.path.clone(), name: name.to_owned(), is_folder: visit.is_folder, content_types: Vec::new(),
                 modified_at: metadata.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map(|t| t.as_secs() as i64),
                 size_bytes: (!visit.is_folder).then_some(metadata.len()),
                 last_used_at: Some((visit.visited_at / 1_000_000_000) as i64), use_count: 0,
@@ -444,32 +459,36 @@ impl SearchEngine {
             && !request.cancelled.load(Ordering::Acquire)).cloned()
     }
 
-    // Spotlight and the index merge into the same request from separate tasks. Holding the
-    // lock from read to publish keeps one merge from dropping the other's candidates.
+    // Serialize competing sources for one query without blocking typing,
+    // cancellation, or reads in other windows behind a large result sort.
     fn merge_into(&self, session: u64, query_id: u64, merge: impl FnOnce(&mut Session)) -> bool {
-        let mut state = self.state.lock().expect("search state");
-        let Some(current) = state.sessions.get(&session).filter(|request| request.query_id == Some(query_id)
-            && !request.cancelled.load(Ordering::Acquire)) else { return false; };
-        let mut request = (**current).clone();
-        let sources = state.sources();
+        let Some(merging) = self.file_snapshot(session, query_id).map(|s| s.merging.clone()) else { return false; };
+        let _guard = merging.lock().expect("query merge");
+        let (current, sources) = {
+            let state = self.state.lock().expect("search state");
+            let Some(current) = state.sessions.get(&session).filter(|r| Arc::ptr_eq(&r.merging, &merging)
+                && !r.cancelled.load(Ordering::Acquire)) else { return false; };
+            (current.clone(), state.sources())
+        };
+        let mut request = (*current).clone();
         merge(&mut request);
-        update_results(&sources, &mut request);
         if request.cancelled.load(Ordering::Acquire) { return false; }
+        update_results(&sources, &mut request);
+        self.publish_request(session, request)
+    }
+
+    fn publish_request(&self, session: u64, request: Session) -> bool {
+        let mut state = self.state.lock().expect("search state");
+        // An unmount or scope change can invalidate a scan while other sources are merging.
+        if request.index_generation.is_some_and(|generation| self.folder_index.generation() != generation) { return false; }
+        if !state.sessions.get(&session).is_some_and(|current| current.query_id == request.query_id
+            && Arc::ptr_eq(&current.cancelled, &request.cancelled) && !current.cancelled.load(Ordering::Acquire)) {
+            return false;
+        }
         let previous = state.sessions.insert(session, Arc::new(request));
         drop(state);
         drop(previous);
         true
-    }
-
-    fn publish_request(&self, session: u64, request: Session) {
-        if request.cancelled.load(Ordering::Acquire) { return; }
-        let mut state = self.state.lock().expect("search state");
-        if state.sessions.get(&session).is_some_and(|current| current.query_id == request.query_id
-            && Arc::ptr_eq(&current.cancelled, &request.cancelled) && !current.cancelled.load(Ordering::Acquire)) {
-            let previous = state.sessions.insert(session, Arc::new(request));
-            drop(state);
-            drop(previous);
-        }
     }
 
 }
@@ -580,7 +599,8 @@ impl Session {
     }
     fn empty() -> Self {
         Self { query_id: None, results: Vec::new(), total: 0, filter_counts: HashMap::new(), date_counts: HashMap::new(), query: String::new(), context: SearchContext::Launcher,
-            candidates: HashMap::new(), cancelled: Arc::new(AtomicBool::new(false)), file_options: None, indexed_matches: HashMap::new(),
+            candidates: HashMap::new(), cancelled: Arc::new(AtomicBool::new(false)), merging: Arc::default(), index_generation: None,
+            file_options: None, indexed_matches: HashMap::new(),
             content: None, recent_folders: Vec::new() }
     }
 }
@@ -802,14 +822,23 @@ fn project<'a>(files: &FileConfig, options: &FileSearchOptions,
     result
 }
 
+impl SearchContext {
+    fn dialog_prefers_folders(&self) -> Option<bool> {
+        match self {
+            Self::Dialog => Some(false),
+            Self::FolderDialog => Some(true),
+            _ => None,
+        }
+    }
+}
+
 fn update_results(state: &SearchSources, request: &mut Session) {
     let launcher = matches!(request.context, SearchContext::Launcher);
     let mut ordered = merge(collect_ranked(state, request), launcher);
     // Keep relevance within each type, including after a later source supplies more matches.
-    match request.context {
-        SearchContext::Dialog => ordered.sort_by_key(|item| item.kind != SearchItemKind::File),
-        SearchContext::FolderDialog => ordered.sort_by_key(|item| item.kind != SearchItemKind::Folder),
-        _ => {}
+    if let Some(folders) = request.context.dialog_prefers_folders() {
+        let preferred = if folders { SearchItemKind::Folder } else { SearchItemKind::File };
+        ordered.sort_by_key(|item| item.kind != preferred);
     }
     if let Some(options) = request.file_options.as_ref().filter(|o| o.criteria.is_none() || o.sort != FileSearchSort::Relevance) {
         let projection = project(&state.files, options, ordered.iter().map(|item| {
@@ -851,6 +880,8 @@ enum RankGroup {
     Keyword,
     AppName,
     Ordinary,
+    SupplementalExact,
+    Supplemental,
     WeakApp,
 }
 
@@ -901,7 +932,10 @@ impl RankedItem {
     }
 
     fn group(&self) -> RankGroup {
-        if self.exact.is_some() { RankGroup::ExactQuery }
+        if self.order.supplemental.0 {
+            if self.exact.is_some() { RankGroup::SupplementalExact } else { RankGroup::Supplemental }
+        }
+        else if self.exact.is_some() { RankGroup::ExactQuery }
         else if self.item.keyword.is_some() { RankGroup::Keyword }
         else if self.item.kind != SearchItemKind::Application { RankGroup::Ordinary }
         // The matcher reserves 1 for fallback subsequences and 0 for purpose-only hits.
@@ -915,14 +949,14 @@ fn merge(mut candidates: Vec<RankedItem>, launcher: bool) -> Vec<SearchItem> {
     candidates.sort_by(|left, right| {
         let group = left.group();
         group.cmp(&right.group()).then_with(|| match group {
-            ExactQuery => right.exact_count.cmp(&left.exact_count).then_with(|| right.exact.cmp(&left.exact)),
+            ExactQuery | SupplementalExact => right.exact_count.cmp(&left.exact_count).then_with(|| right.exact.cmp(&left.exact)),
             Keyword => right.prefix.cmp(&left.prefix),
             AppName | WeakApp => right.score.cmp(&left.score).then_with(|| right.recent.cmp(&left.recent)),
-            Ordinary if launcher => right.order.cmp(&left.order)
+            Ordinary | Supplemental if launcher => right.order.cmp(&left.order)
                 .then_with(|| right.score.cmp(&left.score))
                 .then_with(|| right.modified_at.cmp(&left.modified_at))
                 .then_with(|| right.recent.cmp(&left.recent)),
-            Ordinary => right.order.cmp(&left.order)
+            Ordinary | Supplemental => right.order.cmp(&left.order)
                 .then_with(|| right.score.cmp(&left.score))
                 .then_with(|| right.selections.cmp(&left.selections))
                 .then_with(|| right.recent.cmp(&left.recent))
@@ -1022,6 +1056,36 @@ fn url_target(query: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // A loose Chinese hit from one source must not displace a contiguous name from another.
+    #[test]
+    fn missing_han_characters_supplement_contiguous_file_matches() {
+        let root = std::env::temp_dir().join(format!("lightpath-han-{}", std::process::id()));
+        let files = root.join("files");
+        std::fs::create_dir_all(&files).unwrap();
+        let loose = files.join("抽屉化对比.md");
+        std::fs::write(&loose, b"").unwrap();
+        let engine = SearchEngine::new(root.join("state").to_str().unwrap().into()).unwrap();
+        let status = engine.configure_folder_index(FolderIndexConfig { enabled: true,
+            roots: vec![crate::FolderIndexRoot { path: files.to_str().unwrap().into(), volume_id: "test".into() }],
+            excluded_directory_names: vec![] }).unwrap();
+        engine.rebuild_folder_index(status.generation, 1).unwrap();
+        let session = engine.open_session();
+        engine.search(session, 1, "抽屉对比".into(), SearchContext::Launcher);
+        engine.search_index(session, 1);
+        let candidate = |name: &str| Candidate { path: format!("/work/{name}"), name: name.into(), ..Default::default() };
+        engine.ingest_candidates(session, 1, vec![candidate("项目抽屉对比.md"), candidate("对比抽屉.md")]);
+        let rows = engine.get_search_results(session, 1, 0, 10).items;
+        assert_eq!(rows.iter().map(|item| item.target.as_str()).collect::<Vec<_>>(),
+            ["/work/项目抽屉对比.md", loose.to_str().unwrap()]);
+        assert_eq!(rows[1].highlight_positions, [0, 1, 3, 4]);
+        engine.record_execution(rows[1].history_key.clone(), "抽屉对比".into(), None).unwrap();
+        engine.search(session, 2, "抽屉对比".into(), SearchContext::Launcher);
+        engine.search_index(session, 2);
+        engine.ingest_candidates(session, 2, vec![candidate("项目抽屉对比.md")]);
+        assert_eq!(engine.get_search_results(session, 2, 0, 1).items[0].target, "/work/项目抽屉对比.md");
+        std::fs::remove_dir_all(root).unwrap();
+    }
 
     // A second source must not reintroduce unrelated subsequences or discard a learned abbreviation.
     #[test]
@@ -1594,6 +1658,49 @@ mod tests {
         assert!(kinds[8] && kinds[50]);
         assert_eq!(kinds.iter().filter(|more| **more).count(), 2);
         assert_eq!(results[49].id, "/tmp/48");
+    }
+
+    // Parent and child events can arrive together. Neither stale descendants nor
+    // duplicate additions may survive publication or a restart from the new checkpoint.
+    #[test]
+    fn directory_rename_replaces_the_subtree_once_and_keeps_siblings() {
+        let root = std::env::temp_dir().join(format!("lightpath-rename-{}", std::process::id()));
+        let files = root.join("files");
+        let old = files.join("old");
+        let new = files.join("new");
+        std::fs::create_dir_all(&old).unwrap();
+        std::fs::write(old.join("report.md"), b"old").unwrap();
+        std::fs::write(files.join("old-report.md"), b"sibling").unwrap();
+        std::fs::write(files.join("new-report.md"), b"sibling").unwrap();
+        std::fs::write(files.join("other.md"), b"other").unwrap();
+        let history = root.join("state").to_str().unwrap().to_owned();
+        let config = FolderIndexConfig { enabled: true,
+            roots: vec![crate::FolderIndexRoot { path: files.to_str().unwrap().into(), volume_id: "test".into() }],
+            excluded_directory_names: vec![] };
+        let engine = SearchEngine::new(history.clone()).unwrap();
+        let generation = engine.configure_folder_index(config.clone()).unwrap().generation;
+        engine.rebuild_folder_index(generation, 10).unwrap();
+        std::fs::rename(&old, &new).unwrap();
+        let mut events = vec![FolderIndexEvent { path: String::new(), event_id: 11, flags: 16 }];
+        for path in [old, new.clone(), new.join("report.md")] {
+            events.push(FolderIndexEvent { path: path.to_str().unwrap().into(), event_id: 12, flags: 0 });
+        }
+        let updated = engine.apply_fs_events(generation, events).unwrap();
+        assert_eq!(updated.entry_count, 6);
+        let check = |engine: &SearchEngine| {
+            let session = engine.open_session();
+            engine.search(session, 1, "report".into(), SearchContext::Launcher);
+            engine.search_index(session, 1);
+            let items = engine.get_search_results(session, 1, 0, 10).items;
+            let paths: HashSet<_> = items.into_iter().map(|item| std::path::PathBuf::from(item.target)).collect();
+            assert_eq!(paths, HashSet::from([new.join("report.md"), files.join("old-report.md"), files.join("new-report.md")]));
+        };
+        check(&engine);
+        engine.flush_folder_index(generation, true).unwrap();
+        let restarted = SearchEngine::new(history).unwrap();
+        assert_eq!(restarted.configure_folder_index(config).unwrap().event_id, 12);
+        check(&restarted);
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     // A future checkpoint-only write must not skip unpersisted file changes on restart.

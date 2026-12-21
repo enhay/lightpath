@@ -20,17 +20,47 @@ public final class ContentIndexController {
     private var worker: Task<Void, Never>?
     private var needsRefresh = false
     private var foreground = 0
+    private var paused: CheckedContinuation<Void, Never>?
+    private var powerObserver: AnyCancellable?
+    private let memory = DispatchSource.makeMemoryPressureSource(eventMask: [.normal, .warning, .critical], queue: .main)
+    private var memoryLimited = false
+    var onBatchSaved: (() -> Void)?
 
     init(engine: SearchEngine) {
         self.engine = engine
         Self.active = self
+        powerObserver = NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange)
+            .merge(with: NotificationCenter.default.publisher(for: ProcessInfo.thermalStateDidChangeNotification))
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.wake() }
+        memory.setEventHandler { [weak self] in
+            guard let self else { return }
+            self.memoryLimited = !self.memory.data.contains(.normal)
+            self.wake()
+        }
+        memory.activate()
     }
 
     public static func beginSearch() { active?.foreground += 1 }
-    public static func endSearch() { active?.foreground -= 1 }
+    public static func endSearch() {
+        active?.foreground -= 1
+        if active?.foreground == 0 { active?.wake() }
+    }
+
+    private func wake() {
+        paused?.resume()
+        paused = nil
+    }
+
+    func refreshBytes() {
+        guard mode == .indexed else { return }
+        let bytes = engine.contentIndexBytes()
+        if Self.status.bytes != bytes { Self.status.bytes = bytes }
+    }
 
     func stop() {
         worker?.cancel()
+        wake()
         worker = nil
     }
 
@@ -47,6 +77,7 @@ public final class ContentIndexController {
         // re-enable must wait for the preceding privacy clear to complete.
         let previous = worker
         previous?.cancel()
+        wake()
         needsRefresh = false
         Self.status.phase = mode == .onDemand ? .onDemand : .idle
         worker = Task { [weak self] in
@@ -74,20 +105,23 @@ public final class ContentIndexController {
 
     private func waitUntilAvailable() async throws {
         try Task.checkCancellation()
-        while foreground > 0 || ProcessInfo.processInfo.isLowPowerModeEnabled {
+        let process = ProcessInfo.processInfo
+        while foreground > 0 || memoryLimited || process.isLowPowerModeEnabled
+                || process.thermalState.rawValue >= ProcessInfo.ThermalState.serious.rawValue {
             if Self.status.phase != .paused { Self.status.phase = .paused }
-            try await Task.sleep(for: .milliseconds(500))
+            // Reset and stop also resume the sole worker so cancellation cannot block a privacy clear.
+            await withCheckedContinuation { paused = $0 }
+            try Task.checkCancellation()
         }
-        if Self.status.phase != .running { Self.status.phase = .running }
+        if Self.status.phase == .paused { Self.status.phase = .running }
     }
 
     func changed() {
-        guard mode != nil else { return }
-        Self.status.bytes = engine.contentIndexBytes()
         guard mode == .indexed else { return }
         needsRefresh = true
         guard worker == nil else { return }
-        worker = Task { [weak self] in
+        // Awaiting a detached extraction from a foreground task would raise its priority.
+        worker = Task(priority: .background) { [weak self] in
             guard let self else { return }
             do {
                 while !Task.isCancelled {
@@ -112,11 +146,16 @@ public final class ContentIndexController {
                     try Task.checkCancellation()
                     if batch.isEmpty {
                         if needsRefresh { continue }
-                        Self.status.bytes = engine.contentIndexBytes()
-                        Self.status.phase = .complete
+                        if Self.status.phase != .complete {
+                            refreshBytes()
+                            Self.status.phase = .complete
+                        }
+                        // A removal can change the snapshot without queuing a new extraction.
+                        onBatchSaved?()
                         worker = nil
                         return
                     }
+                    if Self.status.phase != .running { Self.status.phase = .running }
                     var completed = [ContentTask]()
                     for task in batch {
                         try await waitUntilAvailable()
@@ -130,7 +169,7 @@ public final class ContentIndexController {
                         try engine.saveContent(generation: generation, tasks: completed)
                     }.value
                     try Task.checkCancellation()
-                    Self.status.bytes = engine.contentIndexBytes()
+                    refreshBytes()
                 }
             } catch is CancellationError {
             } catch { failed(error) }
@@ -138,12 +177,12 @@ public final class ContentIndexController {
     }
 
     nonisolated public static func extract(_ input: ContentTask, engine: SearchEngine) -> ContentTask? {
-        guard ContentExtractor.isResident(path: input.path) else { return nil }
-        var task = input
-        if task.excerpt == nil {
-            task.excerpt = task.native ? ContentExtractor.extract(path: task.path)
-                : ContentExtractor.withoutDownloads { engine.extractText(task: input) } ?? nil
+        ContentExtractor.withResidentFile(path: input.path) { readNative in
+            var task = input
+            if task.excerpt == nil {
+                task.excerpt = task.native ? readNative() : engine.extractText(task: input)
+            }
+            return task
         }
-        return task
     }
 }
