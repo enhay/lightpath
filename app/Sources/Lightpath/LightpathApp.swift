@@ -95,9 +95,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         configuration.start()
         windows.prepareLauncher()
         folderIndex?.start()
-        windows.launcherModel.currentApplicationPath = { [weak self] in
+        windows.launcherModel.currentApplication = { [weak self] in
+            // The activation callback runs before FocusTracker refreshes its last external window.
+            if let front = NSWorkspace.shared.frontmostApplication, front.processIdentifier != getpid() { return front }
             guard let pid = self?.focusTracker.snapshot.pid else { return nil }
-            return NSRunningApplication(processIdentifier: pid)?.bundleURL?.standardizedFileURL.path
+            return NSRunningApplication(processIdentifier: pid)
         }
         focusTracker.onApplicationActivated = { [weak self] application in
             self?.windows.launcherModel.recordApplicationActivation(application)

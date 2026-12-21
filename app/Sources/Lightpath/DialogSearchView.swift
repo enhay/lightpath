@@ -67,8 +67,8 @@ struct DialogSearchView: View {
                     .background(ThemeToken.solidBackground.color)
                     .background(GeometryReader { geometry in ThemeToken.clear.color.preference(key: DialogInfoHeight.self, value: geometry.size.height) })
             }
-            if let folder = model.finderRecommendation {
-                recommendation(folder, symbol: "finder", hint: "⌘G") { model.executeMenuItem(folder) }
+            if let item = model.finderRecommendation {
+                recommendation(item, symbol: "finder", hint: item.kind == .folder ? "⌘G" : "") { model.executeMenuItem(item) }
             }
             if let item = model.clipboardRecommendation {
                 recommendation(item, symbol: "clipboard", hint: model.inputFocused ? "⌘V" : "") {

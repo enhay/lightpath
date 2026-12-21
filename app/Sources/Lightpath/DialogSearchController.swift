@@ -32,7 +32,7 @@ final class DialogSearchController: NSObject, NSWindowDelegate, NSMenuDelegate {
     private var navigating = false
     private var running = false
     private var focusGeneration: UInt64 = 0
-    private var navigationTask: Task<Void, Error>?
+    private var navigationTask: Task<DialogLocation, Error>?
     private var frameTask: Task<Void, Never>?
     private var frameDirty = false
     private var suppressedIdentity: String?
@@ -146,6 +146,7 @@ final class DialogSearchController: NSObject, NSWindowDelegate, NSMenuDelegate {
             lastActiveIdentity = nil
             if finderChanged || lastFinderLocationRevision != focusTracker.finderLocationRevision {
                 lastFinderLocationRevision = focusTracker.finderLocationRevision
+                finderWindowID = nil
                 refreshFinder()
             }
             scheduleHide()
@@ -226,7 +227,7 @@ final class DialogSearchController: NSObject, NSWindowDelegate, NSMenuDelegate {
         lastActiveIdentity = next.identity
         hideTask?.cancel()
         recordObservedVisits(next, location: location)
-        if returned { model.finderFolder = nil }
+        if returned { model.finderTarget = nil }
         if returned, !isNew, pendingQuickSwitch {
             pendingQuickSwitch = false
             if configuration.value.general.autoQuickSwitch {
@@ -240,20 +241,23 @@ final class DialogSearchController: NSObject, NSWindowDelegate, NSMenuDelegate {
 
     private func refreshFinder() {
         guard finderTask == nil else { needsFinderRefresh = true; return }
+        let identity = lastActiveIdentity
+        let includeSelection = identity != nil && !model.dialogPrefersFolders
         finderTask = Task { [weak self] in
-            let result = await Self.readFinderFolder(windowID: nil)
+            let result = await Self.readFinderFolder(windowID: nil, includeSelection: includeSelection)
             guard let self else { return }
             self.finderTask = nil
             guard !Task.isCancelled, self.running else { return }
             let refreshAgain = self.needsFinderRefresh
             self.needsFinderRefresh = false
             if refreshAgain { self.refreshFinder(); return }
+            guard self.lastActiveIdentity == identity else { return }
             self.finderWindowID = result?.id
-            self.model.finderFolder = result?.target.folderItem
+            self.model.finderTarget = result?.target
         }
     }
 
-    nonisolated private static func readFinderFolder(windowID: Int?) async -> (id: Int, target: FinderJumpTarget)? {
+    nonisolated private static func readFinderFolder(windowID: Int?, includeSelection: Bool) async -> (id: Int, target: FinderJumpTarget)? {
         let window = windowID.map { "Finder window id \($0)" } ?? "front Finder window"
         let script = """
         tell application "Finder"
@@ -268,17 +272,18 @@ final class DialogSearchController: NSObject, NSWindowDelegate, NSMenuDelegate {
         """
         let result = await PlatformProbeSupport.appleScript(script).split(separator: "\0", omittingEmptySubsequences: false)
         guard result.count == 2, let id = Int(result[0]) else { return nil }
-        if result[1].hasPrefix("/") {
-            return (id, FinderJumpTarget(path: URL(fileURLWithPath: String(result[1])).standardizedFileURL.path, isFile: false))
-        }
-        return await selectedFinderItem(inWindow: id)
+        let path = result[1].hasPrefix("/") ? URL(fileURLWithPath: String(result[1]), isDirectory: true).standardizedFileURL.path : nil
+        // Virtual locations such as Recents have no folder. Use the selection's parent for ⌘G and automatic jumps.
+        let selection = includeSelection || path == nil ? await selectedFinderItem(inWindow: id, folder: path) : nil
+        let parent = selection.map { $0.kind == .file ? ($0.target as NSString).deletingLastPathComponent : $0.target }
+        guard let folder = path ?? parent else { return nil }
+        let file = includeSelection && selection?.kind == .file ? selection : nil
+        return (id, FinderJumpTarget(folder: .pathItem(folder, isFolder: true), selectedFile: file))
     }
 
-    // A window on a virtual location such as Recents has no folder, so its first selected item stands in:
-    // a folder is entered, a file is revealed in its parent folder.
-    nonisolated private static func selectedFinderItem(inWindow id: Int) async -> (id: Int, target: FinderJumpTarget)? {
+    nonisolated private static func selectedFinderItem(inWindow id: Int, folder: String?) async -> SearchItem? {
         guard let finder = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.finder").first,
-              FinderAdapter.frontSelectionIsReadable(pid: finder.processIdentifier) else { return nil }
+              let list = FinderAdapter.frontListWithReadableSelection(pid: finder.processIdentifier) else { return nil }
         let script = """
         tell application "Finder"
             if (id of front Finder window) is not \(id) then return ""
@@ -288,15 +293,21 @@ final class DialogSearchController: NSObject, NSWindowDelegate, NSMenuDelegate {
         let path = await PlatformProbeSupport.appleScript(script)
         guard path.hasPrefix("/") else { return nil }
         let url = URL(fileURLWithPath: path).standardizedFileURL
-        var directory: ObjCBool = false
-        guard FileManager.default.fileExists(atPath: url.path, isDirectory: &directory) else { return nil }
-        return (id, FinderJumpTarget(path: url.path, isFile: !directory.boolValue))
+        if let folder, url.deletingLastPathComponent().path != folder {
+            // Selection is global. A nested item must be selected in an expanded row of this window.
+            guard url.pathComponents.starts(with: URL(fileURLWithPath: folder, isDirectory: true).pathComponents),
+                  let rows = OpenSavePanelAdapter.value(list, kAXSelectedRowsAttribute) as? [AXUIElement],
+                  rows.contains(where: { row in
+                      OpenSavePanelAdapter.nodes(row, limit: 24, descendIntoFiles: true).contains { OpenSavePanelAdapter.path($0) == url.path }
+                  }) else { return nil }
+        }
+        return .existingPathItem(url.path)
     }
 
     func quickSwitch(automatically: Bool = false) {
         guard !navigating, !automaticSwitchPending else { return }
-        if !automatically, panel?.isVisible == true, let item = model.finderRecommendation {
-            model.executeMenuItem(item)
+        if !automatically, panel?.isVisible == true, model.finderRecommendation != nil, let target = model.finderTarget {
+            model.executeMenuItem(target.folder)
             return
         }
         automaticSwitchPending = automatically
@@ -309,21 +320,21 @@ final class DialogSearchController: NSObject, NSWindowDelegate, NSMenuDelegate {
                 self.refresh()
             }
             let windowID = self.finderWindowID
-            let latest = await Self.readFinderFolder(windowID: windowID)
-            guard self.adapter?.identity == identity else { return }
+            let latest = await Self.readFinderFolder(windowID: windowID, includeSelection: !self.model.dialogPrefersFolders)
+            guard self.running, self.adapter?.identity == identity, self.lastActiveIdentity == identity else { return }
             guard let latest else { self.model.reportError(L10n.text("最近的 Finder 窗口没有可用的文件夹")); return }
             self.finderWindowID = latest.id
             let target = latest.target
-            self.model.finderFolder = target.folderItem
+            self.model.finderTarget = target
             if automatically {
                 // Returning from Finder updates the dialog without dismissing its search bar.
                 do {
-                    try await self.navigate(target.path, isFolder: !target.isFile)
+                    try await self.navigate(target.folder.target, isFolder: true)
                     self.model.reset()
                 } catch is CancellationError { }
                 catch { self.model.reportError(error.localizedDescription) }
             } else {
-                self.model.executeMenuItem(SearchItem.pathItem(target.path, isFolder: !target.isFile))
+                self.model.executeMenuItem(target.folder)
             }
         }
     }
@@ -346,17 +357,15 @@ final class DialogSearchController: NSObject, NSWindowDelegate, NSMenuDelegate {
         }
         let operation = Task { try await adapter.navigate(path, isFolder: isFolder) }
         navigationTask = operation
-        try await withTaskCancellationHandler(operation: { try await operation.value }, onCancel: { operation.cancel() })
+        let fresh = try await withTaskCancellationHandler(operation: { try await operation.value }, onCancel: { operation.cancel() })
         try Task.checkCancellation()
         model.dismissDialogTip()
-        if let fresh = await Task.detached(operation: { adapter.readLocation() }).value {
-            location = fresh
-            model.fileWindowFolder = fresh.folder
-            // Focus changes during the jump cleared these, and the skipped reread is what would have restored them.
-            cachedDialogActive = true
-            cachedListFocused = fresh.listFocused
-            settled = true
-        }
+        location = fresh
+        model.fileWindowFolder = fresh.folder
+        // Navigation already read the destination and focus from the native panel.
+        cachedDialogActive = true
+        cachedListFocused = fresh.listFocused
+        settled = true
         let folder = isFolder ? path : URL(fileURLWithPath: path).deletingLastPathComponent().path
         do {
             try model.recordPathVisit(folder, isFolder: true, sourceApp: adapter.sourceApp)
@@ -832,9 +841,8 @@ extension ConfigurationStore {
 }
 
 struct FinderJumpTarget: Sendable {
-    var folderItem: SearchItem? { isFile ? nil : .pathItem(path, isFolder: true) }
-    let path: String
-    let isFile: Bool
+    let folder: SearchItem
+    let selectedFile: SearchItem?
 }
 
 @MainActor

@@ -32,7 +32,7 @@ final class LauncherModel: ObservableObject {
     }
     @Published var inputFocused = false
     @Published var fileWindowFolder: String?
-    @Published var finderFolder: SearchItem?
+    @Published var finderTarget: FinderJumpTarget?
 
     @Published private var clipboardItem: SearchItem?
     var onClipboardItem: ((SearchItem) -> Void)?
@@ -43,8 +43,9 @@ final class LauncherModel: ObservableObject {
     }
 
     var finderRecommendation: SearchItem? {
-        guard showsRecommendations, let finderFolder, finderFolder.target != fileWindowFolder else { return nil }
-        return finderFolder
+        guard showsRecommendations, let finderTarget else { return nil }
+        if !dialogPrefersFolders, let file = finderTarget.selectedFile { return file }
+        return finderTarget.folder.target == fileWindowFolder ? nil : finderTarget.folder
     }
 
     var clipboardRecommendation: SearchItem? {
@@ -69,7 +70,7 @@ final class LauncherModel: ObservableObject {
     let searchContext: SearchContext
     var dialogPrefersFolders = false
     private var movedDialogSelection = false
-    var currentApplicationPath: () -> String? = { nil }
+    var currentApplication: () -> NSRunningApplication? = { nil }
     private var recentApplications: RecentApplications?
     private var recentApplicationsError: String?
     var pathExecutor: ((SearchItem) async throws -> Void)?
@@ -514,12 +515,12 @@ final class LauncherModel: ObservableObject {
         if let actionTarget { searchActions(for: actionTarget); return }
         if let webMode { searchWeb(webMode, generation: queryID); return }
         if searchContext == .dialog, query.isEmpty { resultsQueryID = queryID; replaceItems([]); return }
-        if searchContext == .launcher, query.isEmpty {
-            resultsQueryID = queryID
-            replaceItems(RecentApplications.items(applications: recentApplications?.entries ?? [],
-                paths: pathHistory(sourceApp: nil, limit: 2000), excluding: currentApplicationPath()))
-            return
-        }
+        let showRecent = searchContext == .launcher && query.isEmpty
+        if showRecent && !isPresented { return }
+        let applications = showRecent ? recentApplications?.entries ?? [] : nil
+        let current = showRecent ? currentApplication() : nil
+        let currentPath = current?.bundleURL?.standardizedFileURL.path
+        let sourceApp = current?.localizedName ?? current?.bundleIdentifier
         let generation = queryID, text = query, context = searchContext
         let rankingContext: SearchContext = dialogPrefersFolders ? .folderDialog : context
         isRefreshingIndex = refreshingIndex
@@ -527,6 +528,10 @@ final class LauncherModel: ObservableObject {
         else { isSearching = true }
         request = SearchRequest(engine: engine, session: session, queryID: generation, limit: 52,
                                 refreshingIndex: refreshingIndex, includeFileSources: isPresented, start: {
+            if let applications {
+                return RecentApplications.items(applications: applications,
+                    paths: engine.getPathHistory(limit: 2000, sourceApp: nil), excluding: currentPath, sourceApp: sourceApp)
+            }
             if (context == .fileManager || context == .dialog), let item = SearchItem.existingPathItem(text) {
                 return [item]
             }

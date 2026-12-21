@@ -109,14 +109,14 @@ final class FinderAdapter: FileWindowAdapter, @unchecked Sendable {
         selectionCount(list).map { $0 <= selectionReadLimit } ?? false
     }
 
-    static func frontSelectionIsReadable(pid: pid_t) -> Bool {
+    static func frontListWithReadableSelection(pid: pid_t) -> AXUIElement? {
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, 0.2)
         guard let window = PlatformProbeSupport.element(app, kAXFocusedWindowAttribute),
               let list = focusedFileList(app, window: window)
                 ?? OpenSavePanelAdapter.nodes(window, limit: 180, descendIntoFiles: false).first(where: FocusTracker.isFileListContainer)
-        else { return false }
-        return selectionIsReadable(list)
+        else { return nil }
+        return selectionIsReadable(list) ? list : nil
     }
 
     private static func readReport(windowID: Int? = nil, withSelection: Bool = true) async throws -> String {

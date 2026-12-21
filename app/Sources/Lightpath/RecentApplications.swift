@@ -4,7 +4,7 @@ import LightpathCore
 /// Activation history has a different lifecycle from search execution learning.
 @MainActor
 final class RecentApplications {
-    struct Entry: Codable {
+    struct Entry: Codable, Sendable {
         var path: String
         var name: String
         var activatedAt: TimeInterval
@@ -35,27 +35,33 @@ final class RecentApplications {
         return true
     }
 
-    static func items(applications: [Entry], paths: [PathHistoryEntry], excluding currentPath: String?) -> [SearchItem] {
-        var candidates: [(SearchItem, TimeInterval)] = applications.compactMap { entry in
-            guard entry.path != currentPath, FileManager.default.fileExists(atPath: entry.path) else { return nil }
-            return (item(kind: .application, path: entry.path, name: entry.name), entry.activatedAt)
+    nonisolated static func items(applications: [Entry], paths: [PathHistoryEntry], excluding currentPath: String?,
+                                  sourceApp: String? = nil) -> [SearchItem] {
+        // Rank before checking the filesystem. A history can include thousands of paths on slow volumes.
+        var candidates: [(path: String, name: String?, kind: SearchItemKind, time: TimeInterval, preferred: Bool)] = applications.map {
+            ($0.path, $0.name, .application, $0.activatedAt, false)
         }
-        candidates += paths.compactMap { entry in
-            var directory: ObjCBool = false
-            guard entry.path != currentPath, FileManager.default.fileExists(atPath: entry.path, isDirectory: &directory),
-                  directory.boolValue == entry.isFolder else { return nil }
-            return (item(kind: entry.isFolder ? .folder : .file, path: entry.path, name: URL(fileURLWithPath: entry.path).lastPathComponent),
-                    TimeInterval(entry.lastVisit))
+        candidates += paths.map {
+            ($0.path, nil, $0.isFolder ? .folder : .file, TimeInterval($0.lastVisit), $0.sourceApp == sourceApp)
         }
-        candidates.sort { $0.1 == $1.1 ? $0.0.target < $1.0.target : $0.1 > $1.1 }
+        candidates.sort {
+            if $0.preferred != $1.preferred { return $0.preferred }
+            return $0.time == $1.time ? $0.path < $1.path : $0.time > $1.time
+        }
+        var items = [SearchItem]()
         var seen = Set<String>()
-        return Array(candidates.compactMap { candidate in
-            seen.insert(URL(fileURLWithPath: candidate.0.target).standardizedFileURL.path).inserted ? candidate.0 : nil
-        }.prefix(3))
-    }
-
-    private static func item(kind: SearchItemKind, path: String, name: String) -> SearchItem {
-        SearchItem(kind: kind, id: path, title: name, subtitle: path, target: path, keyword: nil,
-                   parameters: nil, highlightPositions: [], hotkey: nil, historyKey: HistoryKey(kind: kind, id: path))
+        for candidate in candidates where candidate.path != currentPath {
+            if Task.isCancelled { break }
+            var directory: ObjCBool = false
+            guard FileManager.default.fileExists(atPath: candidate.path, isDirectory: &directory),
+                  candidate.kind == .application || directory.boolValue == (candidate.kind == .folder) else { continue }
+            let url = URL(fileURLWithPath: candidate.path, isDirectory: directory.boolValue)
+            guard seen.insert(url.standardizedFileURL.path).inserted else { continue }
+            items.append(SearchItem(kind: candidate.kind, id: candidate.path, title: candidate.name ?? url.lastPathComponent,
+                                    subtitle: candidate.path, target: candidate.path, keyword: nil, parameters: nil,
+                                    highlightPositions: [], hotkey: nil, historyKey: HistoryKey(kind: candidate.kind, id: candidate.path)))
+            if items.count == 3 { break }
+        }
+        return items
     }
 }
