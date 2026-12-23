@@ -178,7 +178,7 @@ final class FolderIndexController: ObservableObject {
                 let rebuild = forceRebuild || status.needsRebuild || !status.ready
                 let checkpoint = rebuild ? FSEventsGetCurrentEventId() : status.eventId
                 // Watch before scanning: edits during a long first scan must be replayed afterward.
-                try self.startStream(paths: config.roots.map(\.path), since: checkpoint)
+                try self.startStream(roots: config.roots, since: checkpoint)
                 if rebuild {
                     self.message = L10n.text("正在建立索引，普通搜索仍可使用。")
                     let result = try await Task.detached(priority: .utility) {
@@ -206,7 +206,16 @@ final class FolderIndexController: ObservableObject {
         }
     }
 
-    private func startStream(paths: [String], since checkpoint: UInt64) throws {
+    private func startStream(roots: [FolderIndexRoot], since checkpoint: UInt64) throws {
+        // FSEvents watches descendants recursively. WatchRoot opens descriptors along
+        // each path, but explicit children are only needed by the index scanner.
+        let paths = Set(roots).filter { child in
+            !roots.contains { parent in
+                parent.volumeId == child.volumeId && parent.path != child.path
+                    && (parent.path == "/" || child.path.hasPrefix(parent.path + "/"))
+            }
+        }.map(\.path).sorted()
+
         var context = FSEventStreamContext(version: 0, info: Unmanaged.passUnretained(self).toOpaque(),
                                           retain: nil, release: nil, copyDescription: nil)
         let callback: FSEventStreamCallback = { _, context, count, rawPaths, flags, ids in
