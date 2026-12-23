@@ -17,6 +17,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::UNIX_EPOCH;
 use unicode_normalization::UnicodeNormalization;
 
+const SNAPSHOT_VERSION: u32 = 5;
 const ROOT: u32 = u32::MAX;
 const DIRECTORY: u8 = 1;
 const HIDDEN: u8 = 2;
@@ -53,7 +54,7 @@ struct Snapshot {
 
 impl Snapshot {
     fn new(config_key: String, event_id: u64) -> Self {
-        Self { version: 4, config_key, event_id, nodes: Vec::new(), names: Vec::new() }
+        Self { version: SNAPSHOT_VERSION, config_key, event_id, nodes: Vec::new(), names: Vec::new() }
     }
 
     fn push(&mut self, parent: u32, name: &str, flags: u8, mtime: u32, size: i64) -> Result<u32, SearchError> {
@@ -163,7 +164,7 @@ impl Table {
     }
 
     fn validate(archived: &ArchivedSnapshot, first_node: usize, first_byte: usize) -> Result<(), SearchError> {
-        if archived.version.to_native() != 4 { return Err(error("索引快照版本不兼容，请重建索引")); }
+        if archived.version.to_native() != SNAPSHOT_VERSION { return Err(error("索引快照版本不兼容，请重建索引")); }
         if archived.nodes.len() + first_node > ROOT as usize || archived.names.len() + first_byte > u32::MAX as usize {
             return Err(error("索引快照超出表容量"));
         }
@@ -553,7 +554,7 @@ impl FolderIndex {
         let own_directory = self.own_directory();
         if within(path, &own_directory) { return Ok(()); }
         let root_name = Path::new(path).file_name().and_then(|name| name.to_str()).unwrap_or(path);
-        if root_metadata.is_dir() && config.excluded_directory_names.iter().any(|name| name == root_name) { return Ok(()); }
+        if root_metadata.is_dir() && excluded_directory(config, root_name, parent == ROOT) { return Ok(()); }
         if files.rule_priority(path, root_name) == Some(PriorityLevel::NoIndex) { return Ok(()); }
         let name = if parent == ROOT { path } else { root_name };
         let mtime = root_metadata.modified().ok().and_then(|time| time.duration_since(UNIX_EPOCH).ok())
@@ -973,7 +974,7 @@ impl Walk<'_> {
         let is_directory = kind == VDIR;
         let child = if path == "/" { format!("/{name}") } else { format!("{path}/{name}") };
         if within(&child, &self.own_directory) { return None; }
-        if is_directory && self.config.excluded_directory_names.contains(&name) { return None; }
+        if is_directory && excluded_directory(self.config, &name, false) { return None; }
         if self.files.rule_priority(&child, &name) == Some(PriorityLevel::NoIndex) { return None; }
         let directory = if is_directory {
             let mut raw_child = Vec::with_capacity(raw.len() + 1 + raw_name.len());
@@ -1000,6 +1001,12 @@ fn empty_candidate(path: String, name: String, is_folder: bool, modified_at: Opt
     Candidate { path, name, is_folder, content_types: Vec::new(), modified_at, last_used_at: None, use_count: 0 , ..Default::default() }
 }
 
+// Explicit roots are scanned separately, even when a parent is also indexed.
+fn excluded_directory(config: &FolderIndexConfig, name: &str, is_root: bool) -> bool {
+    (!is_root && (name.starts_with('.') || name.eq_ignore_ascii_case("build")))
+        || config.excluded_directory_names.iter().any(|excluded| excluded == name)
+}
+
 fn allowed_event_path(path: &str, config: &FolderIndexConfig, files: &FileConfig, own_directory: &str) -> bool {
     if within(path, own_directory) { return false; }
     let Some(root) = config.roots.iter().filter(|root| within(path, &root.path)).max_by_key(|root| root.path.len()) else { return false; };
@@ -1009,7 +1016,7 @@ fn allowed_event_path(path: &str, config: &FolderIndexConfig, files: &FileConfig
         let name = current.file_name().and_then(|name| name.to_str()).unwrap_or("");
         if let Ok(metadata) = std::fs::symlink_metadata(current) {
             if current != Path::new(path) && metadata.is_symlink() { return false; }
-            if metadata.is_dir() && (config.excluded_directory_names.iter().any(|excluded| excluded == name)
+            if metadata.is_dir() && (excluded_directory(config, name, current == Path::new(&root.path))
                 || root_device.is_some_and(|device| metadata.dev() != device)) { return false; }
             if files.rule_priority(&current.to_string_lossy(), name) == Some(PriorityLevel::NoIndex) { return false; }
         }

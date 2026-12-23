@@ -78,7 +78,7 @@ struct FileSearchConfiguration: Codable, Sendable {
     ]
     var enhancedIndexEnabled = false
     var enhancedIndexDirectories = ["~"]
-    var enhancedIndexExcludedDirectories = [".git", "node_modules"]
+    var enhancedIndexExcludedDirectories = ["node_modules"]
 
     @MainActor var includingChatFiles: FileSearchConfiguration {
         ChatFileLocations.applying(to: self, directories: ChatFileLocationDiscovery.shared.directories)

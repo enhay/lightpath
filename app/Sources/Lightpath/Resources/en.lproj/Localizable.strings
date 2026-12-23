@@ -519,7 +519,7 @@
 "命令和文件动作的快捷键在各自页面编辑。" = "Edit command and file action shortcuts on their respective pages.";
 "添加目录…" = "Add Folder…";
 "自动纳入" = "Included Automatically";
-"所有索引目录下的同名子目录都会排除，例如 .git。" = "Matching subfolders are excluded throughout all indexed folders, for example .git.";
+"默认跳过以点开头的目录和 build 目录。要索引其中的文件，请单独添加该目录。" = "Folders starting with a dot and folders named build are skipped by default. Add a folder separately to index its files.";
 "输入目录名称，例如 .git" = "Folder name, e.g. .git";
 "添加" = "Add";
 "删除“%1$@”？" = "Delete “%1$@”?";

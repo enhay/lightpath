@@ -989,7 +989,7 @@ private struct EnhancedIndexSettingsView: View {
 
             SettingsCard(
                 L10n.text("排除目录名称"),
-                subtitle: L10n.text("所有索引目录下的同名子目录都会排除，例如 .git。")
+                subtitle: L10n.text("默认跳过以点开头的目录和 build 目录。要索引其中的文件，请单独添加该目录。")
             ) {
                 VStack(alignment: .leading, spacing: 12) {
                     if !fileSearch.enhancedIndexExcludedDirectories.isEmpty {
@@ -1072,6 +1072,7 @@ private struct EnhancedIndexSettingsView: View {
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
         panel.allowsMultipleSelection = true
+        panel.showsHiddenFiles = true
         guard panel.runModal() == .OK, !panel.urls.isEmpty else { return }
         do {
             let previous = try configuration.settingsObject(at: ["fileSearch", "enhancedIndexDirectories"])
