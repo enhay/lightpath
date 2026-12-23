@@ -519,8 +519,13 @@
 "命令和文件动作的快捷键在各自页面编辑。" = "Edit command and file action shortcuts on their respective pages.";
 "添加目录…" = "Add Folder…";
 "自动纳入" = "Included Automatically";
-"默认跳过以点开头的目录和 build 目录。要索引其中的文件，请单独添加该目录。" = "Folders starting with a dot and folders named build are skipped by default. Add a folder separately to index its files.";
-"输入目录名称，例如 .git" = "Folder name, e.g. .git";
+"默认排除" = "Default Exclusions";
+"要索引以下目录，请在“索引目录”中单独添加。" = "To index a folder below, add it separately to the indexed folders.";
+"目录名称（不区分大小写）" = "Folder name (case-insensitive)";
+"目录前缀" = "Folder prefix";
+"以点（.）开头的目录" = "Folders starting with a dot (.)";
+"指定路径" = "Exact paths";
+"输入目录名称，例如 vendor" = "Folder name, e.g. vendor";
 "添加" = "Add";
 "删除“%1$@”？" = "Delete “%1$@”?";
 "删除后无法撤销，需重新添加才能恢复。" = "This cannot be undone. You will need to add it again to restore it.";

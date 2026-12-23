@@ -370,7 +370,7 @@ struct Rule {
 pub(crate) struct FileConfig {
     pub filters: Vec<SearchFilter>,
     rules: Vec<Rule>,
-    home_path: String,
+    pub(crate) home_path: String,
     pub index_fingerprint: String,
 }
 
@@ -401,7 +401,7 @@ impl FileConfig {
             let filename = rule.filename_regex.as_ref().map(|pattern| Regex::new(pattern).map_err(|error| invalid(format!("文件名正则无效：{error}")))).transpose()?;
             rules.push(Rule { folder, filename, level: rule.level });
         }
-        let index_fingerprint = format!("{:?}", config.priority_rules);
+        let index_fingerprint = format!("{home_path:?}\n{:?}", config.priority_rules);
         let prepared = Self { filters, rules, home_path, index_fingerprint };
         for filter in &prepared.filters {
             prepared.expand(&format!("{}:", filter.keyword))?;

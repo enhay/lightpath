@@ -52,8 +52,11 @@ public enum ChatFileLocations {
         let explicit = settings.priorityRules.filter { !isShippedDemotion($0) }
         // An automatic exception must not outrank a user rule on its parent.
         let parents = explicit.filter { $0.kind == "folder" }.map { canonical($0.pattern) }
-        let manual = settings.enhancedIndexEnabled ? settings.enhancedIndexDirectories.map(canonical).filter {
-            $0.split(separator: "/").contains { $0.hasPrefix(".") || $0.lowercased() == "build" }
+        let skippedPaths = FileSearchConfiguration.skippedDirectoryPaths.map(canonical)
+        let manual = settings.enhancedIndexEnabled ? settings.enhancedIndexDirectories.map(canonical).filter { path in
+            skippedPaths.contains { within(path, root: $0) } || path.split(separator: "/").contains {
+                $0.hasPrefix(".") || FileSearchConfiguration.skippedDirectoryNames.contains($0.lowercased())
+            }
         } : []
         let exceptions = (directories + manual).filter { path in
             !parents.contains { $0 != path && within(path, root: $0) }

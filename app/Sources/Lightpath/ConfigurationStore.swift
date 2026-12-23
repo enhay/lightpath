@@ -76,6 +76,9 @@ struct FileSearchConfiguration: Codable, Sendable {
         PriorityRuleDefinition(kind: "folder", pattern: "~/Library", level: "low"),
         PriorityRuleDefinition(kind: "regex", pattern: "(^|/)(node_modules|\\.git)(/|$)|/\\.[^/]+", level: "low")
     ]
+    static let skippedDirectoryNames = ["build", "target", "dist"]
+    static let skippedDirectoryPaths = ["~/Library/Caches", "~/go/pkg/mod"]
+
     var enhancedIndexEnabled = false
     var enhancedIndexDirectories = ["~"]
     var enhancedIndexExcludedDirectories = ["node_modules"]

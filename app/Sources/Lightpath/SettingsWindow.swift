@@ -987,10 +987,24 @@ private struct EnhancedIndexSettingsView: View {
                 .padding(.vertical, 10)
             }
 
-            SettingsCard(
-                L10n.text("排除目录名称"),
-                subtitle: L10n.text("默认跳过以点开头的目录和 build 目录。要索引其中的文件，请单独添加该目录。")
-            ) {
+            SettingsCard(L10n.text("默认排除"), subtitle: L10n.text("要索引以下目录，请在“索引目录”中单独添加。")) {
+                SettingsRow(L10n.text("目录名称（不区分大小写）")) {
+                    Text(FileSearchConfiguration.skippedDirectoryNames.joined(separator: "  "))
+                        .font(.system(size: 12, design: .monospaced))
+                }
+                SettingsCardDivider()
+                SettingsRow(L10n.text("目录前缀")) {
+                    Text(L10n.text("以点（.）开头的目录"))
+                }
+                SettingsCardDivider()
+                SettingsRow(L10n.text("指定路径")) {
+                    Text(FileSearchConfiguration.skippedDirectoryPaths.joined(separator: "\n"))
+                        .font(.system(size: 12, design: .monospaced))
+                        .multilineTextAlignment(.trailing)
+                }
+            }
+
+            SettingsCard(L10n.text("排除目录名称")) {
                 VStack(alignment: .leading, spacing: 12) {
                     if !fileSearch.enhancedIndexExcludedDirectories.isEmpty {
                         SettingsFlowLayout(spacing: 6) {
@@ -1016,7 +1030,7 @@ private struct EnhancedIndexSettingsView: View {
                         }
                     }
                     HStack(spacing: 8) {
-                        TextField(L10n.text("输入目录名称，例如 .git"), text: $newExcludedName)
+                        TextField(L10n.text("输入目录名称，例如 vendor"), text: $newExcludedName)
                             .textFieldStyle(.roundedBorder)
                             .frame(maxWidth: 240)
                             .onSubmit(addExcludedName)

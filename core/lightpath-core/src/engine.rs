@@ -1661,18 +1661,24 @@ mod tests {
     }
 
     #[test]
-    fn only_explicit_roots_reopen_dot_and_build_directories_after_rescans() {
+    fn only_explicit_roots_reopen_default_exclusions_after_rescans() {
         let root = std::env::temp_dir().join(format!("lightpath-scope-{}", std::process::id()));
         let files = root.join("files");
         let selected = files.join(".chosen");
         let build = files.join("Build");
-        for dir in [&selected, &build, &files.join(".other"), &selected.join("build")] {
+        let cache = files.join("Library/Caches");
+        let picked = cache.join("picked");
+        let other = files.join("project/Library/Caches");
+        for dir in [&selected, &build, &files.join(".other"), &selected.join("build"), &cache, &picked,
+            &other, &files.join("go/pkg/mod"), &files.join("project/target"), &files.join("DIST")] {
             std::fs::create_dir_all(dir).unwrap();
             std::fs::write(dir.join("report.md"), b"report").unwrap();
         }
         let engine = SearchEngine::new(root.join("state").to_str().unwrap().into()).unwrap();
+        engine.set_config(SearchConfig { home_path: files.to_str().unwrap().into(),
+            keywords: vec![], filters: vec![], priority_rules: vec![] }).unwrap();
         let config = FolderIndexConfig { enabled: true, excluded_directory_names: vec![],
-            roots: [&files, &selected, &build].map(|path| crate::FolderIndexRoot {
+            roots: [&files, &selected, &build, &picked].map(|path| crate::FolderIndexRoot {
                 path: path.to_str().unwrap().into(), volume_id: "test".into()
             }).to_vec() };
         let generation = engine.configure_folder_index(config).unwrap().generation;
@@ -1683,10 +1689,11 @@ mod tests {
             engine.search_index(session, 1);
             let paths: HashSet<_> = engine.get_search_results(session, 1, 0, 10).items.into_iter()
                 .map(|item| std::path::PathBuf::from(item.target)).collect();
-            assert_eq!(paths, HashSet::from([selected.join("report.md"), build.join("report.md")]));
+            assert_eq!(paths, HashSet::from([selected.join("report.md"), build.join("report.md"),
+                picked.join("report.md"), other.join("report.md")]));
         };
         check();
-        for path in [files.join(".other/report.md"), selected.join("build/report.md"), files] {
+        for path in [files.join(".other/report.md"), selected.join("build/report.md"), cache.join("report.md"), files] {
             engine.apply_fs_events(generation, vec![FolderIndexEvent {
                 path: path.to_str().unwrap().into(), event_id: 11, flags: 0
             }]).unwrap();

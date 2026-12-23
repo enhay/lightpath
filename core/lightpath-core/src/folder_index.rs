@@ -554,7 +554,7 @@ impl FolderIndex {
         let own_directory = self.own_directory();
         if within(path, &own_directory) { return Ok(()); }
         let root_name = Path::new(path).file_name().and_then(|name| name.to_str()).unwrap_or(path);
-        if root_metadata.is_dir() && excluded_directory(config, root_name, parent == ROOT) { return Ok(()); }
+        if root_metadata.is_dir() && excluded_directory(config, files, path, root_name, parent == ROOT) { return Ok(()); }
         if files.rule_priority(path, root_name) == Some(PriorityLevel::NoIndex) { return Ok(()); }
         let name = if parent == ROOT { path } else { root_name };
         let mtime = root_metadata.modified().ok().and_then(|time| time.duration_since(UNIX_EPOCH).ok())
@@ -974,7 +974,7 @@ impl Walk<'_> {
         let is_directory = kind == VDIR;
         let child = if path == "/" { format!("/{name}") } else { format!("{path}/{name}") };
         if within(&child, &self.own_directory) { return None; }
-        if is_directory && excluded_directory(self.config, &name, false) { return None; }
+        if is_directory && excluded_directory(self.config, self.files, &child, &name, false) { return None; }
         if self.files.rule_priority(&child, &name) == Some(PriorityLevel::NoIndex) { return None; }
         let directory = if is_directory {
             let mut raw_child = Vec::with_capacity(raw.len() + 1 + raw_name.len());
@@ -1002,9 +1002,11 @@ fn empty_candidate(path: String, name: String, is_folder: bool, modified_at: Opt
 }
 
 // Explicit roots are scanned separately, even when a parent is also indexed.
-fn excluded_directory(config: &FolderIndexConfig, name: &str, is_root: bool) -> bool {
-    (!is_root && (name.starts_with('.') || name.eq_ignore_ascii_case("build")))
-        || config.excluded_directory_names.iter().any(|excluded| excluded == name)
+fn excluded_directory(config: &FolderIndexConfig, files: &FileConfig, path: &str, name: &str, is_root: bool) -> bool {
+    if config.excluded_directory_names.iter().any(|excluded| excluded == name) { return true; }
+    if is_root { return false; }
+    name.starts_with('.') || ["build", "target", "dist"].iter().any(|dir| name.eq_ignore_ascii_case(dir))
+        || (!files.home_path.is_empty() && matches!(path.strip_prefix(&files.home_path), Some("/Library/Caches" | "/go/pkg/mod")))
 }
 
 fn allowed_event_path(path: &str, config: &FolderIndexConfig, files: &FileConfig, own_directory: &str) -> bool {
@@ -1016,7 +1018,7 @@ fn allowed_event_path(path: &str, config: &FolderIndexConfig, files: &FileConfig
         let name = current.file_name().and_then(|name| name.to_str()).unwrap_or("");
         if let Ok(metadata) = std::fs::symlink_metadata(current) {
             if current != Path::new(path) && metadata.is_symlink() { return false; }
-            if metadata.is_dir() && (excluded_directory(config, name, current == Path::new(&root.path))
+            if metadata.is_dir() && (excluded_directory(config, files, &current.to_string_lossy(), name, current == Path::new(&root.path))
                 || root_device.is_some_and(|device| metadata.dev() != device)) { return false; }
             if files.rule_priority(&current.to_string_lossy(), name) == Some(PriorityLevel::NoIndex) { return false; }
         }
