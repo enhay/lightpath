@@ -18,6 +18,8 @@ use std::time::UNIX_EPOCH;
 use unicode_normalization::UnicodeNormalization;
 
 const SNAPSHOT_VERSION: u32 = 5;
+const SKIPPED_DIRECTORY_NAMES: &[&str] = &["build", "target", "dist", "site-packages"];
+const SKIPPED_HOME_PATHS: &[&str] = &["/Library/Caches", "/Library/pnpm/store", "/go/pkg/mod"];
 const ROOT: u32 = u32::MAX;
 const DIRECTORY: u8 = 1;
 const HIDDEN: u8 = 2;
@@ -994,7 +996,7 @@ impl Walk<'_> {
 }
 
 fn config_key(config: &FolderIndexConfig, files: &FileConfig) -> String {
-    format!("{:?}\n{}", config, files.index_fingerprint)
+    format!("{config:?}\n{SKIPPED_DIRECTORY_NAMES:?}\n{SKIPPED_HOME_PATHS:?}\n{}", files.index_fingerprint)
 }
 
 fn empty_candidate(path: String, name: String, is_folder: bool, modified_at: Option<i64>) -> Candidate {
@@ -1005,8 +1007,8 @@ fn empty_candidate(path: String, name: String, is_folder: bool, modified_at: Opt
 fn excluded_directory(config: &FolderIndexConfig, files: &FileConfig, path: &str, name: &str, is_root: bool) -> bool {
     if config.excluded_directory_names.iter().any(|excluded| excluded == name) { return true; }
     if is_root { return false; }
-    name.starts_with('.') || ["build", "target", "dist"].iter().any(|dir| name.eq_ignore_ascii_case(dir))
-        || (!files.home_path.is_empty() && matches!(path.strip_prefix(&files.home_path), Some("/Library/Caches" | "/go/pkg/mod")))
+    name.starts_with('.') || SKIPPED_DIRECTORY_NAMES.iter().any(|dir| name.eq_ignore_ascii_case(dir))
+        || (!files.home_path.is_empty() && path.strip_prefix(&files.home_path).is_some_and(|relative| SKIPPED_HOME_PATHS.contains(&relative)))
 }
 
 fn allowed_event_path(path: &str, config: &FolderIndexConfig, files: &FileConfig, own_directory: &str) -> bool {

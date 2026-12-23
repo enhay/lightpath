@@ -1669,8 +1669,10 @@ mod tests {
         let cache = files.join("Library/Caches");
         let picked = cache.join("picked");
         let other = files.join("project/Library/Caches");
+        let store = files.join("project/store");
         for dir in [&selected, &build, &files.join(".other"), &selected.join("build"), &cache, &picked,
-            &other, &files.join("go/pkg/mod"), &files.join("project/target"), &files.join("DIST")] {
+            &other, &store, &files.join("go/pkg/mod"), &files.join("project/target"), &files.join("DIST"),
+            &files.join("Library/pnpm/store"), &files.join("venv/lib/python3.14/site-packages")] {
             std::fs::create_dir_all(dir).unwrap();
             std::fs::write(dir.join("report.md"), b"report").unwrap();
         }
@@ -1690,7 +1692,7 @@ mod tests {
             let paths: HashSet<_> = engine.get_search_results(session, 1, 0, 10).items.into_iter()
                 .map(|item| std::path::PathBuf::from(item.target)).collect();
             assert_eq!(paths, HashSet::from([selected.join("report.md"), build.join("report.md"),
-                picked.join("report.md"), other.join("report.md")]));
+                picked.join("report.md"), other.join("report.md"), store.join("report.md")]));
         };
         check();
         for path in [files.join(".other/report.md"), selected.join("build/report.md"), cache.join("report.md"), files] {
