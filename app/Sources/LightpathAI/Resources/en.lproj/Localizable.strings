@@ -74,6 +74,7 @@
 "用 AI 找：%1$@" = "Find with AI: %1$@";
 "已补充线索：%1$@" = "Added clues: %1$@";
 "文件内容匹配：%1$@" = "File content matches: %1$@";
+"本机命中摘录：%1$@" = "Local text match: %1$@";
 "AI 会收到哪些信息？" = "What information does AI receive?";
 "AI 搜索已关闭" = "AI Search is off";
 "OpenAI 兼容" = "OpenAI-compatible";

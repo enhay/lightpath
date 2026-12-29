@@ -387,27 +387,33 @@ type Hit = (Candidate, Evidence);
 
 struct Query<'a> {
     criteria: &'a FileSearchCriteria,
-    terms: Vec<(&'a String, String)>,
-    case_sensitive: bool,
+    terms: Vec<(&'a String, regex::Regex)>,
 }
 
 impl<'a> Query<'a> {
     fn new(criteria: &'a FileSearchCriteria) -> Self {
-        let terms: Vec<_> = criteria.concepts.iter().filter(|c| c.scope == FileSearchConceptScope::NameOrDirectory)
-            .flat_map(|c| c.terms.iter()).map(|s| (s, s.to_lowercase())).collect();
-        let case_sensitive = terms.iter().all(|(_, term)| term.chars().all(|c| !c.is_lowercase()));
-        Self { criteria, terms, case_sensitive }
+        let mut terms: Vec<_> = criteria.concepts.iter().filter(|c| c.scope == FileSearchConceptScope::NameOrDirectory)
+            .flat_map(|c| &c.terms).filter_map(|term| {
+                // OCR and PDF line breaks can separate Han characters. clean() has already
+                // collapsed each whitespace run. Never skip punctuation or intervening words.
+                let pattern = if crate::files::han_word(term) {
+                    term.chars().map(|c| c.to_string()).collect::<Vec<_>>().join(" ?")
+                } else { regex::escape(term) };
+                Some((term, regex::RegexBuilder::new(&pattern).case_insensitive(true).build().ok()?))
+            }).collect();
+        // Preserve the user's most specific clue even if the model budget shortens the snippet.
+        let description = criteria.query_text.as_deref().unwrap_or_default().to_lowercase();
+        terms.sort_by_cached_key(|(term, _)| std::cmp::Reverse((description.contains(&term.to_lowercase()), term.chars().count())));
+        Self { criteria, terms }
     }
 
     fn hit(&self, path: &str, modified: i64, size: u64, excerpt: &str, fallback: bool, metadata_hit: bool) -> Option<Hit> {
         if excerpt.is_empty() { return None; }
-        let lower;
-        let folded = if self.case_sensitive { excerpt } else { lower = excerpt.to_lowercase(); &lower };
         let mut first = None;
         let mut terms = HashSet::new();
         for (original, term) in &self.terms {
-            if let Some(offset) = folded.find(term) {
-                first = Some(first.map_or(offset, |old: usize| old.min(offset)));
+            if let Some(found) = term.find(excerpt) {
+                first.get_or_insert(found.start());
                 terms.insert((*original).clone());
             }
         }
@@ -417,7 +423,7 @@ impl<'a> Query<'a> {
         if !self.criteria.accepts_content(&item, Some(&evidence)) || current(path) != Some((modified, size)) { return None; }
         crate::file_metadata::enrich(&mut item, self.criteria);
         if !self.criteria.accepts(&item, Some(&evidence)) { return None; }
-        let start = folded[..first.unwrap_or(0)].chars().count().saturating_sub(20);
+        let start = excerpt[..first.unwrap_or(0)].chars().count().saturating_sub(20);
         evidence.snippet = excerpt.chars().skip(start).take(180).collect();
         Some((item, evidence))
     }
@@ -679,6 +685,55 @@ mod tests {
         assert_eq!(engine.content_index_bytes(), 0);
         engine.refresh_content_index(generation).unwrap();
         assert_eq!(engine.content_tasks(generation)[0].path, path.to_str().unwrap());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn ocr_spacing_recalls_unknown_names_and_preserves_the_original_evidence() {
+        let root = std::env::temp_dir().join(format!("ocr-{}", SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()));
+        fs::create_dir_all(&root).unwrap();
+        let root = root.canonicalize().unwrap();
+        let excerpt = format!("附件目录 {} 浙 江 海 棠 有限公司 营 业\n执 照 统一社会信用代码", "目录 ".repeat(110));
+        for (name, text) in [("scan01.md", excerpt.as_str()), ("scan02.md", "海棠 营业、执照"),
+                             ("scan03.md", "海棠 营业申请执照"), ("scan04.txt", "海棠 营业执照")] {
+            fs::write(root.join(name), text).unwrap();
+        }
+        let engine = SearchEngine::new(root.join("state").to_str().unwrap().into()).unwrap();
+        let generation = engine.configure_folder_index(FolderIndexConfig { enabled: true, roots: vec![FolderIndexRoot {
+            path: root.to_str().unwrap().into(), volume_id: "test".into() }], excluded_directory_names: vec![] }).unwrap().generation;
+        engine.rebuild_folder_index(generation, 1).unwrap();
+        let session = engine.open_session();
+        let criteria = FileSearchCriteria {
+            directories: vec![root.to_str().unwrap().into()], extensions: vec!["md".into()],
+            query_text: Some("海棠公司的营业执照".into()),
+            concepts: vec![
+                FileSearchConcept { terms: vec!["目录".into(), "海棠".into()], scope: FileSearchConceptScope::NameOrDirectory, required: false },
+                FileSearchConcept { terms: vec!["营业执照".into()], scope: FileSearchConceptScope::NameOrDirectory, required: true },
+            ], ..Default::default()
+        };
+        // The folder is small enough for on-demand parsing before the background index catches up.
+        engine.search_files_with_criteria(session, 1, criteria.clone()).unwrap();
+        let mut tasks = engine.directory_content_tasks(session, 1, String::new(), vec![]);
+        for task in &mut tasks { task.excerpt = engine.extract_text(task.clone()); }
+        engine.ingest_content(session, 1, tasks);
+        let check = |id| {
+            let rows = engine.get_file_search_results(session, id, 0, 10).rows;
+            assert_eq!(rows.iter().map(|r| r.item.title.as_str()).collect::<Vec<_>>(), ["scan01.md"]);
+            let snippet = rows[0].content_snippet.as_deref().unwrap();
+            assert!(rows[0].content_matched && snippet.chars().count() <= 180);
+            assert!(snippet.chars().take(45).collect::<String>().contains("海 棠 有限公司 营 业 执 照"));
+        };
+        check(1);
+        engine.refresh_content_index(generation).unwrap();
+        let mut tasks = engine.content_tasks(generation);
+        for task in &mut tasks { task.excerpt = engine.extract_text(task.clone()); }
+        engine.save_content(generation, tasks).unwrap();
+        engine.search_files_with_criteria(session, 2, criteria.clone()).unwrap();
+        engine.search_index(session, 2);
+        check(2);
+        engine.search_files_without_content(session, 3, criteria).unwrap();
+        engine.search_index(session, 3);
+        assert!(engine.get_file_search_results(session, 3, 0, 10).rows.is_empty());
         fs::remove_dir_all(root).unwrap();
     }
 

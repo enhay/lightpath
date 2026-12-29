@@ -350,7 +350,7 @@ fn spotlight_words(term: &str) -> String {
     term.split_whitespace().map(spotlight_escape).collect::<Vec<_>>().join("*")
 }
 
-fn han_word(word: &str) -> bool {
+pub(crate) fn han_word(word: &str) -> bool {
     static HAN: std::sync::LazyLock<Regex> = std::sync::LazyLock::new(|| Regex::new(r"^\p{Han}+$").unwrap());
     !word.is_ascii() && HAN.is_match(word)
 }

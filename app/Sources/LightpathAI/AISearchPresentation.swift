@@ -23,7 +23,7 @@ struct AICandidateDetails: Equatable {
             return
         }
         grade = candidate.judgment?.level.title
-        facts = candidate.judgment?.matches.map { match in
+        var evidence = candidate.judgment?.matches.map { match in
             switch match {
             case .name: L10n.text("文件名：%1$@", candidate.row.item.title)
             case .directory: L10n.text("目录：%1$@", URL(fileURLWithPath: candidate.row.item.target).deletingLastPathComponent().path)
@@ -36,6 +36,12 @@ struct AICandidateDetails: Equatable {
             case .modificationTime: L10n.text("修改时间：%1$@", candidate.row.modifiedAt.map { Date(timeIntervalSince1970: Double($0)).formatted(date: .numeric, time: .shortened) } ?? "—")
             }
         } ?? []
+        // A local match can be inspected before the model replies, or if it skips this file.
+        if candidate.row.contentMatched, let snippet = candidate.row.contentSnippet, !snippet.isEmpty,
+           candidate.judgment?.matches.contains(.content) != true {
+            evidence.insert(L10n.text("本机命中摘录：%1$@", snippet), at: 0)
+        }
+        facts = evidence
         inference = candidate.judgment?.inference
         switch candidate.unjudgedReason {
         case .unsafeDirectory: unjudgedReason = L10n.status(.unsafeDirectory)
