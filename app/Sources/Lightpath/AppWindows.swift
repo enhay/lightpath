@@ -37,6 +37,7 @@ final class AppWindows: NSObject, NSWindowDelegate {
     var onLauncherVisibilityChange: (() -> Void)?
     let launcherModel: LauncherModel
     var executionContextProvider: () async -> ExecutionContext = { ExecutionContext() }
+    var snippetTarget: (() -> SnippetInsertionTarget?)?
     private let configuration: ConfigurationStore
     private(set) var fileSearchWindows: [UUID: FileSearchWindowController] = [:]
     private var previewPanel: PreviewPanel?
@@ -129,6 +130,9 @@ final class AppWindows: NSObject, NSWindowDelegate {
     private func presentLauncher() {
         prepareLauncher()
         guard let panel = launcher else { return }
+        if configuration.value.snippets.contains(where: \.enabled), let target = snippetTarget?() {
+            launcherModel.insertSnippet = { target.insert($0) }
+        } else { launcherModel.insertSnippet = nil }
         launcherModel.setPresented(true)
         resizeLauncher()
         let mouse = NSEvent.mouseLocation
@@ -160,6 +164,7 @@ final class AppWindows: NSObject, NSWindowDelegate {
         guard launcher?.isVisible == true else { return false }
         // Every close returns to an empty root search, as the original launcher does.
         launcherModel.reset()
+        launcherModel.insertSnippet = nil
         launcherModel.setPresented(false)
         previewPanel?.orderOut(nil)
         previewModel.clear()
@@ -188,6 +193,10 @@ final class AppWindows: NSObject, NSWindowDelegate {
         guard !launcherModel.isComposing else { return false }
         let flags = event.modifierFlags.intersection([.command, .control, .option, .shift])
         let key = event.charactersIgnoringModifiers?.lowercased()
+        if launcherModel.isSnippetMode, flags == .command, event.keyCode == 36 || event.keyCode == 76 {
+            launcherModel.insertSelectedSnippet()
+            return true
+        }
         if flags == .command, key == "c" || key == "x",
            let editor = launcher?.firstResponder as? NSTextView, editor.selectedRange().length > 0 { return false }
         if flags == .command, key == "r", launcherModel.handleSearchContinue() { return true }

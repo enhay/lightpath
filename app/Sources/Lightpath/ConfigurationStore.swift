@@ -112,6 +112,7 @@ struct AppConfiguration: Codable, Sendable {
     var webSearch = ConfigurationDefaults.webSearch
     var commands = ConfigurationDefaults.commands
     var actions = ConfigurationDefaults.actions
+    var snippets: [SnippetDefinition] = []
     var favorites = [FavoriteDefinition(title: "个人目录", path: "~"),
                      FavoriteDefinition(title: "文稿", path: "~/Documents"),
                      FavoriteDefinition(title: "下载", path: "~/Downloads"),
@@ -451,6 +452,7 @@ public final class ConfigurationStore: ObservableObject {
             var merged = merge(source, defaults: try configurationDefaults())
             for (key, defaults) in [("webSearch", try dictionary(WebSearchDefinition())),
                                     ("commands", try dictionary(CommandDefinition())),
+                                    ("snippets", try dictionary(SnippetDefinition())),
                                     ("actions", try dictionary(CommandDefinition()))] {
                 if let array = merged[key] as? [[String: Any]] { merged[key] = array.map { merge($0, defaults: defaults) } }
             }
@@ -546,6 +548,17 @@ public final class ConfigurationStore: ObservableObject {
             if let problem = action.actionValidationError {
                 try require(false, problem.key, problem.message)
             }
+        }
+        var snippetIDs = Set<String>()
+        var snippetKeywords = Set<String>()
+        for snippet in config.snippets {
+            try require(!snippet.id.isEmpty && snippetIDs.insert(snippet.id).inserted, "id", L10n.text("片段 id 必须非空且不重复"))
+            try require(!snippet.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+                        !snippet.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !snippet.text.contains("\0"),
+                        "snippets", L10n.text("请填写片段名称和正文。"))
+            try require(!snippet.keyword.isEmpty && !snippet.keyword.contains(where: { $0.isWhitespace || $0 == ";" || $0 == "；" }) &&
+                        snippetKeywords.insert(snippet.keyword.lowercased()).inserted, "keyword",
+                        L10n.text("片段关键词须唯一且非空，不能包含空白或分号。"))
         }
         var filterKeywords = Set<String>()
         try require(!config.fileSearch.enhancedIndexEnabled || !config.fileSearch.enhancedIndexDirectories.isEmpty,

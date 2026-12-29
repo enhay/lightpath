@@ -33,6 +33,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         })
     private lazy var windows: AppWindows = {
         let windows = AppWindows(service: searchService, executor: itemExecutor, onboarding: onboarding)
+        windows.snippetTarget = { [weak self] in
+            guard let self else { return nil }
+            return SnippetInsertionTarget(tracker: self.focusTracker)
+        }
         windows.executionContextProvider = { [weak self] in
             guard let self else { return ExecutionContext() }
             return await self.executionContext()

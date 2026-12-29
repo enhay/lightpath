@@ -37,6 +37,7 @@ final class SettingsWindow {
 enum SettingsPage: String, CaseIterable, Identifiable {
     case general = "通用", shortcuts = "快捷键", filters = "搜索过滤器", priorities = "搜索优先级"
     case index = "增强索引", web = "网页搜索", commands = "命令", actions = "文件动作"
+    case snippets = "文本片段"
     case favorites = "收藏目录", applications = "应用集成", feature = "feature"
 
     var id: String { rawValue }
@@ -55,6 +56,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         case .web: "globe"
         case .commands: "terminal"
         case .actions: "bolt"
+        case .snippets: "text.quote"
         case .favorites: "star"
         case .applications: "app.connected.to.app.below.fill"
         case .feature: SearchFeatures.current?.settings.icon ?? ""
@@ -68,6 +70,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         case .web: ["webSearch"]
         case .commands: ["commands"]
         case .actions: ["actions"]
+        case .snippets: ["snippets"]
         case .favorites: ["favorites"]
         case .applications: ["applications"]
         default: []
@@ -75,7 +78,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
     }
 
     var isCollection: Bool { !path.isEmpty }
-    var hasEnabledToggle: Bool { [.web, .commands, .actions, .applications].contains(self) }
+    var hasEnabledToggle: Bool { [.web, .commands, .actions, .snippets, .applications].contains(self) }
     var isOrdered: Bool { isCollection && self != .applications }
 
     var hint: String {
@@ -85,6 +88,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         case .web: L10n.text("输入关键词和搜索内容，直接打开对应网站。")
         case .commands: L10n.text("输入关键词执行命令；自定义命令可打开应用或运行程序。")
         case .actions: L10n.text("选中结果后打开动作菜单。多选时，只显示适用于所有选中项的动作。")
+        case .snippets: L10n.text("在启动器输入 ; 和关键词。回车复制，⌘↩ 插入原输入框。片段以明文保存在本机，请勿保存密码。")
         case .favorites: L10n.text("收藏目录会显示在 Finder 的目录导航菜单中。")
         case .applications: L10n.text("未单独配置的应用默认启用集成。可为指定应用关闭冲突的功能。")
         default: ""
@@ -104,7 +108,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         return [
             SidebarGroup(id: "core", title: nil, pages: [.general, .shortcuts]),
             SidebarGroup(id: "search", title: L10n.text("搜索"), pages: searchPages),
-            SidebarGroup(id: "tools", title: L10n.text("工具与集成"), pages: [.commands, .actions, .favorites, .applications])
+            SidebarGroup(id: "tools", title: L10n.text("工具与集成"), pages: [.commands, .actions, .snippets, .favorites, .applications])
         ]
     }
 }
@@ -1337,6 +1341,9 @@ private struct SettingsCollectionRow: View {
             let keyword = row["keyword"] as? String ?? ""
             keywordPill(keyword.isEmpty ? "—" : "\(keyword):")
                 .opacity(isEnabled ? 1 : 0.52)
+        case .snippets:
+            keywordPill(";" + (row["keyword"] as? String ?? ""))
+                .opacity(isEnabled ? 1 : 0.52)
         case .web, .commands:
             let keyword = row["keyword"] as? String ?? ""
             keywordPill(keyword.isEmpty ? "—" : keyword)
@@ -1432,6 +1439,11 @@ private struct SettingsCollectionRow: View {
             return (row["kind"] as? String) == "regex" ? L10n.text("文件名正则表达式") : L10n.text("文件夹路径")
         case .web:
             return row["url"] as? String
+        case .snippets:
+            let template = SnippetTemplate(row["text"] as? String ?? "")
+            var labels = template.fields
+            if template.usesClipboard { labels.append(L10n.text("使用剪贴板")) }
+            return labels.isEmpty ? nil : labels.joined(separator: " · ")
         case .commands, .actions:
             if let program = row["programPath"] as? String, !program.isEmpty {
                 if page == .actions {
@@ -1535,6 +1547,8 @@ private struct SettingsCollectionRow: View {
 
 private func newRow(for page: SettingsPage) -> [String: Any] {
     switch page {
+    case .snippets:
+        return ["id": UUID().uuidString, "title": "", "keyword": "", "text": "", "enabled": true]
     case .web:
         return ["id": UUID().uuidString, "title": "", "keyword": "", "url": "https://", "suggestionProvider": NSNull(), "enabled": true]
     case .commands, .actions:
@@ -1565,6 +1579,14 @@ private func fields(for page: SettingsPage, row: [String: Any]) -> [SettingsFiel
     let keyword = SettingsField(key: "keyword", title: L10n.text("关键词"), kind: .compactText)
     let enabled = SettingsField(key: "enabled", title: L10n.text("启用"), kind: .toggle)
     switch page {
+    case .snippets:
+        return [
+            enabled, title,
+            SettingsField(key: "keyword", title: L10n.text("关键词"), kind: .compactText,
+                          hint: L10n.text("无需填写分号。例如填 addr，在启动器输入 ;addr。"), placeholder: "addr"),
+            SettingsField(key: "text", title: L10n.text("正文"), kind: .multiline,
+                          hint: L10n.text("支持多行、{date:yyyy-MM-dd}、{time} 和 {input:姓名}。{clipboard} 在使用时读取剪贴板文本。"))
+        ]
     case .web:
         return [
             enabled,

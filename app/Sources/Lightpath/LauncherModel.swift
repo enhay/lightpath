@@ -24,6 +24,13 @@ final class LauncherModel: ObservableObject {
     @Published private(set) var visibleIndices: [Int] = []
     @Published private(set) var webMode: SearchItem?
     @Published private(set) var actionTarget: SearchItem?
+    @Published private(set) var snippetDraft: SnippetDraft?
+    var snippetPasteboard = NSPasteboard.general
+    var insertSnippet: ((String) -> Bool)?
+    var isSnippetMode: Bool {
+        searchContext == .launcher && !isFeatureMode && actionTarget == nil && webMode == nil &&
+            (snippetDraft != nil || query.first == ";" || query.first == "；")
+    }
     @Published var previewEnabled = false {
         didSet {
             if previewEnabled && searchContext == .launcher { dismissLauncherTip() }
@@ -38,7 +45,7 @@ final class LauncherModel: ObservableObject {
     var onClipboardItem: ((SearchItem) -> Void)?
 
     private var showsRecommendations: Bool {
-        query.isEmpty && !isComposing && !isFeatureMode && actionTarget == nil && webMode == nil
+        query.isEmpty && !isComposing && !isFeatureMode && !isSnippetMode && actionTarget == nil && webMode == nil
             && errorMessage == nil && statusMessage == nil
     }
 
@@ -135,14 +142,17 @@ final class LauncherModel: ObservableObject {
     var selectedItem: SearchItem? { items.indices.contains(selectedIndex) ? items[selectedIndex] : nil }
     var rowHeight: CGFloat { [.dialog, .fileManager].contains(searchContext) ? 32 : actionTarget == nil ? 52 : 36 }
     var listHeight: CGFloat { min(CGFloat(items.count) * rowHeight + CGFloat(actionTarget == nil ? featureState?.sections.count ?? 0 : 0) * 24, searchContext == .dialog ? 8 * rowHeight : searchContext == .fileManager ? 290 : 470) }
-    var previewItem: SearchItem? { actionTarget ?? selectedItem }
-    var modeTitle: String? { actionTarget != nil ? L10n.action : isFeatureMode ? searchSession?.presentation.title : webMode?.title }
+    var previewItem: SearchItem? { isSnippetMode ? nil : actionTarget ?? selectedItem }
+    var modeTitle: String? {
+        if isSnippetMode { return snippetDraft?.nextField ?? L10n.text("文本片段") }
+        return actionTarget != nil ? L10n.action : isFeatureMode ? searchSession?.presentation.title : webMode?.title
+    }
     var showsNoResults: Bool {
         guard !isFeatureMode, items.isEmpty, !query.isEmpty, errorMessage == nil, !isComposing else { return false }
         return actionTarget != nil || webMode != nil ? !isSearching : hasCompletedEmptySearch
     }
     var emptyResultsSuggestion: SearchFeatureSuggestion? {
-        guard showsNoResults, actionTarget == nil, webMode == nil else { return nil }
+        guard showsNoResults, !isSnippetMode, actionTarget == nil, webMode == nil else { return nil }
         return searchFeature?.emptyResultsSuggestion(query: query, configuration: configuration)
     }
     var launcherHotkeyDisplayName: String { ShortcutBinding.displayName(configuration.value.hotkeys.launcher) }
@@ -152,7 +162,7 @@ final class LauncherModel: ObservableObject {
             && !onboarding.isLauncherTipDismissed
             && !onboarding.isPracticeActive
             && query.isEmpty && !isComposing
-            && !isFeatureMode && actionTarget == nil && webMode == nil
+            && !isFeatureMode && !isSnippetMode && actionTarget == nil && webMode == nil
             && errorMessage == nil && statusMessage == nil
             && !items.isEmpty
     }
@@ -167,7 +177,10 @@ final class LauncherModel: ObservableObject {
             + (isFeatureMode && actionTarget == nil ? featureStatusHeight : (errorMessage == nil ? 0 : 48) + (statusMessage == nil ? 0 : 36))
             + (showsLauncherTip ? Self.tipRowHeight : 0)
     }
-    var placeholder: String { isFeatureMode && actionTarget == nil ? searchSession!.presentation.placeholder : actionTarget != nil ? L10n.actionCue : webMode == nil ? L10n.launcherCue : L10n.webSearchCue }
+    var placeholder: String {
+        if let field = snippetDraft?.nextField { return L10n.text("请填写%1$@", field) }
+        return isFeatureMode && actionTarget == nil ? searchSession!.presentation.placeholder : actionTarget != nil ? L10n.actionCue : webMode == nil ? L10n.launcherCue : L10n.webSearchCue
+    }
 
     func stop() {
         searchSession?.cancel(); featureSubscription?.cancel()
@@ -187,7 +200,7 @@ final class LauncherModel: ObservableObject {
             searchSession.edit(text)
             return
         }
-        if searchContext == .launcher, actionTarget == nil, webMode == nil, !composing, let engine {
+        if searchContext == .launcher, !isSnippetMode, actionTarget == nil, webMode == nil, !composing, let engine {
             do {
                 if try activateSearchFeature(text, engine: engine) { return }
             } catch { reportError(error.localizedDescription); return }
@@ -226,7 +239,7 @@ final class LauncherModel: ObservableObject {
 
     private func updateLauncherTipEligibility() {
         guard isPresented, searchContext == .launcher, !countedLauncherTipForPresentation,
-              query.isEmpty, !isComposing, !isFeatureMode, actionTarget == nil, webMode == nil,
+              query.isEmpty, !isComposing, !isFeatureMode, !isSnippetMode, actionTarget == nil, webMode == nil,
               !items.isEmpty else { return }
         countedLauncherTipForPresentation = true
         launcherTipActiveForPresentation = onboarding.beginLauncherEmptyPresentation()
@@ -266,14 +279,18 @@ final class LauncherModel: ObservableObject {
     func completeKeyword() {
         guard !isFeatureMode, actionTarget == nil, webMode == nil, let item = selectedItem,
               let keyword = item.keyword, !keyword.isEmpty else { return }
-        setQuery(item.kind == .filter ? item.target : keyword + " ")
+        setQuery(item.kind == .filter ? item.target : isSnippetMode ? keyword : keyword + " ")
         focusInput?()
     }
 
     @discardableResult
     func escape() -> Bool {
         guard !isComposing else { return false }
-        if let previous = actionReturnState {
+        if let draft = snippetDraft {
+            snippetDraft = nil
+            setQuery(draft.originalQuery)
+            focusInput?()
+        } else if let previous = actionReturnState {
             actionTarget = nil
             actionReturnState = nil
             actions = []
@@ -297,7 +314,7 @@ final class LauncherModel: ObservableObject {
     }
 
     func backspaceFromEmpty() -> Bool {
-        guard query.isEmpty, (isFeatureMode || webMode != nil || actionTarget != nil), !isComposing else { return false }
+        guard query.isEmpty, (isFeatureMode || snippetDraft != nil || webMode != nil || actionTarget != nil), !isComposing else { return false }
         return escape()
     }
 
@@ -322,7 +339,7 @@ final class LauncherModel: ObservableObject {
     }
 
     func executeLocalHotkey(_ event: NSEvent) -> Bool {
-        guard !isComposing else { return false }
+        guard !isComposing, !isSnippetMode else { return false }
         let scopes = searchContext == .fileManager ? ["local", "filemanager", "global"] : ["local"]
         guard let command = configuration.value.commands.first(where: {
             $0.enabled && scopes.contains($0.hotkeyScope.lowercased())
@@ -388,6 +405,7 @@ final class LauncherModel: ObservableObject {
     }
     func reset() {
         exitSearchFeature()
+        snippetDraft = nil
         actionTarget = nil
         actionReturnState = nil
         webMode = nil
@@ -406,7 +424,7 @@ final class LauncherModel: ObservableObject {
     func makeFileResultsModel() -> LauncherFileResultsModel? {
         guard let engine else { return nil }
         return LauncherFileResultsModel(engine: engine, executor: executor, configuration: configuration,
-                                        query: actionReturnState?.query ?? query, searchSession: searchSession, searchFeature: searchFeature)
+                                        query: isSnippetMode ? "" : actionReturnState?.query ?? query, searchSession: searchSession, searchFeature: searchFeature)
     }
 
     private func attachSearch(_ session: any FeatureSearchSession) {
@@ -482,6 +500,11 @@ final class LauncherModel: ObservableObject {
 
     private func applyConfiguration(_ value: AppConfiguration) {
         if searchSession?.configurationIsCurrent == false { reset(); return }
+        if let draft = snippetDraft, !value.snippets.contains(draft.definition) {
+            snippetDraft = nil
+            setQuery(draft.originalQuery)
+            return
+        }
         if let error = service.configurationError {
             cancelPendingSearch()
             errorMessage = error
@@ -498,7 +521,7 @@ final class LauncherModel: ObservableObject {
     }
 
     private func refreshIndexResults() {
-        guard isPresented, !isComposing, !isFeatureMode, actionTarget == nil, webMode == nil,
+        guard isPresented, !isComposing, !isFeatureMode, !isSnippetMode, actionTarget == nil, webMode == nil,
               !query.isEmpty || searchContext == .fileManager else { return }
         // Let Spotlight finish even when file events arrive faster than a search.
         if isSearching || isRefreshingIndex { needsIndexRefresh = true; return }
@@ -508,6 +531,16 @@ final class LauncherModel: ObservableObject {
     private func search(refreshingIndex: Bool = false) {
         if isFeatureMode, actionTarget == nil { syncFeatureSearch(); return }
         cancelPendingSearch()
+        if isSnippetMode, !isComposing {
+            errorMessage = nil
+            statusMessage = nil
+            queryID += 1
+            resultsQueryID = queryID
+            let rows = snippetDraft.map { [$0.prompt] } ?? SnippetSearch.results(query: query, snippets: configuration.value.snippets)
+            replaceItems(rows)
+            hasCompletedEmptySearch = rows.isEmpty
+            return
+        }
         guard !isComposing, let engine, let session else { return }
         errorMessage = service.configurationError ?? recentApplicationsError
         statusMessage = nil
@@ -623,6 +656,7 @@ final class LauncherModel: ObservableObject {
 
     private func execute(_ item: SearchItem, navigate: ((SearchItem) async throws -> Void)? = nil) {
         guard !isExecuting, !isComposing else { return }
+        if isSnippetMode { useSnippet(item, insert: false); return }
         if let target = actionTarget, let action = actions.first(where: { $0.id == item.id }) {
             performAction(action, targets: [target])
             return
@@ -657,6 +691,45 @@ final class LauncherModel: ObservableObject {
                 self.onPresentError?()
             }
         }
+    }
+
+    func insertSelectedSnippet() {
+        guard hasCurrentResults, isSnippetMode, !isComposing, !isExecuting, let item = selectedItem else { return }
+        useSnippet(item, insert: true)
+    }
+
+    private func useSnippet(_ item: SearchItem, insert: Bool) {
+        if item.id == SnippetSearch.settingsID { executor.openSettings(page: .snippets); return }
+        guard let definition = configuration.value.snippets.first(where: { $0.enabled && $0.rowID == item.id }) else { return }
+        var draft = snippetDraft ?? SnippetDraft(definition: definition, originalQuery: query,
+                                                 insert: insert, template: definition.template)
+        if snippetDraft != nil, let field = draft.nextField {
+            guard !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                errorMessage = L10n.text("请填写%1$@", field)
+                return
+            }
+            draft.answers[field] = query
+        }
+        if draft.nextField != nil {
+            snippetDraft = draft
+            setQuery("")
+            focusInput?()
+            return
+        }
+        do {
+            let result = try draft.template.render(answers: draft.answers) { snippetPasteboard.string(forType: .string) }
+            snippetPasteboard.clearContents()
+            guard snippetPasteboard.setString(result, forType: .string) else {
+                throw ItemExecutionError(message: L10n.text("无法写入剪贴板"))
+            }
+            let fallback = (draft.insert || insert) && insertSnippet?(result) != true
+            snippetDraft = nil
+            setQuery("")
+            if fallback {
+                statusMessage = L10n.text("已复制。原输入框不可用，请手动粘贴。")
+                focusInput?()
+            } else { onDismiss?() }
+        } catch { errorMessage = error.localizedDescription }
     }
 
     func shelfActionFinished(_ result: Result<CommandDefinition, Error>) {

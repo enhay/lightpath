@@ -78,21 +78,23 @@ struct LauncherView: View {
         .clipShape(RoundedRectangle(cornerRadius: 8))
         .overlay(RoundedRectangle(cornerRadius: 8).stroke(ThemeToken.border.color, lineWidth: 1))
         .overlay(alignment: .topTrailing) {
-            Button(action: showFileSearch) {
-                Image(systemName: "arrow.up.right")
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundColor(ThemeToken.foregroundSecondary.color)
-                    .frame(width: 20, height: 20)
-                    .background(ThemeToken.solidBackground.color, in: Circle())
-                    .overlay(Circle().stroke(ThemeToken.border.color, lineWidth: 1))
+            if !model.isSnippetMode {
+                Button(action: showFileSearch) {
+                    Image(systemName: "arrow.up.right")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundColor(ThemeToken.foregroundSecondary.color)
+                        .frame(width: 20, height: 20)
+                        .background(ThemeToken.solidBackground.color, in: Circle())
+                        .overlay(Circle().stroke(ThemeToken.border.color, lineWidth: 1))
+                }
+                .buttonStyle(.plain)
+                .scaleEffect(fileButtonHovered ? 1.2 : 1)
+                .animation(.easeInOut(duration: 0.2), value: fileButtonHovered)
+                .onHover { fileButtonHovered = $0 }
+                .help(L10n.showFileSearchTooltip + " · Beta")
+                .accessibilityLabel(L10n.openFileSearch)
+                .offset(x: 6, y: -6)
             }
-            .buttonStyle(.plain)
-            .scaleEffect(fileButtonHovered ? 1.2 : 1)
-            .animation(.easeInOut(duration: 0.2), value: fileButtonHovered)
-            .onHover { fileButtonHovered = $0 }
-            .help(L10n.showFileSearchTooltip + " · Beta")
-            .accessibilityLabel(L10n.openFileSearch)
-            .offset(x: 6, y: -6)
         }
         // A small transparent margin keeps the floating button inside the native hit-test bounds.
         .padding(6)
@@ -121,7 +123,9 @@ struct LauncherView: View {
             LauncherInput(model: model)
                 .frame(height: 34).padding(.leading, model.modeTitle == nil ? 20 : 10)
                 .padding(.trailing, 10)
-            FileShelfMenu(executor: model.executor, onFinish: model.shelfActionFinished)
+            if !model.isSnippetMode {
+                FileShelfMenu(executor: model.executor, onFinish: model.shelfActionFinished)
+            }
             SearchLogo(searching: model.isSearching)
                 .frame(width: 32, height: 32)
                 .overlay(LauncherDragHandle())
@@ -137,7 +141,8 @@ struct LauncherView: View {
     @ViewBuilder private func resultRow(_ index: Int) -> some View {
         let item = model.items[index]
         let row = LauncherResultRow(item: item, selected: model.selectedIndex == index,
-            hint: model.hotkeyHint(at: index), isAction: model.actionTarget != nil, decoration: model.actionTarget == nil ? model.resultDecoration(for: item) : nil)
+            hint: model.hotkeyHint(at: index), isAction: model.actionTarget != nil, isSnippet: model.isSnippetMode,
+            decoration: model.actionTarget == nil ? model.resultDecoration(for: item) : nil)
             .overlay(LauncherRightClick { _ = model.enterActionMode(at: index) })
         if item.isPathItem, model.actionTarget == nil {
             row.onDrag { NSItemProvider(object: URL(fileURLWithPath: item.target) as NSURL) }
@@ -203,6 +208,7 @@ private struct LauncherResultRow: View {
     let selected: Bool
     let hint: String
     let isAction: Bool
+    let isSnippet: Bool
     var decoration: SearchResultDecoration?
     @State private var hovered = false
 
@@ -261,7 +267,7 @@ private struct LauncherResultRow: View {
         if item.isPathItem && !isAction {
             FileIconView(path: item.target, isFolder: item.kind == .folder || item.kind == .filterFolder)
         } else {
-            Image(systemName: item.kind == .command ? "terminal" : item.kind == .moreResults ? "magnifyingglass" : "globe")
+            Image(systemName: isSnippet ? "text.quote" : item.kind == .command ? "terminal" : item.kind == .moreResults ? "magnifyingglass" : "globe")
                 .resizable().scaledToFit().padding(3)
                 .foregroundColor((selected ? ThemeToken.highlightForegroundPrimary : .foregroundPrimary).color)
         }
