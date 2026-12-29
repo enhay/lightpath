@@ -39,7 +39,7 @@ if hasConversation {
 let package = Package(
     name: "Lightpath",
     defaultLocalization: "en",
-    platforms: [.macOS("26.0")],
+    platforms: [.macOS(.v15)],
     products: [.executable(name: "LessFinder", targets: ["Lightpath"])],
     dependencies: hasConversation ? [.package(url: "https://github.com/MacPaw/OpenAI", exact: "0.6.0")] : [],
     targets: targets

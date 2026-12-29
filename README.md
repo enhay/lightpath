@@ -114,7 +114,9 @@
 
 ## 从源码构建
 
-安装 Xcode 和 Rust stable，并添加 `aarch64-apple-darwin` 目标：
+当前源码的部署目标是 Apple 芯片、macOS 15.0 及以上。已发布的 **0.1.9** 安装包仍需 macOS 26。旧系统上的 Finder、打开与保存对话框和辅助功能授权还需实机验证。
+
+构建需要支持 Icon Composer 的 Xcode 26 或更高版本和 Rust stable。添加 `aarch64-apple-darwin` 目标：
 
 ```sh
 rustup target add aarch64-apple-darwin

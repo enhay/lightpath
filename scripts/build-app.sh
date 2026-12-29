@@ -26,24 +26,28 @@ case "${1:-}" in
     *) echo "用法：$0 [--build-only [输出目录]]" >&2; exit 1 ;;
 esac
 TARGET="aarch64-apple-darwin"
-export MACOSX_DEPLOYMENT_TARGET=26.0
-# Keep the minimum in Cargo's artifact fingerprint; the environment alone can reuse
-# dependency objects previously compiled for a newer macOS release.
-export RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }-C link-arg=-mmacosx-version-min=$MACOSX_DEPLOYMENT_TARGET"
 export PATH="$HOME/.cargo/bin:$PATH"
 
 if [[ "$(uname -s)" != Darwin || "$(uname -m)" != arm64 ]]; then
     echo "仅支持 Apple 芯片的 macOS。" >&2
     exit 1
 fi
-if [[ "$(sw_vers -productVersion | cut -d . -f 1)" -lt 26 ]]; then
-    echo "需要 macOS 26 或更高版本。" >&2
-    exit 1
-fi
 if [[ -z "${DEVELOPER_DIR:-}" && -d /Applications/Xcode.app/Contents/Developer ]]; then
     export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
 fi
 command -v cargo >/dev/null || { echo "请先按 README.md 安装 Rust。" >&2; exit 1; }
+SDKROOT="$(xcrun --sdk macosx --show-sdk-path)"
+export SDKROOT
+# The macOS-only package owns the minimum for Swift, Rust, the icon and Launch Services.
+MACOSX_DEPLOYMENT_TARGET="$(swift package --package-path "$ROOT/app" dump-package | plutil -extract platforms.0.version raw -)"
+export MACOSX_DEPLOYMENT_TARGET
+if [[ "$(sw_vers -productVersion | cut -d . -f 1)" -lt "${MACOSX_DEPLOYMENT_TARGET%%.*}" ]]; then
+    echo "需要 macOS $MACOSX_DEPLOYMENT_TARGET 或更高版本。" >&2
+    exit 1
+fi
+# Keep the minimum in Cargo's artifact fingerprint; the environment alone can reuse
+# dependency objects previously compiled for a newer macOS release.
+export RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }-C link-arg=-mmacosx-version-min=$MACOSX_DEPLOYMENT_TARGET"
 
 source "$ROOT/scripts/signing-identity.sh"
 
@@ -61,7 +65,7 @@ cd "$ROOT/app"
 # swiftc links through clang with --sysroot, which records the deployment target as the SDK version.
 # -isysroot records the real SDK, so newer macOS releases keep applying their current system behavior.
 swift build -c release --arch arm64 \
-    -Xswiftc -Xclang-linker -Xswiftc -isysroot -Xswiftc -Xclang-linker -Xswiftc "$(xcrun --show-sdk-path)"
+    -Xswiftc -Xclang-linker -Xswiftc -isysroot -Xswiftc -Xclang-linker -Xswiftc "$SDKROOT"
 BIN_DIR="$(swift build -c release --arch arm64 --show-bin-path)"
 mkdir -p "$DESTINATION"
 TARGET_APP="$DESTINATION/LessFinder.app"
@@ -84,9 +88,9 @@ cp "$ROOT/app/Resources/ThirdPartyNotices.txt" "$APP/Contents/Resources/ThirdPar
 # Compiles the Icon Composer document into Assets.car (Liquid Glass) plus a fallback Lightpath.icns.
 # actool exits 0 even when it produces nothing, so the output is checked explicitly.
 xcrun actool "$ROOT/app/Resources/Lightpath.icon" --compile "$APP/Contents/Resources" \
-    --platform macosx --minimum-deployment-target 26.0 --app-icon Lightpath \
+    --platform macosx --minimum-deployment-target "$MACOSX_DEPLOYMENT_TARGET" --app-icon Lightpath \
     --output-partial-info-plist "$ROOT/build/icon-info.plist" >/dev/null
-[[ -s "$APP/Contents/Resources/Assets.car" ]] || { echo "应用图标编译失败：未生成 Assets.car。" >&2; exit 1; }
+[[ -s "$APP/Contents/Resources/Assets.car" && -s "$APP/Contents/Resources/Lightpath.icns" ]] || { echo "应用图标编译失败：需要 Assets.car 和 Lightpath.icns。" >&2; exit 1; }
 cat > "$APP/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -102,13 +106,13 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
     <key>CFBundleShortVersionString</key><string>0.1.9</string>
     <key>CFBundleVersion</key><string>10</string>
     <key>CFBundleLocalizations</key><array><string>en</string><string>zh-Hans</string><string>zh-Hant</string></array>
-    <key>LSMinimumSystemVersion</key><string>26.0</string>
     <key>LSArchitecturePriority</key><array><string>arm64</string></array>
     <key>LSUIElement</key><true/>
     <key>NSHighResolutionCapable</key><true/>
     <key>NSAppleEventsUsageDescription</key><string>LessFinder needs to read Finder folders and navigate to files. Shut down and restart commands need to control System Events.</string>
 </dict></plist>
 PLIST
+plutil -insert LSMinimumSystemVersion -string "$MACOSX_DEPLOYMENT_TARGET" "$APP/Contents/Info.plist"
 plutil -lint "$APP/Contents/Info.plist"
 if [[ "$IDENTITY_NAME" == "Developer ID Application:"* ]]; then
     codesign --force --sign "$IDENTITY_HASH" --options runtime --timestamp \

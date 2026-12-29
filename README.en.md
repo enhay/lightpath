@@ -114,7 +114,9 @@ In **Settings → AI Search**, configure **DeepSeek**, an **OpenAI-compatible se
 
 ## Building from Source
 
-Install Xcode and Rust stable, then add the `aarch64-apple-darwin` target:
+The current source targets macOS 15.0 or later on Apple silicon. The published **0.1.9** downloads still require macOS 26. Finder, Open/Save dialogs, and Accessibility permissions still need testing on older systems.
+
+Use Xcode 26 or later for Icon Composer support and Rust stable. Add the `aarch64-apple-darwin` target:
 
 ```sh
 rustup target add aarch64-apple-darwin
