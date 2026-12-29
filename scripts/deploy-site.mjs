@@ -38,6 +38,20 @@ const ASSETS = [
     'llms.txt',
     'llms-full.txt',
 ]
+// 0.1.9 predates in-app updates. A later full-manifest upload must retain both
+// signed feeds, including when only the website copy changed.
+for (const [page, feed] of [['index.html', 'appcast-zh.xml'], ['en.html', 'appcast.xml']]) {
+    const html = readFileSync(new URL('../site/' + page, import.meta.url), 'utf8')
+    const version = html.match(/"softwareVersion"\s*:\s*"(\d+\.\d+\.\d+)"/)?.[1]
+    const url = html.match(/"downloadUrl"\s*:\s*"(https:\/\/[^"]+)"/)?.[1]
+    if (!version || !url) throw new Error('请检查网页里的版本与下载地址 ' + page)
+    if (version === '0.1.9') continue
+    const xml = readFileSync(new URL('../site/' + feed, import.meta.url), 'utf8')
+    if (!xml.includes('<!-- sparkle-signatures:') || !xml.includes('<sparkle:bundleIdentifier>dev.zhaohua.lightpath</sparkle:bundleIdentifier>') ||
+        !xml.includes('<sparkle:shortVersionString>' + version + '</sparkle:shortVersionString>') ||
+        !xml.includes('<enclosure url="' + url + '"')) throw new Error('更新清单与官网不匹配 ' + feed)
+    ASSETS.push(feed)
+}
 const CONTENT_TYPES = {
     html: 'text/html;charset=utf-8',
     png: 'image/png',

@@ -58,6 +58,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }()
     private let permissionWindow = PermissionWindow()
     private let settingsWindow = SettingsWindow()
+    #if SPARKLE_UPDATES
+    private var updates: ApplicationUpdates?
+    #endif
     private lazy var welcomeWindow: WelcomeWindow = {
         let welcome = WelcomeWindow(onboarding: onboarding, configuration: configuration)
         welcome.onPracticeStateChange = { [weak self] active in
@@ -121,6 +124,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             self?.eventMonitor.isSuspended = active
         }
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        #if SPARKLE_UPDATES
+        updates = ApplicationUpdates(statusButton: statusItem?.button)
+        #endif
         refreshPermissions()
         let menu = NSMenu()
         menu.delegate = self
@@ -263,6 +269,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(.separator())
         add(L10n.permissions, action: #selector(showPermissions), to: menu)
         add(L10n.text("使用指南…"), action: #selector(showWelcome), to: menu)
+        #if SPARKLE_UPDATES
+        updates?.addItems(to: menu)
+        #endif
         let version = NSMenuItem(title: L10n.text("轻径 %1$@", String(describing: coreVersion())), action: nil, keyEquivalent: "")
         version.isEnabled = false
         menu.addItem(version)

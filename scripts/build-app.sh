@@ -113,14 +113,42 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 </dict></plist>
 PLIST
 plutil -insert LSMinimumSystemVersion -string "$MACOSX_DEPLOYMENT_TARGET" "$APP/Contents/Info.plist"
+SIGN_ARGS=(--force --sign "$IDENTITY_HASH")
+if [[ "$IDENTITY_NAME" == "Developer ID Application:"* ]]; then
+    SIGN_ARGS+=(--options runtime --timestamp)
+else
+    SIGN_ARGS+=(--timestamp=none)
+fi
+# Sparkle's XPC services are only needed for sandboxed apps. Sign the nested
+# installer and UI before the framework, then sign the host last.
+if [[ -f "$ROOT/app/Sources/LightpathAI/Orchestration/AISearchSession.swift" && -f "$ROOT/app/Sources/LightpathAI/Orchestration/OfficialPrompts.swift" ]]; then
+    FRAMEWORK="$APP/Contents/Frameworks/Sparkle.framework"
+    mkdir -p "$APP/Contents/Frameworks"
+    ditto "$BIN_DIR/Sparkle.framework" "$FRAMEWORK"
+    rm -rf "$FRAMEWORK/Versions/B/XPCServices" "$FRAMEWORK/XPCServices"
+    for component in "$FRAMEWORK/Versions/B/Autoupdate" "$FRAMEWORK/Versions/B/Updater.app" "$FRAMEWORK"; do
+        codesign "${SIGN_ARGS[@]}" "$component"
+    done
+fi
+if [[ -d "$APP/Contents/Frameworks/Sparkle.framework" && -f "$ROOT/app/Resources/SparklePublicKey.txt" ]]; then
+    PUBLIC_KEY="$(cat "$ROOT/app/Resources/SparklePublicKey.txt")"
+    [[ "$PUBLIC_KEY" =~ ^[A-Za-z0-9+/]{43}=$ ]] || { echo "无效的 Sparkle 公钥。" >&2; exit 1; }
+    PLIST="$APP/Contents/Info.plist"
+    plutil -insert SUFeedURL -string "https://qingjing.zhaoyoung.me/appcast.xml" "$PLIST"
+    plutil -insert LessFinderChineseFeedURL -string "https://qingjing.zhaoyoung.me/appcast-zh.xml" "$PLIST"
+    plutil -insert SUPublicEDKey -string "$PUBLIC_KEY" "$PLIST"
+    plutil -insert SUEnableAutomaticChecks -bool NO "$PLIST"
+    plutil -insert SUAllowsAutomaticUpdates -bool NO "$PLIST"
+    plutil -insert SUVerifyUpdateBeforeExtraction -bool YES "$PLIST"
+    plutil -insert SURequireSignedFeed -bool YES "$PLIST"
+    plutil -insert SURequireFeedBundleIdentifier -bool YES "$PLIST"
+fi
 plutil -lint "$APP/Contents/Info.plist"
 if [[ "$IDENTITY_NAME" == "Developer ID Application:"* ]]; then
-    codesign --force --sign "$IDENTITY_HASH" --options runtime --timestamp \
-        --entitlements "$ROOT/app/Resources/Lightpath.entitlements" "$APP"
-else
-    codesign --force --sign "$IDENTITY_HASH" --timestamp=none "$APP"
+    SIGN_ARGS+=(--entitlements "$ROOT/app/Resources/Lightpath.entitlements")
 fi
-codesign --verify --strict --verbose=2 "$APP"
+codesign "${SIGN_ARGS[@]}" "$APP"
+codesign --verify --deep --strict --verbose=2 "$APP"
 
 if [[ "$INSTALL" == true ]] && { pgrep -x LessFinder >/dev/null || pgrep -x Lightpath >/dev/null; }; then
     echo "请先从菜单栏退出轻径（LessFinder 或旧版 Lightpath），再运行安装。" >&2
