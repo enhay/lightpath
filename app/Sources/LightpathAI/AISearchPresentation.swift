@@ -23,7 +23,7 @@ struct AICandidateDetails: Equatable {
             return
         }
         grade = candidate.judgment?.level.title
-        var evidence = candidate.judgment?.matches.map { match in
+        var evidence: [String] = candidate.judgment?.matches.map { match in
             switch match {
             case .name: L10n.text("文件名：%1$@", candidate.row.item.title)
             case .directory: L10n.text("目录：%1$@", URL(fileURLWithPath: candidate.row.item.target).deletingLastPathComponent().path)
