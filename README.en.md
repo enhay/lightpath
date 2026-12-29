@@ -44,6 +44,17 @@ If you are looking for a **Listary-style workflow on macOS**—double-tap launch
 | `⌘V` | Empty Save dialog search box | Jump to the copied file's folder while keeping the new filename |
 | Double-click empty space / middle-click | Finder file list | Open the folder navigation menu |
 
+### Actions and snippets in the next version
+
+These features are available in the source tree. The current 0.1.9 download still requires macOS 26. Install the first release that includes in-app updates manually.
+
+- **Open With** — Select a file and press `→`, or right-click in File Search. To save an action for images, open Settings → File Actions, choose Files only, enter `jpg;png`, and enable Open selected items with this app. Every selected item must match.
+- **Shelf** — Press `⌘B` to collect items across searches. Click the shelf in the launcher or at the bottom of File Search to copy the files, copy their paths, or open them together. Press `⌘B` again to remove items. If you already use that shortcut, your binding takes priority. You can still add or remove items from the file actions menu. The shelf clears on quit and leaves original files in place.
+- **Custom programs** — Put `{action_paths}` in its own argument to pass one argument per selected item. For single selections, use `{action_path}`, `{action_dir}`, `{action_name}`, `{action_stem}` or `{action_ext}`. LessFinder passes an argument array to the program. Avoid interpolating paths into shell code such as `sh -c`.
+- **Snippets** — In Settings → Snippets, add the keyword `hi` and the text `Hi {input:Name}! Today is {date:yyyy-MM-dd}.` Type `;hi` in the launcher, press Return, fill in the name, then press Return to copy. Use `⌘↩` to copy and insert in the original text field. If the app cannot verify the same window and writable field, it only copies. Multiline text, `{time}` and `{clipboard}` are supported. Only using a snippet with that last token reads clipboard text for expansion. Snippets work inside the launcher and are stored locally in plain text. Keep passwords out.
+
+With content matching enabled, AI Search can recognize Chinese phrases split by spaces or line breaks. Review the matching local excerpt in the result details. AI Search remains in Beta.
+
 ### Narrowing Results with Query Syntax
 
 Exact consecutive matches rank first, while non-contiguous Chinese character sequences are still found in order. Wrap phrases in double quotes for strict consecutive matching. Repeated picks for the same query automatically move to the top.
@@ -80,7 +91,7 @@ When enabled, Enhanced Index scans your chosen folders and automatically skips:
 
 To index files inside any of those directories, add that directory explicitly in Enhanced Index settings. Custom excluded folder names and ignore rules continue to apply. Everyday file additions, edits, and deletions update results immediately while persisting incremental deltas in the background before compacting into the main index. Local text excerpts (when content matching is enabled) follow the same local storage lifecycle.
 
-**Rust filename index benchmark.** On an Apple M5 with 32 GB of memory and macOS 27.3, we indexed 166,253 entries in Xcode’s Contents folder and an empty test folder. Rebuilding and saving took a median 0.37 seconds across three runs. After warmup, five queries repeated 20 times each returned the first 50 rows in a median 2.1 ms (p95 3.5 ms). We measured 10 creates, 10 renames and 10 deletions. Results reflected changes in a median 0.30 seconds, including FSEvents delivery. We kept the OS cache and excluded Spotlight, AI and UI rendering. [Reproduce the benchmark](scripts/benchmark-index.swift)
+[Run the local benchmark](scripts/benchmark-index.swift) to measure Rust index size, rebuild time, query latency, and how quickly file changes appear in results.
 
 ## AI Search (Beta) & Privacy
 
@@ -113,6 +124,8 @@ In **Settings → AI Search**, configure **DeepSeek**, an **OpenAI-compatible se
 | AI client layer, tool definitions, reference data & UI | Included | Included (MIT) |
 | Official proprietary AI Search session orchestration & prompts | Bundled (Beta) | Not included (pluggable via `AIConversation`) |
 | Apple Developer ID signing & notarization | Signed & notarized | Local cert or your own Developer ID |
+
+The next official build uses Sparkle. Choose Check for Updates from the menu bar or enable automatic checks, which are off by default. Installation requires confirmation. Simplified Chinese uses the Alibaba Cloud mirror. Other languages use GitHub. Builds from public source stay outside the official update channel.
 
 ## Building from Source
 
