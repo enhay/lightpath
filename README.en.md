@@ -6,7 +6,7 @@
 
 If you are looking for a **Listary-style workflow on macOS**—double-tap launcher, instant folder jump inside Open/Save dialogs, type-to-search in the file manager, and quick folder menus—LessFinder brings those habits natively to Mac.
 
-[Website (EN)](https://qingjing.zhaoyoung.me/en) · [中文官网](https://qingjing.zhaoyoung.me/) · [Download for Mac (DMG)](https://github.com/enhay/lightpath/releases/download/v0.1.9/LessFinder-0.1.9-arm64.dmg) · [ZIP Download](https://github.com/enhay/lightpath/releases/download/v0.1.9/LessFinder-0.1.9-arm64.zip) · Mainland China mirror ([DMG](https://assets.yunyazu.com/public/lessfinder/v0.1.9/LessFinder-0.1.9-arm64.dmg) / [ZIP](https://assets.yunyazu.com/public/lessfinder/v0.1.9/LessFinder-0.1.9-arm64.zip) / [SHA-256](https://assets.yunyazu.com/public/lessfinder/v0.1.9/SHA256SUMS.txt)) · [All Releases](https://github.com/enhay/lightpath/releases) · [Report an Issue](https://github.com/enhay/lightpath/issues)
+[Website (EN)](https://qingjing.zhaoyoung.me/en) · [中文官网](https://qingjing.zhaoyoung.me/) · [Download for Mac (DMG)](https://github.com/enhay/lightpath/releases/download/v0.1.9/LessFinder-0.1.9-arm64.dmg) · [ZIP Download](https://github.com/enhay/lightpath/releases/download/v0.1.9/LessFinder-0.1.9-arm64.zip) · [SHA-256](https://github.com/enhay/lightpath/releases/download/v0.1.9/SHA256SUMS.txt) · Mainland China mirror ([DMG](https://assets.yunyazu.com/public/lessfinder/v0.1.9/LessFinder-0.1.9-arm64.dmg) / [ZIP](https://assets.yunyazu.com/public/lessfinder/v0.1.9/LessFinder-0.1.9-arm64.zip) / [SHA-256](https://assets.yunyazu.com/public/lessfinder/v0.1.9/SHA256SUMS.txt)) · [All Releases](https://github.com/enhay/lightpath/releases) · [Report an Issue](https://github.com/enhay/lightpath/issues)
 
 > Requires **macOS 26 or later** on **Apple silicon Macs (`arm64`)**. Ships in English, Simplified Chinese, and Traditional Chinese. Official downloads are signed with a Developer ID and notarized by Apple.
 
@@ -165,4 +165,4 @@ Sessions report turn progress and result updates through `run` and advertise the
 
 - **Is LessFinder a Listary alternative for Mac?** Yes, for users who rely on a Listary-style keyboard workflow on Windows—double-tap launcher, `⌘G` folder jump in Open/Save dialogs, type-to-search in Finder, and quick folder menus on empty-space double-click.
 - **How does it compare to macOS Spotlight?** LessFinder can leverage Spotlight for default file lookup while adding Open/Save dialog folder jumping, Finder integration, abbreviations and pinyin initials, a filterable/draggable File Search window, and optional BYOK AI Search.
-- **Are Intel Macs or older macOS versions supported?** Currently only Apple silicon Macs (`arm64`) running macOS 26 or later are supported.
+- **Are Intel Macs or older macOS versions supported?** The 0.1.9 download requires macOS 26 or later. The source for the next release targets macOS 15 or later. Both are for Apple silicon Macs (`arm64`).
