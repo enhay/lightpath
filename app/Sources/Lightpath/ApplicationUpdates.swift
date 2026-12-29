@@ -8,7 +8,10 @@ final class ApplicationUpdates: NSObject, @preconcurrency SPUStandardUserDriverD
     private weak var statusButton: NSStatusBarButton?
     private lazy var controller = SPUStandardUpdaterController(startingUpdater: false, updaterDelegate: self, userDriverDelegate: self)
     private var pendingVersion: String? {
-        didSet { statusButton?.title = pendingVersion == nil ? "" : " •" }
+        didSet {
+            statusButton?.title = pendingVersion == nil ? "" : " •"
+            statusButton?.imagePosition = pendingVersion == nil ? .imageOnly : .imageLeading
+        }
     }
 
     init?(statusButton: NSStatusBarButton?) {
