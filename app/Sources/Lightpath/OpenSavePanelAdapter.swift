@@ -187,8 +187,11 @@ final class OpenSavePanelAdapter: FileWindowAdapter, @unchecked Sendable {
         }
         try Task.checkCancellation()
         guard Self.activePanelMatches(self) else { throw ItemExecutionError(message: L10n.text("焦点已离开目标对话框，未发送路径")) }
-        if isFolder, let location = readLocation(),
-           location.folder == URL(fileURLWithPath: path).resolvingSymlinksInPath().path { return location }
+        let resolvedPath = URL(fileURLWithPath: path).resolvingSymlinksInPath().path
+        if isFolder, let location = readLocation(), location.folder == resolvedPath { return location }
+        // Go to Folder can omit a symlink from its suggestions. Use the same destination we verify below.
+        let chooseSuggestion = if #available(macOS 27.3, *) { bundleIdentifier == "com.google.Chrome" && !isSavePanel } else { false }
+        let fieldPath = chooseSuggestion ? resolvedPath : path
         try await expandSavePanelForNavigation()
         try Task.checkCancellation()
         guard Self.activePanelMatches(self) else { throw ItemExecutionError(message: L10n.text("焦点已离开目标对话框，未发送路径")) }
@@ -213,20 +216,21 @@ final class OpenSavePanelAdapter: FileWindowAdapter, @unchecked Sendable {
             throw ItemExecutionError(message: L10n.text("焦点已变化，未写入路径"))
         }
         try Task.checkCancellation()
-        guard AXUIElementSetAttributeValue(field, kAXValueAttribute as CFString, path as CFString) == .success else {
+        guard AXUIElementSetAttributeValue(field, kAXValueAttribute as CFString, fieldPath as CFString) == .success else {
             throw ItemExecutionError(message: L10n.text("无法写入目标路径"))
         }
         try Task.checkCancellation()
-        guard Self.frontPID() == pid,
-              let focused = PlatformProbeSupport.element(AXUIElementCreateSystemWide(), kAXFocusedUIElementAttribute),
-              CFEqual(field, focused), Self.string(field, kAXValueAttribute) == path,
-              Self.hasGoToAncestor(field) else {
+        guard let sheet = Self.goToSheet(containing: field), Self.hasAncestor(sheet, element),
+              isCurrentPath(field, path: fieldPath) else {
             throw ItemExecutionError(message: L10n.text("焦点或路径已变化，未确认跳转"))
         }
         try Task.checkCancellation()
-        guard PlatformProbeSupport.postKey(36, pid: pid) else { throw ItemExecutionError(message: L10n.text("前台应用已变化，未确认跳转")) }
-        // Confirm only Go to Folder. Never send a second Return to Open/Save.
-        let resolvedPath = URL(fileURLWithPath: path).resolvingSymlinksInPath().path
+        // Confirm only Go to Folder. The user confirms Open/Save.
+        if chooseSuggestion {
+            try await chooseGoToSuggestion(fieldPath, field: field, sheet: sheet)
+        } else if !PlatformProbeSupport.postKey(36, pid: pid) {
+            throw ItemExecutionError(message: L10n.text("前台应用已变化，未确认跳转"))
+        }
         var selectionWritten = false
         for attempt in 0...40 {
             guard try await panelAvailableDuringTransition(attempt: attempt) else { continue }
@@ -242,6 +246,70 @@ final class OpenSavePanelAdapter: FileWindowAdapter, @unchecked Sendable {
             }
         }
         throw ItemExecutionError(message: L10n.text("已发送跳转，但未能读回目标目录或文件选择，请检查对话框"))
+    }
+
+    private func isCurrentPath(_ field: AXUIElement, path: String) -> Bool {
+        guard Self.frontPID() == pid,
+              let focused = PlatformProbeSupport.element(AXUIElementCreateSystemWide(), kAXFocusedUIElementAttribute) else { return false }
+        return CFEqual(field, focused) && Self.string(field, kAXValueAttribute) == path
+    }
+
+    // On macOS 27.3, Return while Chrome's Go to Folder sheet closes can crash the panel service
+    // in NSTextInputContext. Chrome then reports a cancelled file picker. The suggestion row has
+    // no AXPress action. Double-click only the exact, selected suggestion inside this sheet.
+    private func chooseGoToSuggestion(_ path: String, field: AXUIElement, sheet: AXUIElement) async throws {
+        let changed = ItemExecutionError(message: L10n.text("焦点或路径已变化，未确认跳转"))
+        for attempt in 0...40 {
+            guard try await panelAvailableDuringTransition(attempt: attempt) else { continue }
+            guard isCurrentPath(field, path: path), Self.hasAncestor(field, sheet), Self.hasAncestor(sheet, element) else { throw changed }
+            guard let table = Self.nodes(sheet, limit: 12, descendIntoFiles: false).first(where: { Self.string($0, kAXRoleAttribute) == kAXTableRole }),
+                  let rows = Self.value(table, kAXSelectedRowsAttribute) as? [AXUIElement], rows.count == 1,
+                  let row = rows.first, let frame = Self.frame(row), let bounds = Self.frame(sheet),
+                  let suggestion = Self.nodes(row, limit: 6, descendIntoFiles: true).first(where: { Self.string($0, kAXRoleAttribute) == kAXListRole }),
+                  let point = Self.goToSuggestionPoint(path: path, identifier: Self.string(suggestion, kAXIdentifierAttribute),
+                                                       row: frame, sheet: bounds) else { continue }
+            try await doubleClickSuggestion(at: point) {
+                var hit: AXUIElement?
+                return Self.hasAncestor(row, sheet) && Self.hasAncestor(suggestion, row)
+                    && Self.string(suggestion, kAXIdentifierAttribute) == path
+                    && Self.value(row, kAXSelectedAttribute) as? Bool == true
+                    && self.isCurrentPath(field, path: path)
+                    && AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(), Float(point.x), Float(point.y), &hit) == .success
+                    && hit.map { Self.hasAncestor($0, row) } == true
+            }
+            return
+        }
+        throw ItemExecutionError(message: L10n.text("未找到匹配路径，请在“前往文件夹”中手动选择"))
+    }
+
+    // Suggestions update asynchronously. A highlighted row can still be for the previous path.
+    static func goToSuggestionPoint(path: String, identifier: String, row: CGRect, sheet: CGRect) -> CGPoint? {
+        guard identifier == path, !row.isEmpty else { return nil }
+        let point = CGPoint(x: row.midX.rounded(), y: row.midY.rounded())
+        return row.contains(point) && sheet.contains(point) ? point : nil
+    }
+
+    private func doubleClickSuggestion(at point: CGPoint, stillSelected: () -> Bool) async throws {
+        let changed = ItemExecutionError(message: L10n.text("焦点或路径已变化，未确认跳转"))
+        guard let cursor = CGEvent(source: nil)?.location else { throw changed }
+        // Session events reach the remote panel. Don't move the pointer back if the user has moved it.
+        defer {
+            if CGEvent(source: nil)?.location == point { CGWarpMouseCursorPosition(cursor) }
+        }
+        for count in 1...2 {
+            try Task.checkCancellation()
+            guard let down = CGEvent(mouseEventSource: nil, mouseType: .leftMouseDown, mouseCursorPosition: point, mouseButton: .left),
+                  let up = CGEvent(mouseEventSource: nil, mouseType: .leftMouseUp, mouseCursorPosition: point, mouseButton: .left),
+                  stillSelected(), Self.frontPID() == pid, !CGEventSource.buttonState(.combinedSessionState, button: .left),
+                  count == 1 || CGEvent(source: nil)?.location == point else { throw changed }
+            try Task.checkCancellation()
+            for event in [down, up] {
+                event.flags = []
+                event.setIntegerValueField(.mouseEventClickState, value: Int64(count))
+                event.post(tap: .cgSessionEventTap)
+            }
+            if count == 1 { try await Task.sleep(for: .milliseconds(35)) }
+        }
     }
 
     private func selectSaveFile(_ path: String) throws -> Bool {
@@ -362,13 +430,16 @@ final class OpenSavePanelAdapter: FileWindowAdapter, @unchecked Sendable {
         return false
     }
     static func hasGoToAncestor(_ child: AXUIElement) -> Bool {
+        goToSheet(containing: child) != nil
+    }
+    private static func goToSheet(containing child: AXUIElement) -> AXUIElement? {
         var node: AXUIElement? = child
         for _ in 0..<8 {
-            guard let current = node else { return false }
-            if string(current, kAXIdentifierAttribute) == "GoToWindow" { return true }
+            guard let current = node else { return nil }
+            if string(current, kAXIdentifierAttribute) == "GoToWindow" { return current }
             node = PlatformProbeSupport.element(current, kAXParentAttribute)
         }
-        return false
+        return nil
     }
     static func columnLists(_ browser: AXUIElement) -> [AXUIElement] {
         var pending = [browser]

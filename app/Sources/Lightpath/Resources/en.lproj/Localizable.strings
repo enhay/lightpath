@@ -233,6 +233,7 @@
 "未安装 Visual Studio Code" = "Visual Studio Code is not installed";
 "未实现的命令：%1$@" = "Command not implemented: %1$@";
 "未找到“前往文件夹”输入框，未写入路径" = "Could not find the Go to Folder field. The path was not entered.";
+"未找到匹配路径，请在“前往文件夹”中手动选择" = "No matching path found. Select the item manually in Go to Folder.";
 "未授权" = "Not Granted";
 "未知优先级：%1$@" = "Unknown priority: %1$@";
 "未知内置动作：%1$@" = "Unknown built-in action: %1$@";
