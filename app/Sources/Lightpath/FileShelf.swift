@@ -12,7 +12,7 @@ final class FileShelf: ObservableObject {
         let identity: NSObject
 
         init(_ original: SearchItem) throws {
-            let url = URL(fileURLWithPath: original.target, isDirectory: original.isActionFolder).standardizedFileURL
+            let url = Self.url(for: original)
             guard original.isPathItem, let identity = Self.fileIdentity(at: url) else {
                 throw ItemExecutionError(message: L10n.text("无法暂存此项目：%1$@", original.target))
             }
@@ -20,6 +20,10 @@ final class FileShelf: ObservableObject {
             if original.kind == .application { item.kind = .application }
             self.item = item
             self.identity = identity
+        }
+
+        static func url(for item: SearchItem) -> URL {
+            URL(fileURLWithPath: item.target, isDirectory: item.isActionFolder).standardizedFileURL
         }
 
         private static func fileIdentity(at url: URL) -> NSObject? {
@@ -41,8 +45,9 @@ final class FileShelf: ObservableObject {
     var items: [SearchItem] { entries.map(\.item) }
 
     func toggleAction(for items: [SearchItem]) -> CommandDefinition {
+        guard !entries.isEmpty else { return .addToShelf }
         let paths = Set(entries.map(\.id))
-        return items.allSatisfy { paths.contains($0.target) } ? .removeFromShelf : .addToShelf
+        return items.allSatisfy { paths.contains(Entry.url(for: $0).path) } ? .removeFromShelf : .addToShelf
     }
 
     func add(_ items: [SearchItem]) throws {
@@ -52,7 +57,7 @@ final class FileShelf: ObservableObject {
     }
 
     func remove(_ items: [SearchItem]) {
-        let paths = Set(items.map(\.target))
+        let paths = Set(items.map { Entry.url(for: $0).path })
         entries.removeAll { paths.contains($0.id) }
     }
 

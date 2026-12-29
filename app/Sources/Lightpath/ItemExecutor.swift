@@ -124,9 +124,22 @@ final class ItemExecutor {
         }
     }
 
+    // Existing bindings keep their meaning, even when stored as "cmd+b" instead of "⌘B".
+    var canUseShelfShortcut: Bool {
+        let config = configuration.value
+        guard let binding = CommandDefinition.addToShelf.hotkey.flatMap(ShortcutBinding.parse),
+              ShortcutBinding.parse(config.hotkeys.launcher) != binding,
+              ShortcutBinding.parse(config.hotkeys.menu) != binding else { return false }
+        return !(config.commands + config.actions).contains {
+            $0.enabled && $0.hotkey.flatMap(ShortcutBinding.parse) == binding
+        }
+    }
+
     func availableActions(for items: [SearchItem], contextProvider: WindowContextProvider?) -> [CommandDefinition] {
         guard !items.isEmpty, items.allSatisfy(\.isPathItem) else { return [] }
-        let all = configuration.value.actions + [.chooseApplication, shelf.toggleAction(for: items)]
+        var toggle = shelf.toggleAction(for: items)
+        if !canUseShelfShortcut { toggle.hotkey = nil }
+        let all = configuration.value.actions + [.chooseApplication, toggle]
         return all.filter { $0.accepts(items) && (contextProvider != nil || !$0.needsWindow) }
     }
 
@@ -146,8 +159,8 @@ final class ItemExecutor {
             throw ItemExecutionError(message: L10n.text("此动作不适用于当前选择"))
         }
         if let shelfRevision { try shelf.validate(revision: shelfRevision) }
-        if action == .removeFromShelf { shelf.remove(items); return }
-        if action == .addToShelf { try shelf.add(items); return }
+        if action.id == CommandDefinition.removeFromShelf.id { shelf.remove(items); return }
+        if action.id == CommandDefinition.addToShelf.id { try shelf.add(items); return }
         let urls = try items.map { try existingItemURL($0, checkingType: true) }
         if let application {
             try await open(urls, with: application, activates: true)

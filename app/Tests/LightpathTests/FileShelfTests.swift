@@ -4,6 +4,42 @@ import XCTest
 
 final class FileShelfTests: XCTestCase {
     @MainActor
+    func testExistingHotkeyWinsAndShelfStillWorksFromMenuForEquivalentPaths() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let store = ConfigurationStore(directory: directory)
+        store.start()
+        defer { store.stop(); try? FileManager.default.removeItem(at: directory) }
+        let executor = ItemExecutor(configuration: store, onOpenSettings: { _ in }, onRebuildIndex: {})
+        let file = directory.appendingPathComponent("notes.txt")
+        try Data().write(to: file)
+        let items = [SearchItem.pathItem(directory.path + "/./notes.txt", isFolder: false)]
+        func shelfAction() throws -> CommandDefinition {
+            try XCTUnwrap(executor.availableActions(for: items, contextProvider: nil).first(where: \.editsShelf))
+        }
+        XCTAssertEqual(try shelfAction().hotkey, "⌘B")
+        let command: [String: Any] = ["id": "myCommand", "keyword": "mine", "title": "Mine",
+                                      "programPath": "/bin/echo", "hotkey": "cmd+b"]
+        let commands = ["commands"]
+        try store.saveSetting(at: commands, value: [command], expected: store.settingsObject(at: commands))
+        let add = try shelfAction()
+        XCTAssertNil(add.hotkey)
+        try await executor.executeAction(add, for: items, contextProvider: nil, engine: nil, query: "")
+        XCTAssertEqual(executor.shelf.items.map(\.target), [file.standardizedFileURL.path])
+        let remove = try shelfAction()
+        XCTAssertEqual(remove.id, CommandDefinition.removeFromShelf.id)
+        XCTAssertNil(remove.hotkey)
+        try await executor.executeAction(remove, for: items, contextProvider: nil, engine: nil, query: "")
+        XCTAssertTrue(executor.shelf.items.isEmpty)
+        var disabled = command
+        disabled["enabled"] = false
+        try store.saveSetting(at: commands, value: [disabled], expected: store.settingsObject(at: commands))
+        XCTAssertEqual(try shelfAction().hotkey, "⌘B")
+        let actions = ["actions"]
+        try store.saveSetting(at: actions, value: [command], expected: store.settingsObject(at: actions))
+        XCTAssertNil(try shelfAction().hotkey)
+    }
+
+    @MainActor
     func testItemsSurviveNewSearchAndWindowAndKeepCollectionOrderWithoutQueryData() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let store = ConfigurationStore(directory: directory)

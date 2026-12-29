@@ -755,7 +755,8 @@ final class LauncherModel: ObservableObject {
                     self.isExecuting = false
                     if self.actionReturnState != nil { self.escape() }
                     if !self.isFeatureMode {
-                        self.statusMessage = action == .addToShelf ? L10n.text("已加入暂存区，可继续搜索。") : L10n.text("已从暂存区移除。")
+                        self.statusMessage = action.id == CommandDefinition.addToShelf.id
+                            ? L10n.text("已加入暂存区，可继续搜索。") : L10n.text("已从暂存区移除。")
                     }
                     self.focusInput?()
                     return

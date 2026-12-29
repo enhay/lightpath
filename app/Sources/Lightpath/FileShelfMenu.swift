@@ -20,13 +20,14 @@ struct FileShelfMenu: View {
             let revision = shelf.revision
             let count = String(shelf.entries.count)
             let label = L10n.text("暂存区 %1$@", count)
+            let hasShortcut = executor.canUseShelfShortcut
             Menu {
                 if let fileResults, let action = fileResults.availableActions().first(where: \.editsShelf) {
                     Button(action.displayTitle) { fileResults.executeAction(action) }
                     Divider()
                 }
                 if shelf.entries.isEmpty {
-                    Text(L10n.text("选中文件后按 ⌘B 加入暂存区"))
+                    Text(hasShortcut ? L10n.text("选中文件后按 ⌘B 加入暂存区") : L10n.text("从文件动作菜单选择「加入暂存区」"))
                 } else {
                     Section(L10n.text("对暂存的 %1$@ 项执行", count)) {
                         ForEach(executor.availableActions(for: shelf.items, contextProvider: nil).filter { !$0.editsShelf }, id: \.id) { action in
@@ -55,7 +56,7 @@ struct FileShelfMenu: View {
             .menuStyle(.borderlessButton)
             .fixedSize()
             .accessibilityLabel(label)
-            .help(L10n.text("暂存不同搜索中的文件，再一起处理。按 ⌘B 加入或移除。"))
+            .help(hasShortcut ? L10n.text("暂存不同搜索中的文件，再一起处理。按 ⌘B 加入或移除。") : L10n.text("仅保留到退出，不移动原文件"))
         }
     }
 
