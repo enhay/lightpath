@@ -69,10 +69,11 @@ for (const bucket of session.buckets) {
     if (upload?.jwt) completion = upload.jwt
 }
 if (!completion) throw new Error('静态文件上传未完成')
+const customHeaders = readFileSync(new URL('../site/_headers', import.meta.url), 'utf8')
 const body = new FormData()
 body.set('metadata', JSON.stringify({
     compatibility_date: resources.script_runtime.compatibility_date,
-    assets: { jwt: completion }
+    assets: { jwt: completion, config: { _headers: customHeaders } }
 }))
 await request(worker, { method: 'PUT', body })
 console.log('当前部署', (await request(worker + '/deployments')).deployments[0].versions)
