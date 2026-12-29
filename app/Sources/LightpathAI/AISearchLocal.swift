@@ -254,7 +254,12 @@ enum AISearchCriteria {
         let prefix = "/System/Volumes/Data"
         let path = expanded.hasPrefix(prefix + "/") ? String(expanded.dropFirst(prefix.count)) : expanded
         let result = URL(fileURLWithPath: path).standardizedFileURL.path.precomposedStringWithCanonicalMapping
-        return result == "/tmp" || result.hasPrefix("/tmp/") ? "/private" + result : result
+        // Foundation can shorten /private/var back to /var. Both system aliases
+        // must be expanded before the no-symlink checks used by local extraction.
+        if result == "/tmp" || result.hasPrefix("/tmp/") || result == "/var" || result.hasPrefix("/var/") {
+            return "/private" + result
+        }
+        return result
     }
     static func contained(_ path: String, in root: String) -> Bool { path == root || path.hasPrefix(root == "/" ? "/" : root + "/") }
 
