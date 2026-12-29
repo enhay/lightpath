@@ -6,9 +6,9 @@
 
 If you are looking for a **Listary-style workflow on macOS**—double-tap launcher, instant folder jump inside Open/Save dialogs, type-to-search in the file manager, and quick folder menus—LessFinder brings those habits natively to Mac.
 
-[Website (EN)](https://qingjing.zhaoyoung.me/en) · [中文官网](https://qingjing.zhaoyoung.me/) · [Download for Mac (DMG)](https://github.com/enhay/lightpath/releases/download/v0.1.9/LessFinder-0.1.9-arm64.dmg) · [ZIP Download](https://github.com/enhay/lightpath/releases/download/v0.1.9/LessFinder-0.1.9-arm64.zip) · [SHA-256](https://github.com/enhay/lightpath/releases/download/v0.1.9/SHA256SUMS.txt) · Mainland China mirror ([DMG](https://assets.yunyazu.com/public/lessfinder/v0.1.9/LessFinder-0.1.9-arm64.dmg) / [ZIP](https://assets.yunyazu.com/public/lessfinder/v0.1.9/LessFinder-0.1.9-arm64.zip) / [SHA-256](https://assets.yunyazu.com/public/lessfinder/v0.1.9/SHA256SUMS.txt)) · [All Releases](https://github.com/enhay/lightpath/releases) · [Report an Issue](https://github.com/enhay/lightpath/issues)
+[Website (EN)](https://qingjing.zhaoyoung.me/en) · [中文官网](https://qingjing.zhaoyoung.me/) · [Download for Mac (DMG)](https://github.com/enhay/lightpath/releases/download/v0.1.10/LessFinder-0.1.10-arm64.dmg) · [ZIP Download](https://github.com/enhay/lightpath/releases/download/v0.1.10/LessFinder-0.1.10-arm64.zip) · [SHA-256](https://github.com/enhay/lightpath/releases/download/v0.1.10/SHA256SUMS.txt) · Mainland China mirror ([DMG](https://assets.yunyazu.com/public/lessfinder/v0.1.10/LessFinder-0.1.10-arm64.dmg) / [ZIP](https://assets.yunyazu.com/public/lessfinder/v0.1.10/LessFinder-0.1.10-arm64.zip) / [SHA-256](https://assets.yunyazu.com/public/lessfinder/v0.1.10/SHA256SUMS.txt)) · [All Releases](https://github.com/enhay/lightpath/releases) · [Report an Issue](https://github.com/enhay/lightpath/issues)
 
-> Requires **macOS 26 or later** on **Apple silicon Macs (`arm64`)**. Ships in English, Simplified Chinese, and Traditional Chinese. Official downloads are signed with a Developer ID and notarized by Apple.
+> Requires **macOS 15 or later** on **Apple silicon Macs (`arm64`)**. Ships in English, Simplified Chinese, and Traditional Chinese. Official downloads are signed with a Developer ID and notarized by Apple.
 
 ---
 
@@ -44,9 +44,9 @@ If you are looking for a **Listary-style workflow on macOS**—double-tap launch
 | `⌘V` | Empty Save dialog search box | Jump to the copied file's folder while keeping the new filename |
 | Double-click empty space / middle-click | Finder file list | Open the folder navigation menu |
 
-### Actions and snippets in the next version
+### File actions and snippets
 
-These features are available in the source tree. The current 0.1.9 download still requires macOS 26. Install the first release that includes in-app updates manually.
+If you use 0.1.9 or earlier, quit LessFinder and install 0.1.10 manually. For future releases, choose Check for Updates in the menu bar.
 
 - **Open With** — Select a file and press `→`, or right-click in File Search. To save an action for images, open Settings → File Actions, choose Files only, enter `jpg;png`, and enable Open selected items with this app. Every selected item must match.
 - **Shelf** — Press `⌘B` to collect items across searches. Click the shelf in the launcher or at the bottom of File Search to copy the files, copy their paths, or open them together. Press `⌘B` again to remove items. If you already use that shortcut, your binding takes priority. You can still add or remove items from the file actions menu. The shelf clears on quit and leaves original files in place.
@@ -125,11 +125,11 @@ In **Settings → AI Search**, configure **DeepSeek**, an **OpenAI-compatible se
 | Official proprietary AI Search session orchestration & prompts | Bundled (Beta) | Not included (pluggable via `AIConversation`) |
 | Apple Developer ID signing & notarization | Signed & notarized | Local cert or your own Developer ID |
 
-The next official build uses Sparkle. Choose Check for Updates from the menu bar or enable automatic checks, which are off by default. Installation requires confirmation. Simplified Chinese uses the Alibaba Cloud mirror. Other languages use GitHub. Builds from public source stay outside the official update channel.
+Official downloads use Sparkle. Choose Check for Updates from the menu bar or enable automatic checks, which are off by default. Installation requires confirmation. Simplified Chinese uses the Alibaba Cloud mirror. Other languages use GitHub. Builds from public source stay outside the official update channel.
 
 ## Building from Source
 
-The current source targets macOS 15.0 or later on Apple silicon. The published **0.1.9** downloads still require macOS 26. Finder, Open/Save dialogs, and Accessibility permissions still need testing on older systems.
+The source and official download target macOS 15.0 or later on Apple silicon. Finder, Open/Save dialogs, and Accessibility permissions still need hands-on testing on macOS 15.
 
 Use Xcode 26 or later for Icon Composer support and Rust stable. Add the `aarch64-apple-darwin` target:
 
@@ -165,4 +165,4 @@ Sessions report turn progress and result updates through `run` and advertise the
 
 - **Is LessFinder a Listary alternative for Mac?** Yes, for users who rely on a Listary-style keyboard workflow on Windows—double-tap launcher, `⌘G` folder jump in Open/Save dialogs, type-to-search in Finder, and quick folder menus on empty-space double-click.
 - **How does it compare to macOS Spotlight?** LessFinder can leverage Spotlight for default file lookup while adding Open/Save dialog folder jumping, Finder integration, abbreviations and pinyin initials, a filterable/draggable File Search window, and optional BYOK AI Search.
-- **Are Intel Macs or older macOS versions supported?** The 0.1.9 download requires macOS 26 or later. The source for the next release targets macOS 15 or later. Both are for Apple silicon Macs (`arm64`).
+- **Are Intel Macs or older macOS versions supported?** Starting with 0.1.10, LessFinder requires macOS 15 or later on Apple silicon (`arm64`). Intel Macs are not supported.

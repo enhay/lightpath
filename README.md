@@ -6,9 +6,9 @@
 
 如果你习惯 Windows 上 Listary 的高频键盘工作流（双击热键呼出、对话框一键跳目录、文件列表直接打字与空白处双击菜单），轻径在 macOS 上提供了原生体验的对应方案。
 
-[官网（中文）](https://qingjing.zhaoyoung.me/) · [Website (EN)](https://qingjing.zhaoyoung.me/en) · [国内下载 DMG](https://assets.yunyazu.com/public/lessfinder/v0.1.9/LessFinder-0.1.9-arm64.dmg) · [ZIP](https://assets.yunyazu.com/public/lessfinder/v0.1.9/LessFinder-0.1.9-arm64.zip) · [SHA-256](https://assets.yunyazu.com/public/lessfinder/v0.1.9/SHA256SUMS.txt) · GitHub 备用下载（[DMG](https://github.com/enhay/lightpath/releases/download/v0.1.9/LessFinder-0.1.9-arm64.dmg) / [ZIP](https://github.com/enhay/lightpath/releases/download/v0.1.9/LessFinder-0.1.9-arm64.zip) / [SHA-256](https://github.com/enhay/lightpath/releases/download/v0.1.9/SHA256SUMS.txt)） · [所有版本](https://github.com/enhay/lightpath/releases) · [反馈问题](https://github.com/enhay/lightpath/issues)
+[官网（中文）](https://qingjing.zhaoyoung.me/) · [Website (EN)](https://qingjing.zhaoyoung.me/en) · [国内下载 DMG](https://assets.yunyazu.com/public/lessfinder/v0.1.10/LessFinder-0.1.10-arm64.dmg) · [ZIP](https://assets.yunyazu.com/public/lessfinder/v0.1.10/LessFinder-0.1.10-arm64.zip) · [SHA-256](https://assets.yunyazu.com/public/lessfinder/v0.1.10/SHA256SUMS.txt) · GitHub 备用下载（[DMG](https://github.com/enhay/lightpath/releases/download/v0.1.10/LessFinder-0.1.10-arm64.dmg) / [ZIP](https://github.com/enhay/lightpath/releases/download/v0.1.10/LessFinder-0.1.10-arm64.zip) / [SHA-256](https://github.com/enhay/lightpath/releases/download/v0.1.10/SHA256SUMS.txt)） · [所有版本](https://github.com/enhay/lightpath/releases) · [反馈问题](https://github.com/enhay/lightpath/issues)
 
-> 适用于 **macOS 26 及以上**的 **Apple 芯片 Mac（arm64）**，支持简体中文、繁体中文和英文。官方下载版已通过 Developer ID 签名与 Apple 公证。
+> 适用于 **macOS 15 及以上**的 **Apple 芯片 Mac（arm64）**，支持简体中文、繁体中文和英文。官方下载版已通过 Developer ID 签名与 Apple 公证。
 
 ---
 
@@ -44,9 +44,9 @@
 | `⌘V` | 保存对话框空搜索框 | 跳转到剪贴板文件所在文件夹并保留新文件名 |
 | 双击空白处 / 鼠标中键 | Finder 文件列表 | 打开目录导航菜单 |
 
-### 下一版源码中的文件动作与片段
+### 文件动作与文本片段
 
-以下功能已在源码中加入。当前下载的 0.1.9 仍需 macOS 26，升级到首个带应用内更新的版本需手动下载安装。
+从 0.1.9 或更早版本升级时，请先退出旧版，手动安装 0.1.10。之后可从菜单栏选择「检查更新…」。
 
 - **打开方式**　选中文件按 `→`，或在文件搜索窗口右键选择「打开方式…」。常用组合可以保存在「设置 → 文件动作」中。例如选「仅文件」，填 `jpg;png`，打开「用指定应用打开所选项目」并选择一个应用。多选时每一项都要符合条件。
 - **批量处理**　按 `⌘B` 暂存选中的项目，换个关键词再收集一批。点启动器右侧或文件搜索窗口底部的暂存区，可复制全部文件、复制路径或交给同一个应用。再次按 `⌘B` 可移除。若快捷键已占用，原绑定优先，仍可从文件动作菜单加入或移除。退出后清空，原文件不动。
@@ -125,11 +125,11 @@
 | 官方私有 AI 搜索会话编排与提示词 | 内置（Beta） | 不包含（可按下方接口自行接入） |
 | Apple Developer ID 签名与公证 | 已签名公证 | 使用本地证书或自有 Developer ID |
 
-下一版官方构建通过 Sparkle 检查和安装更新。菜单栏可手动「检查更新…」，也可开启默认关闭的「自动检查更新」。安装需确认，简体中文使用阿里云下载，其他语言使用 GitHub。公开源码自行构建的应用不会接入官方更新。
+官方下载版通过 Sparkle 检查和安装更新。菜单栏可手动「检查更新…」，也可开启默认关闭的「自动检查更新」。安装需确认，简体中文使用阿里云下载，其他语言使用 GitHub。公开源码自行构建的应用不会接入官方更新。
 
 ## 从源码构建
 
-当前源码的部署目标是 Apple 芯片、macOS 15.0 及以上。已发布的 **0.1.9** 安装包仍需 macOS 26。旧系统上的 Finder、打开与保存对话框和辅助功能授权还需实机验证。
+源码与官方下载版均面向 Apple 芯片 Mac，最低系统版本为 macOS 15.0。macOS 15 上的 Finder、打开与保存对话框和辅助功能授权还需实机验证。
 
 构建需要支持 Icon Composer 的 Xcode 26 或更高版本和 Rust stable。添加 `aarch64-apple-darwin` 目标：
 
@@ -165,4 +165,4 @@ rustup target add aarch64-apple-darwin
 
 - **适合从 Windows Listary 转到 Mac 的用户吗？** 适合。双击热键呼出启动器、打开/保存对话框按 `⌘G` 直达当前文件夹、Finder 直接打字定位以及空白处双击目录菜单等核心习惯均已原生适配 macOS。
 - **和 macOS 自带的 Spotlight 有什么区别？** 轻径可复用 Spotlight 查找文件，并在其之外补齐了打开/保存对话框目录跳转、Finder 内直接打字与目录菜单、拼音首字母和跳字缩写、可多选筛选并实时预览拖拽的文件搜索窗口，以及可选 BYOK AI 搜索。
-- **支持 Intel Mac 或旧版 macOS 吗？** 官网 0.1.9 安装包要求 macOS 26 及以上。下一版源码的最低部署目标为 macOS 15，两者均面向 Apple 芯片 Mac（`arm64`）。
+- **支持 Intel Mac 或旧版 macOS 吗？** 0.1.10 起支持 macOS 15 及以上的 Apple 芯片 Mac（`arm64`）。暂不支持 Intel Mac。
