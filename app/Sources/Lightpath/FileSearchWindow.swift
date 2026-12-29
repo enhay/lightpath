@@ -291,6 +291,7 @@ private struct FileSearchStatus: View {
             Text((model.isFeatureMode ? nil : model.errorMessage) ?? L10n.text("%1$@ 个项目", String(describing: model.total))).font(.system(size: 12)).lineLimit(1).help(model.errorMessage ?? "")
             Spacer(minLength: 0)
             if model.isSearching && !model.isFeatureMode { ProgressView().controlSize(.small) }
+            FileShelfMenu(executor: model.executor, fileResults: model, onFinish: model.shelfActionFinished)
             Menu {
                 Button(L10n.text("相关性")) { model.setSort(.relevance, ascending: true) }
                 Button(L10n.text("名称：升序")) { model.setSort(.name, ascending: true) }

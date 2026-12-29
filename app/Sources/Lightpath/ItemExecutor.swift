@@ -50,6 +50,7 @@ struct ItemExecutionError: Error, LocalizedError, Sendable {
 
 @MainActor
 final class ItemExecutor {
+    let shelf = FileShelf()
     private let configuration: ConfigurationStore
     private let onOpenSettings: (SettingsPage?) -> Void
     private let onRebuildIndex: () throws -> Void
@@ -124,18 +125,29 @@ final class ItemExecutor {
     }
 
     func availableActions(for items: [SearchItem], contextProvider: WindowContextProvider?) -> [CommandDefinition] {
-        let all = configuration.value.actions + [.chooseApplication]
+        guard !items.isEmpty, items.allSatisfy(\.isPathItem) else { return [] }
+        let all = configuration.value.actions + [.chooseApplication, shelf.toggleAction(for: items)]
         return all.filter { $0.accepts(items) && (contextProvider != nil || !$0.needsWindow) }
     }
 
+    func executeShelfAction(_ action: CommandDefinition, revision: UUID) async throws {
+        guard !action.editsShelf, revision == shelf.revision else {
+            throw ItemExecutionError(message: L10n.text("暂存区已变化，请重新选择动作。"))
+        }
+        try await executeAction(action, for: shelf.items, contextProvider: nil, engine: nil, query: "", shelfRevision: revision)
+    }
+
     func executeAction(_ action: CommandDefinition, for items: [SearchItem], contextProvider: WindowContextProvider?,
-                       engine: SearchEngine?, query: String) async throws {
+                       engine: SearchEngine?, query: String, shelfRevision: UUID? = nil) async throws {
         let context = action.needsWindow ? await contextProvider?() : nil
         let application = action.builtin == "chooseApplication" ? try chooseApplication() : nil
         // A context lookup or a modal chooser can suspend while the configuration changes.
         guard let first = items.first, availableActions(for: items, contextProvider: contextProvider).contains(action) else {
             throw ItemExecutionError(message: L10n.text("此动作不适用于当前选择"))
         }
+        if let shelfRevision { try shelf.validate(revision: shelfRevision) }
+        if action == .removeFromShelf { shelf.remove(items); return }
+        if action == .addToShelf { try shelf.add(items); return }
         let urls = try items.map { try existingItemURL($0, checkingType: true) }
         if let application {
             try await open(urls, with: application, activates: true)

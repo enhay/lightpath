@@ -53,6 +53,6 @@ final class SearchBoundaryTests: XCTestCase {
         let item = SearchItem(kind: .file, id: store.url.path, title: "config.json", subtitle: "", target: store.url.path,
                               keyword: nil, parameters: nil, highlightPositions: [], hotkey: nil,
                               historyKey: HistoryKey(kind: .file, id: store.url.path))
-        XCTAssertEqual(files.availableActions(for: [item]).map(\.id), ["target", "system.chooseApplication"])
+        XCTAssertEqual(files.availableActions(for: [item]).map(\.id), ["target", "system.chooseApplication", "system.addToShelf"])
     }
 }

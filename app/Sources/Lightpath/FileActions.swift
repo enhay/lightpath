@@ -14,6 +14,9 @@ extension CommandDefinition {
     static let chooseApplication = CommandDefinition(
         id: "system.chooseApplication", title: L10n.text("打开方式…"), builtin: "chooseApplication"
     )
+    static let addToShelf = CommandDefinition(id: "system.addToShelf", title: L10n.text("加入暂存区"), hotkey: "⌘B", builtin: "addToShelf")
+    static let removeFromShelf = CommandDefinition(id: "system.removeFromShelf", title: L10n.text("从暂存区移除"), hotkey: "⌘B", builtin: "removeFromShelf")
+    var editsShelf: Bool { builtin == "addToShelf" || builtin == "removeFromShelf" }
 
     var templates: [String] { [programPath, workingDirectory].compactMap { $0 } + arguments }
 
@@ -60,7 +63,7 @@ extension CommandDefinition {
         guard enabled, !items.isEmpty else { return false }
         if items.count > 1 {
             let multiple = ["copy", "copyPath", "editInVSCode", "chooseApplication"]
-            guard multiple.contains(builtin ?? "") || openWith || arguments.contains("{action_paths}") else { return false }
+            guard multiple.contains(builtin ?? "") || editsShelf || openWith || arguments.contains("{action_paths}") else { return false }
         }
         let extensions = allowedExtensions
         return items.allSatisfy { item in

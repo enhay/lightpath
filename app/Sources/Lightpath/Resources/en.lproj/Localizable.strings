@@ -653,3 +653,16 @@
 "留空不限。填写后只匹配这些文件，忽略大小写。" = "Leave blank for all items. Extensions match files only, ignoring case.";
 "用指定应用打开所选项目" = "Open selected items with this app";
 "多选用 {action_paths} 单独一项，每条路径各占一个参数。单选可用 {action_path}、{action_dir}、{action_name}、{action_stem}、{action_ext}。另支持 {query}、{current_folder}、{selected_file}。" = "Use {action_paths} on its own for one argument per item. For one item, use {action_path}, {action_dir}, {action_name}, {action_stem} or {action_ext}. Also available are {query}, {current_folder} and {selected_file}.";
+"加入暂存区" = "Add to Shelf";
+"从暂存区移除" = "Remove from Shelf";
+"暂存区 %1$@" = "Shelf %1$@";
+"清空暂存区" = "Clear Shelf";
+"对暂存的 %1$@ 项执行" = "Apply to all (%1$@)";
+"无法暂存此项目：%1$@" = "Could not add %1$@ to the shelf.";
+"暂存的项目已移走或被替换，请移除后重新添加：%1$@" = "%1$@ has moved or was replaced. Remove it from the shelf and add it again.";
+"暂存区已变化，请重新选择动作。" = "The shelf has changed. Select the action again.";
+"已加入暂存区，可继续搜索。" = "Added to the shelf. Keep searching to add more.";
+"已从暂存区移除。" = "Removed from the shelf.";
+"选中文件后按 ⌘B 加入暂存区" = "Select a file and press ⌘B to add it";
+"暂存不同搜索中的文件，再一起处理。按 ⌘B 加入或移除。" = "Collect files across searches. Press ⌘B to add or remove items.";
+"仅保留到退出，不移动原文件" = "Clears on quit. Original files stay in place.";

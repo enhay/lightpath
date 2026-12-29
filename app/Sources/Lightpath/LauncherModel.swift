@@ -81,7 +81,7 @@ final class LauncherModel: ObservableObject {
     var contextProvider: WindowContextProvider?
     let onboarding: OnboardingState
     private let configuration: ConfigurationStore
-    private let executor: ItemExecutor
+    let executor: ItemExecutor
     private let searchFeature: (any SearchFeature)?
     private let service: SearchService
     private var engine: SearchEngine? { service.engine }
@@ -659,6 +659,15 @@ final class LauncherModel: ObservableObject {
         }
     }
 
+    func shelfActionFinished(_ result: Result<CommandDefinition, Error>) {
+        switch result {
+        case .failure(let error): reportError(error.localizedDescription)
+        case .success(let action):
+            if action.builtin == "cut" { statusMessage = L10n.movePrepared }
+            else { onDismiss?() }
+        }
+    }
+
     private func performAction(_ action: CommandDefinition, targets: [SearchItem]) {
         let usedQuery = actionReturnState?.query ?? query
         guard let engine else { return }
@@ -669,6 +678,15 @@ final class LauncherModel: ObservableObject {
             do {
                 try await self.executor.executeAction(action, for: targets, contextProvider: self.contextProvider,
                                                       engine: engine, query: usedQuery)
+                if action.editsShelf {
+                    self.isExecuting = false
+                    if self.actionReturnState != nil { self.escape() }
+                    if !self.isFeatureMode {
+                        self.statusMessage = action == .addToShelf ? L10n.text("已加入暂存区，可继续搜索。") : L10n.text("已从暂存区移除。")
+                    }
+                    self.focusInput?()
+                    return
+                }
                 self.actionTarget = nil
                 self.actionReturnState = nil
                 self.actions = []

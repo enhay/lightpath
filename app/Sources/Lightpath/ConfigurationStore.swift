@@ -530,7 +530,7 @@ public final class ConfigurationStore: ObservableObject {
                 try require(["opt", "rebuild", "..", "mkdir", "touch", "term", "shutdown", "reboot"].contains(builtin), "builtin", L10n.text("未知内置命令：%1$@", String(describing: builtin)))
             } else { try require(entry.programPath?.isEmpty == false, "programPath", L10n.text("自定义命令必须提供 programPath")) }
         }
-        var actionIDs = Set([CommandDefinition.chooseApplication.id])
+        var actionIDs = Set([CommandDefinition.chooseApplication, .addToShelf, .removeFromShelf].map(\.id))
         for action in config.actions {
             try require(!action.id.isEmpty && actionIDs.insert(action.id).inserted, "id", L10n.text("动作 id 必须非空且不重复"))
             try require(!action.title.isEmpty, "title", L10n.text("动作必须提供标题"))

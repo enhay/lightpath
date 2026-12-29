@@ -121,6 +121,7 @@ struct LauncherView: View {
             LauncherInput(model: model)
                 .frame(height: 34).padding(.leading, model.modeTitle == nil ? 20 : 10)
                 .padding(.trailing, 10)
+            FileShelfMenu(executor: model.executor, onFinish: model.shelfActionFinished)
             SearchLogo(searching: model.isSearching)
                 .frame(width: 32, height: 32)
                 .overlay(LauncherDragHandle())

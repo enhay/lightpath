@@ -66,7 +66,7 @@ final class LauncherFileResultsModel: ObservableObject {
     var selectedItem: SearchItem? { selectedID.flatMap { tableIndex[$0] }.flatMap { tableRows[$0] }.map { rows[$0].item } }
     var hasMore: Bool { UInt64(rows.count) < total }
     private let engine: SearchEngine
-    private let executor: ItemExecutor
+    let executor: ItemExecutor
     private let configuration: ConfigurationStore
     private let searchFeature: (any SearchFeature)?
     private var subscriptions = Set<AnyCancellable>()
@@ -399,6 +399,12 @@ final class LauncherFileResultsModel: ObservableObject {
     func resultDecoration(for item: SearchItem) -> SearchResultDecoration? { featureState?.decorations[item.id] }
 
     func openSettings(page: SettingsPage? = nil) { executor.openSettings(page: page) }
+    func shelfActionFinished(_ result: Result<CommandDefinition, Error>) {
+        switch result {
+        case .failure(let error): errorMessage = error.localizedDescription
+        case .success(let action): errorMessage = action.builtin == "cut" ? L10n.movePrepared : nil
+        }
+    }
     func availableActions(for targets: [SearchItem]? = nil) -> [CommandDefinition] { executor.availableActions(for: targets ?? selectedItems, contextProvider: nil) }
 
     func open(_ index: Int) {
