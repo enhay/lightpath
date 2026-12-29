@@ -111,7 +111,8 @@ final class GlobalEventMonitor {
             resetGesture()
             return true
         }
-        if isSuspended {
+        // Leave Escape, typing and shortcuts to the application's own modal panels.
+        if isSuspended || NSApp?.modalWindow != nil {
             heldLauncherKey = nil
             resetGesture()
             return true

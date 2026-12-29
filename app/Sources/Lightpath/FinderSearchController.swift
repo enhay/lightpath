@@ -87,7 +87,7 @@ final class FinderSearchController: NSObject, NSWindowDelegate {
     private func invalidateFocus() { cachedListFocused = false; generation += 1 }
 
     func refresh() {
-        guard running else { return }
+        guard running, !executor.isChoosingApplication else { return }
         guard AXIsProcessTrusted(), integration.enabled,
               let front = NSWorkspace.shared.frontmostApplication, front.bundleIdentifier == "com.apple.finder" else {
             invalidateFocus(); adapter = nil; location = nil; lastClick = nil
@@ -296,7 +296,7 @@ final class FinderSearchController: NSObject, NSWindowDelegate {
     func windowDidBecomeKey(_ notification: Notification) { model.inputFocused = true }
     func windowDidResignKey(_ notification: Notification) {
         model.inputFocused = false
-        if !menuTracking { dismiss() }
+        if !menuTracking && !executor.isChoosingApplication { dismiss() }
         refresh()
     }
 

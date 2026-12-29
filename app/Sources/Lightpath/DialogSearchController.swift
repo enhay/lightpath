@@ -122,7 +122,7 @@ final class DialogSearchController: NSObject, NSWindowDelegate, NSMenuDelegate {
     }
 
     func refresh() {
-        guard running else { return }
+        guard running, !model.executor.isChoosingApplication else { return }
         if navigating {
             if NSWorkspace.shared.frontmostApplication?.processIdentifier != adapter?.pid { navigationTask?.cancel() }
             return
@@ -499,7 +499,8 @@ final class DialogSearchController: NSObject, NSWindowDelegate, NSMenuDelegate {
         hideTask?.cancel()
         hideTask = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(150))
-            guard !Task.isCancelled, let self, self.panel?.isKeyWindow != true, !self.menuTracking else { return }
+            guard !Task.isCancelled, let self, self.panel?.isKeyWindow != true, !self.menuTracking,
+                  !self.model.executor.isChoosingApplication else { return }
             self.model.setPresented(false)
             self.panel?.orderOut(nil)
             self.previewPanel?.orderOut(nil)

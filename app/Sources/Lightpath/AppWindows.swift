@@ -181,7 +181,8 @@ final class AppWindows: NSObject, NSWindowDelegate {
     }
 
     func windowDidResignKey(_ notification: Notification) {
-        if (notification.object as? NSWindow) === launcher, configuration.value.general.hideOnBlur {
+        if (notification.object as? NSWindow) === launcher, configuration.value.general.hideOnBlur,
+           !launcherModel.executor.isChoosingApplication {
             _ = dismissLauncher()
         }
     }

@@ -51,6 +51,7 @@ struct ItemExecutionError: Error, LocalizedError, Sendable {
 @MainActor
 final class ItemExecutor {
     let shelf = FileShelf()
+    private(set) var isChoosingApplication = false
     private let configuration: ConfigurationStore
     private let onOpenSettings: (SettingsPage?) -> Void
     private let onRebuildIndex: () throws -> Void
@@ -206,13 +207,21 @@ final class ItemExecutor {
     }
 
     private func chooseApplication() throws -> URL {
+        // The nonactivating search panels normally dismiss when another window takes focus.
+        guard !isChoosingApplication else { throw CancellationError() }
+        isChoosingApplication = true
+        defer { isChoosingApplication = false }
+        let origin = NSApp.keyWindow
         let panel = NSOpenPanel()
         panel.title = L10n.text("打开方式…")
         panel.prompt = L10n.text("打开")
         panel.directoryURL = URL(fileURLWithPath: "/Applications", isDirectory: true)
         panel.allowedContentTypes = [.applicationBundle]
         panel.allowsMultipleSelection = false
-        guard panel.runModal() == .OK, let application = panel.url else { throw CancellationError() }
+        guard panel.runModal() == .OK, let application = panel.url else {
+            if origin?.isVisible == true, NSApp.keyWindow == nil { origin?.makeKey() }
+            throw CancellationError()
+        }
         return application
     }
 
