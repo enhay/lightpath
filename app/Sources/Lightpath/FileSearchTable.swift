@@ -180,7 +180,7 @@ struct FileSearchTable: NSViewRepresentable {
             for action in model.availableActions(for: menuTargets) {
                 let item = NSMenuItem(title: action.displayTitle,
                                       action: #selector(performAction(_:)), keyEquivalent: "")
-                item.target = self; item.representedObject = action.id; menu.addItem(item)
+                item.target = self; item.representedObject = action; menu.addItem(item)
             }
             if !menuTargets.isEmpty {
                 menu.addItem(.separator())
@@ -192,7 +192,7 @@ struct FileSearchTable: NSViewRepresentable {
         }
         @objc func moveToTrash() { model.moveToTrash(menuTargets) }
         @objc func performAction(_ sender: NSMenuItem) {
-            guard let id = sender.representedObject as? String, let action = model.availableActions(for: menuTargets).first(where: { $0.id == id }) else { return }
+            guard let action = sender.representedObject as? CommandDefinition else { return }
             model.executeAction(action, targets: menuTargets)
         }
     }

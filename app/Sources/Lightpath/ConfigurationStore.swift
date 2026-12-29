@@ -34,7 +34,7 @@ struct WebSearchDefinition: Codable, Sendable {
     var enabled = true
 }
 
-struct CommandDefinition: Codable, Sendable {
+struct CommandDefinition: Codable, Sendable, Equatable {
     var id = ""
     var title = ""
     var keyword = ""
@@ -46,6 +46,9 @@ struct CommandDefinition: Codable, Sendable {
     var hotkeyScope = "Local"
     var builtin: String?
     var enabled = true
+    var actionTarget: ActionTarget = .any
+    var actionExtensions = ""
+    var openWith = false
 
     var displayTitle: String {
         ConfigurationDefaults.commandTitle(title, builtin: builtin)
@@ -527,7 +530,7 @@ public final class ConfigurationStore: ObservableObject {
                 try require(["opt", "rebuild", "..", "mkdir", "touch", "term", "shutdown", "reboot"].contains(builtin), "builtin", L10n.text("未知内置命令：%1$@", String(describing: builtin)))
             } else { try require(entry.programPath?.isEmpty == false, "programPath", L10n.text("自定义命令必须提供 programPath")) }
         }
-        var actionIDs = Set<String>()
+        var actionIDs = Set([CommandDefinition.chooseApplication.id])
         for action in config.actions {
             try require(!action.id.isEmpty && actionIDs.insert(action.id).inserted, "id", L10n.text("动作 id 必须非空且不重复"))
             try require(!action.title.isEmpty, "title", L10n.text("动作必须提供标题"))
@@ -539,6 +542,9 @@ public final class ConfigurationStore: ObservableObject {
                 try require(["reveal", "copy", "cut", "copyPath", "copyName", "editInVSCode"].contains(builtin), "builtin", L10n.text("未知内置动作：%1$@", String(describing: builtin)))
             } else {
                 try require(action.programPath?.isEmpty == false, "programPath", L10n.text("自定义动作必须提供 programPath"))
+            }
+            if let problem = action.actionValidationError {
+                try require(false, problem.key, problem.message)
             }
         }
         var filterKeywords = Set<String>()

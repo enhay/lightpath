@@ -1,9 +1,11 @@
 import AppKit
 import ApplicationServices
+import LightpathCore
 
 struct FinderLocation: Sendable {
     let folder: String?
     let selectedPaths: [String]
+    let actionItems: [SearchItem]
     let bounds: CGRect
     let listFocused: Bool
 }
@@ -125,6 +127,8 @@ final class FinderAdapter: FileWindowAdapter, @unchecked Sendable {
             repeat with selectedItem in (get selection)
                 try
                     set report to report & (POSIX path of (selectedItem as alias)) & (ASCII character 0)
+                on error
+                    set report to report & "unavailable" & (ASCII character 0)
                 end try
             end repeat
         """ : ""
@@ -160,7 +164,10 @@ final class FinderAdapter: FileWindowAdapter, @unchecked Sendable {
         let selected = parts.dropFirst(2).filter { $0.hasPrefix("/") }.map { URL(fileURLWithPath: $0).standardizedFileURL.path }
         let focus = PlatformProbeSupport.element(AXUIElementCreateSystemWide(), kAXFocusedUIElementAttribute)
         let listFocused = focus.map { OpenSavePanelAdapter.hasAncestor($0, window) && FocusTracker.hasFileListAncestor($0) } ?? false
-        return FinderLocation(folder: folder, selectedPaths: selected, bounds: bounds, listFocused: listFocused)
+        // Resolve types off the event tap. An unreadable item invalidates the whole batch.
+        let items = selected.compactMap(SearchItem.existingPathItem)
+        let complete = items.count == selected.count && !parts.dropFirst(2).contains("unavailable")
+        return FinderLocation(folder: folder, selectedPaths: selected, actionItems: complete ? items : [], bounds: bounds, listFocused: listFocused)
     }
 
     func containsClick(_ point: CGPoint, blankOnly: Bool) -> Bool {

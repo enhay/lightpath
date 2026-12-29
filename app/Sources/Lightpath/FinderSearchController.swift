@@ -202,12 +202,13 @@ final class FinderSearchController: NSObject, NSWindowDelegate {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in self?.refresh() }
         }
         guard type == .keyDown, panel?.isKeyWindow != true, cachedListFocused, !model.isComposing else { return false }
-        if let action = configuration.value.actions.first(where: { action in
+        if let targets = location?.actionItems, !targets.isEmpty, let action = configuration.value.actions.first(where: { action in
             action.enabled && (["FileManager", "Global"].contains(action.hotkeyScope)
                 || (action.hotkeyScope == "Local" && ["copyPath", "editInVSCode"].contains(action.builtin ?? "")))
                 && action.hotkey.flatMap(ShortcutBinding.parse)?.matches(event) == true
-        }), location?.selectedPaths.isEmpty == false {
-            DispatchQueue.main.async { [weak self] in self?.executeAction(action, in: adapter) }
+                && action.accepts(targets)
+        }) {
+            DispatchQueue.main.async { [weak self] in self?.executeAction(action, targets: targets, in: adapter) }
             return true
         }
         if let command = configuration.value.commands.first(where: {
@@ -236,14 +237,14 @@ final class FinderSearchController: NSObject, NSWindowDelegate {
         return true
     }
 
-    private func executeAction(_ action: CommandDefinition, in adapter: FinderAdapter) {
+    private func executeAction(_ action: CommandDefinition, targets: [SearchItem], in adapter: FinderAdapter) {
         Task { [weak self] in
             let fresh = await Task.detached { await adapter.readLocation() }.value
-            guard let self, let path = fresh?.selectedPaths.first, self.adapter?.windowID == adapter.windowID else { return }
-            let directory = await Task.detached { (try? URL(fileURLWithPath: path).resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true }.value
+            guard let self, let fresh, fresh.listFocused, fresh.actionItems.map(\.target) == targets.map(\.target),
+                  self.adapter?.windowID == adapter.windowID, action.accepts(fresh.actionItems) else { return }
             self.executionTarget = adapter
             self.model.reset()
-            self.model.executeFileWindowAction(action, target: SearchItem.pathItem(path, isFolder: directory))
+            self.model.executeFileWindowAction(action, targets: fresh.actionItems)
         }
     }
 

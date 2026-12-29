@@ -438,7 +438,8 @@ final class LauncherFileResultsModel: ObservableObject {
     func executeAction(_ action: CommandDefinition, targets: [SearchItem]? = nil) {
         let items = targets ?? selectedItems
         guard resultsQueryID == queryID, !items.isEmpty,
-              availableActions(for: items).contains(where: { $0.id == action.id }) else { return }
+              items.allSatisfy({ tableIndex[$0.id] != nil }),
+              availableActions(for: items).contains(action) else { return }
         let usedQuery = query
         Task { [weak self] in
             guard let self else { return }
@@ -446,6 +447,8 @@ final class LauncherFileResultsModel: ObservableObject {
                 try await self.executor.executeAction(action, for: items, contextProvider: nil,
                                                       engine: self.engine, query: usedQuery)
                 if action.builtin == "cut" { self.errorMessage = L10n.movePrepared }
+            } catch is CancellationError {
+                self.focusResults?()
             } catch { self.errorMessage = error.localizedDescription }
         }
     }

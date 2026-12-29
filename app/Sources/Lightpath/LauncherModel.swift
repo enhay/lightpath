@@ -360,7 +360,7 @@ final class LauncherModel: ObservableObject {
                   scopes.contains($0.hotkeyScope.lowercased())
                     && $0.hotkey.map { LauncherHotkey.matches($0, event: event) } == true
               }) else { return false }
-        performAction(action, target: target)
+        performAction(action, targets: [target])
         return true
     }
 
@@ -370,9 +370,9 @@ final class LauncherModel: ObservableObject {
         return item.target.hasPrefix(prefix) ? String(item.target.dropFirst(prefix.count)) : item.subtitle
     }
 
-    func executeFileWindowAction(_ action: CommandDefinition, target: SearchItem) {
+    func executeFileWindowAction(_ action: CommandDefinition, targets: [SearchItem]) {
         guard !isComposing, !isExecuting else { return }
-        performAction(action, target: target)
+        performAction(action, targets: targets)
     }
 
     func recordApplicationActivation(_ application: NSRunningApplication) {
@@ -580,18 +580,14 @@ final class LauncherModel: ObservableObject {
     }
 
     private func searchActions(for target: SearchItem) {
-        actions = executor.availableActions(for: [target], contextProvider: contextProvider).map { action in
-            var displayed = action
-            displayed.title = action.displayTitle
-            return displayed
-        }
+        actions = executor.availableActions(for: [target], contextProvider: contextProvider)
         let matches: [(CommandDefinition, TextMatch?)] = actions.compactMap { action in
             if query.isEmpty { return (action, nil) }
-            guard let match = matchText(text: action.title, query: query) else { return nil }
+            guard let match = matchText(text: action.displayTitle, query: query) else { return nil }
             return (action, match)
         }.sorted { ($0.1?.score ?? 0) > ($1.1?.score ?? 0) }
         replaceItems(matches.map { action, match in
-            SearchItem(kind: .command, id: action.id, title: action.title, subtitle: "", target: target.target,
+            SearchItem(kind: .command, id: action.id, title: action.displayTitle, subtitle: "", target: target.target,
                 keyword: nil, parameters: nil, highlightPositions: match?.positions ?? [], hotkey: action.hotkey,
                 historyKey: target.historyKey)
         })
@@ -628,7 +624,7 @@ final class LauncherModel: ObservableObject {
     private func execute(_ item: SearchItem, navigate: ((SearchItem) async throws -> Void)? = nil) {
         guard !isExecuting, !isComposing else { return }
         if let target = actionTarget, let action = actions.first(where: { $0.id == item.id }) {
-            performAction(action, target: target)
+            performAction(action, targets: [target])
             return
         }
         if item.kind == .filter { setQuery(item.target); focusInput?(); return }
@@ -663,7 +659,7 @@ final class LauncherModel: ObservableObject {
         }
     }
 
-    private func performAction(_ action: CommandDefinition, target: SearchItem) {
+    private func performAction(_ action: CommandDefinition, targets: [SearchItem]) {
         let usedQuery = actionReturnState?.query ?? query
         guard let engine else { return }
         isExecuting = true
@@ -671,7 +667,7 @@ final class LauncherModel: ObservableObject {
         Task { [weak self] in
             guard let self else { return }
             do {
-                try await self.executor.executeAction(action, for: [target], contextProvider: self.contextProvider,
+                try await self.executor.executeAction(action, for: targets, contextProvider: self.contextProvider,
                                                       engine: engine, query: usedQuery)
                 self.actionTarget = nil
                 self.actionReturnState = nil
@@ -684,6 +680,9 @@ final class LauncherModel: ObservableObject {
                     self.statusMessage = L10n.movePrepared
                     self.focusInput?()
                 } else if self.searchContext != .dialog { self.onDismiss?() }
+            } catch is CancellationError {
+                self.isExecuting = false
+                self.focusInput?()
             } catch {
                 self.isExecuting = false
                 self.reportError(error.localizedDescription)

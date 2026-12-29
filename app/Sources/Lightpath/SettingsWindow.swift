@@ -84,7 +84,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         case .priorities: L10n.text("调整文件结果的优先级，或隐藏不需要的结果。")
         case .web: L10n.text("输入关键词和搜索内容，直接打开对应网站。")
         case .commands: L10n.text("输入关键词执行命令；自定义命令可打开应用或运行程序。")
-        case .actions: L10n.text("选中搜索结果后，使用动作菜单或快捷键操作文件。")
+        case .actions: L10n.text("选中结果后打开动作菜单。多选时，只显示适用于所有选中项的动作。")
         case .favorites: L10n.text("收藏目录会显示在 Finder 的目录导航菜单中。")
         case .applications: L10n.text("未单独配置的应用默认启用集成。可为指定应用关闭冲突的功能。")
         default: ""
@@ -1395,6 +1395,10 @@ private struct SettingsCollectionRow: View {
         case .commands, .actions:
             if row["builtin"] is String {
                 SettingsStatusBadge(text: L10n.text("内置"), tone: .neutral)
+            } else if row["openWith"] as? Bool == true {
+                SettingsStatusBadge(text: L10n.text("打开方式"), tone: .neutral)
+            } else if (row["arguments"] as? [String])?.contains("{action_paths}") == true {
+                SettingsStatusBadge(text: L10n.text("支持多选"), tone: .neutral)
             }
         case .web:
             if let provider = row["suggestionProvider"] as? String, !provider.isEmpty {
@@ -1430,6 +1434,17 @@ private struct SettingsCollectionRow: View {
             return row["url"] as? String
         case .commands, .actions:
             if let program = row["programPath"] as? String, !program.isEmpty {
+                if page == .actions {
+                    var scope = row["actionExtensions"] as? String ?? ""
+                    if scope.isEmpty {
+                        switch row["actionTarget"] as? String {
+                        case "folder": scope = L10n.text("仅文件夹")
+                        case "file": scope = L10n.text("仅文件")
+                        default: break
+                        }
+                    }
+                    if !scope.isEmpty { return scope + " · " + abbreviatedHomePath(program) }
+                }
                 return abbreviatedHomePath(program)
             }
             if let hotkey = row["hotkey"] as? String, !hotkey.isEmpty {
@@ -1523,8 +1538,14 @@ private func newRow(for page: SettingsPage) -> [String: Any] {
     case .web:
         return ["id": UUID().uuidString, "title": "", "keyword": "", "url": "https://", "suggestionProvider": NSNull(), "enabled": true]
     case .commands, .actions:
-        return ["id": UUID().uuidString, "title": "", "keyword": "", "programPath": "", "arguments": [String](),
+        var row: [String: Any] = ["id": UUID().uuidString, "title": "", "keyword": "", "programPath": "", "arguments": [String](),
                 "workingDirectory": NSNull(), "silent": false, "hotkey": NSNull(), "hotkeyScope": "Local", "builtin": NSNull(), "enabled": true]
+        if page == .actions {
+            row["actionTarget"] = "any"
+            row["actionExtensions"] = ""
+            row["openWith"] = false
+        }
+        return row
     case .filters:
         return ["title": "", "keyword": "", "searchForFiles": true, "searchForFolders": true,
                 "extensions": "", "searchInFolders": "", "extraQuery": "", "dateModifiedRange": NSNull()]
@@ -1560,12 +1581,22 @@ private func fields(for page: SettingsPage, row: [String: Any]) -> [SettingsFiel
         var result = [enabled, title]
         if page == .commands { result.append(keyword) }
         if row["builtin"] as? String == nil {
+            if page == .actions {
+                result += [
+                    SettingsField(key: "actionTarget", title: L10n.text("适用对象"), kind: .choice([
+                        ("any", L10n.text("文件和文件夹")), ("file", L10n.text("仅文件")), ("folder", L10n.text("仅文件夹"))
+                    ])),
+                    SettingsField(key: "actionExtensions", title: L10n.text("扩展名"),
+                                  hint: L10n.text("留空不限。填写后只匹配这些文件，忽略大小写。"), placeholder: "jpg;png;webp"),
+                    SettingsField(key: "openWith", title: L10n.text("用指定应用打开所选项目"), kind: .toggle)
+                ]
+            }
             result += [
                 SettingsField(key: "programPath", title: L10n.text("程序"), kind: .path(directory: false),
                               hint: L10n.text("选择应用或可执行文件。")),
                 SettingsField(key: "arguments", title: L10n.text("参数"), kind: .arguments,
                               hint: page == .actions
-                                ? L10n.text("每项作为一个参数原样传递，无需添加 shell 引号。支持 {query}、{current_folder}、{selected_file}、{action_path}。")
+                                ? L10n.text("多选用 {action_paths} 单独一项，每条路径各占一个参数。单选可用 {action_path}、{action_dir}、{action_name}、{action_stem}、{action_ext}。另支持 {query}、{current_folder}、{selected_file}。")
                                 : L10n.text("每项作为一个参数原样传递，无需添加 shell 引号。支持 {query}、{current_folder}、{selected_file}。")),
                 SettingsField(key: "workingDirectory", title: L10n.text("工作目录"), kind: .optionalPath(directory: true),
                               hint: L10n.text("可留空；使用绝对路径或 ~/ 路径。打开 .app 时不支持指定工作目录。")),
@@ -1710,6 +1741,11 @@ private struct SettingsEditor: View {
     private var groupedFields: [[SettingsField]] {
         var groups: [[SettingsField]] = []
         for field in edit.fields {
+            if values["openWith"] as? Bool == true {
+                if field.key == "arguments", (values["arguments"] as? [String] ?? []).isEmpty { continue }
+                if field.key == "workingDirectory", text(field.key).wrappedValue.isEmpty { continue }
+            }
+            if field.key == "actionExtensions", values["actionTarget"] as? String == "folder", text(field.key).wrappedValue.isEmpty { continue }
             if case .toggle = field.kind, let last = groups.last, case .toggle = last.first?.kind {
                 groups[groups.count - 1].append(field)
             } else {
@@ -2022,6 +2058,10 @@ private struct SettingsEditor: View {
         panel.canChooseFiles = !directory
         panel.allowsMultipleSelection = false
         if application { panel.allowedContentTypes = [.application] }
+        if key == "programPath", values["openWith"] as? Bool == true {
+            panel.allowedContentTypes = [.applicationBundle]
+            panel.directoryURL = URL(fileURLWithPath: "/Applications", isDirectory: true)
+        }
         guard panel.runModal() == .OK, let url = panel.url else { return }
         if application {
             guard let id = Bundle(url: url)?.bundleIdentifier else {

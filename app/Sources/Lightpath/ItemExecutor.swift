@@ -1,6 +1,7 @@
 import AppKit
 import Darwin
 import LightpathCore
+import UniformTypeIdentifiers
 
 private extension SearchEngine {
     enum Selection { case open, navigate, action }
@@ -24,8 +25,6 @@ private extension SearchEngine {
 }
 
 extension CommandDefinition {
-    private var templates: [String] { [programPath, workingDirectory].compactMap { $0 } + arguments }
-
     var needsQuery: Bool {
         ["mkdir", "touch"].contains(builtin ?? "") || templates.contains { $0.contains("{query}") }
     }
@@ -125,31 +124,35 @@ final class ItemExecutor {
     }
 
     func availableActions(for items: [SearchItem], contextProvider: WindowContextProvider?) -> [CommandDefinition] {
-        guard !items.isEmpty, items.allSatisfy(\.isPathItem) else { return [] }
-        return configuration.value.actions.filter { action in
-            action.enabled && (items.count == 1 || ["copy", "copyPath"].contains(action.builtin ?? ""))
-                && (contextProvider != nil || !action.needsWindow)
-        }
+        let all = configuration.value.actions + [.chooseApplication]
+        return all.filter { $0.accepts(items) && (contextProvider != nil || !$0.needsWindow) }
     }
 
     func executeAction(_ action: CommandDefinition, for items: [SearchItem], contextProvider: WindowContextProvider?,
-                       engine: SearchEngine, query: String) async throws {
+                       engine: SearchEngine?, query: String) async throws {
         let context = action.needsWindow ? await contextProvider?() : nil
-        guard let first = items.first,
-              let current = availableActions(for: items, contextProvider: contextProvider).first(where: { $0.id == action.id }) else {
+        let application = action.builtin == "chooseApplication" ? try chooseApplication() : nil
+        // A context lookup or a modal chooser can suspend while the configuration changes.
+        guard let first = items.first, availableActions(for: items, contextProvider: contextProvider).contains(action) else {
             throw ItemExecutionError(message: L10n.text("此动作不适用于当前选择"))
         }
-        if items.count > 1 {
-            // Bulk copies do not teach the ranking.
-            try copyItems(items, pathsOnly: current.builtin == "copyPath", to: .general)
-            return
+        let urls = try items.map { try existingItemURL($0, checkingType: true) }
+        if let application {
+            try await open(urls, with: application, activates: true)
+        } else if let builtin = action.builtin {
+            try await executeBuiltinAction(builtin, urls: urls)
+        } else {
+            try await executeCustom(action, parameters: first.parameters ?? "", context: context ?? ExecutionContext(), files: urls)
         }
-        try await executeAction(current, for: first, context: context ?? ExecutionContext())
-        try await engine.recordSelection(first, query: query, operation: .action)
+        // Bulk operations and items gathered across searches do not teach the ranking.
+        if items.count == 1 { try await engine?.recordSelection(first, query: query, operation: .action) }
     }
 
     func copyItems(_ items: [SearchItem], pathsOnly: Bool, to pasteboard: NSPasteboard) throws {
-        let urls = try items.map { try existingItemURL($0) }
+        try copyURLs(items.map { try existingItemURL($0) }, pathsOnly: pathsOnly, to: pasteboard)
+    }
+
+    private func copyURLs(_ urls: [URL], pathsOnly: Bool, to pasteboard: NSPasteboard) throws {
         guard !urls.isEmpty else { return }
         pasteboard.clearContents()
         let written = pathsOnly
@@ -158,46 +161,56 @@ final class ItemExecutor {
         guard written else { throw ItemExecutionError(message: L10n.text("无法写入剪贴板")) }
     }
 
-    private func executeAction(_ current: CommandDefinition, for item: SearchItem, context: ExecutionContext) async throws {
-        let url = try existingItemURL(item)
-        guard let builtin = current.builtin else {
-            try await executeCustom(current, parameters: item.parameters ?? "", context: context, actionPath: url.path)
-            return
-        }
+    private func executeBuiltinAction(_ builtin: String, urls: [URL]) async throws {
         switch builtin {
-        case "reveal": NSWorkspace.shared.activateFileViewerSelecting([url])
-        case "copy", "cut":
+        case "reveal": NSWorkspace.shared.activateFileViewerSelecting(urls)
+        case "copy", "cut", "copyPath":
+            try copyURLs(urls, pathsOnly: builtin == "copyPath", to: .general)
+        case "copyName":
             NSPasteboard.general.clearContents()
-            guard NSPasteboard.general.writeObjects([url as NSURL]) else {
-                throw ItemExecutionError(message: L10n.text("无法将文件放入剪贴板"))
-            }
-        case "copyPath", "copyName":
-            NSPasteboard.general.clearContents()
-            guard NSPasteboard.general.setString(builtin == "copyPath" ? url.path : url.lastPathComponent, forType: .string) else {
+            guard NSPasteboard.general.setString(urls[0].lastPathComponent, forType: .string) else {
                 throw ItemExecutionError(message: L10n.text("无法写入剪贴板"))
             }
         case "editInVSCode":
             guard let application = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.microsoft.VSCode") else {
                 throw ItemExecutionError(message: L10n.text("未安装 Visual Studio Code"))
             }
-            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-                NSWorkspace.shared.open([url], withApplicationAt: application, configuration: NSWorkspace.OpenConfiguration()) { app, error in
-                    if let error { continuation.resume(throwing: error) }
-                    else if app != nil { continuation.resume() }
-                    else { continuation.resume(throwing: ItemExecutionError(message: L10n.text("系统未返回 Visual Studio Code"))) }
-                }
-            }
+            try await open(urls, with: application, activates: true)
         default: throw ItemExecutionError(message: L10n.text("未知文件动作：%1$@", String(describing: builtin)))
         }
     }
 
-    private func existingItemURL(_ item: SearchItem) throws -> URL {
+    private func chooseApplication() throws -> URL {
+        let panel = NSOpenPanel()
+        panel.title = L10n.text("打开方式…")
+        panel.prompt = L10n.text("打开")
+        panel.directoryURL = URL(fileURLWithPath: "/Applications", isDirectory: true)
+        panel.allowedContentTypes = [.applicationBundle]
+        panel.allowsMultipleSelection = false
+        guard panel.runModal() == .OK, let application = panel.url else { throw CancellationError() }
+        return application
+    }
+
+    private func open(_ urls: [URL], with application: URL, activates: Bool) async throws {
+        guard application.pathExtension.lowercased() == "app", Bundle(url: application)?.executableURL != nil else {
+            throw ItemExecutionError(message: L10n.text("程序不是有效应用：%1$@", application.path))
+        }
+        let options = NSWorkspace.OpenConfiguration()
+        options.activates = activates
+        _ = try await NSWorkspace.shared.open(urls, withApplicationAt: application, configuration: options)
+    }
+
+    private func existingItemURL(_ item: SearchItem, checkingType: Bool = false) throws -> URL {
         guard [.application, .file, .folder, .filterFolder].contains(item.kind) else {
             throw ItemExecutionError(message: L10n.text("当前条目不是文件或文件夹"))
         }
         let url = try absoluteFileURL(item.target)
-        guard FileManager.default.fileExists(atPath: url.path) else {
+        var directory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: url.path, isDirectory: &directory) else {
             throw ItemExecutionError(message: L10n.text("文件已不存在：%1$@", String(describing: url.path)))
+        }
+        if checkingType, item.kind != .application, directory.boolValue != item.isActionFolder {
+            throw ItemExecutionError(message: L10n.text("文件类型已变化，请重新选择：%1$@", url.path))
         }
         return url
     }
@@ -281,11 +294,16 @@ final class ItemExecutor {
         }
     }
 
-    private func executeCustom(_ command: CommandDefinition, parameters: String, context: ExecutionContext, actionPath: String? = nil) async throws {
+    private func executeCustom(_ command: CommandDefinition, parameters: String, context: ExecutionContext, files: [URL] = []) async throws {
         guard let programPath = command.programPath else { throw ItemExecutionError(message: L10n.text("命令未配置程序路径")) }
-        let program = try absoluteFileURL(expand(programPath, parameters: parameters, context: context, actionPath: actionPath))
-        let arguments = try command.arguments.map { try expand($0, parameters: parameters, context: context, actionPath: actionPath) }
-        let workingDirectory = try command.workingDirectory.map { try absoluteFileURL(expand($0, parameters: parameters, context: context, actionPath: actionPath)) }
+        if command.openWith, !files.isEmpty {
+            try await open(files, with: absoluteFileURL(programPath), activates: !command.silent)
+            return
+        }
+        let expansion = CommandExpansion(parameters: parameters, context: context, files: files)
+        let program = try absoluteFileURL(expansion.expand(programPath))
+        let arguments = try expansion.arguments(command.arguments)
+        let workingDirectory = try command.workingDirectory.map { try absoluteFileURL(expansion.expand($0)) }
         if program.pathExtension.lowercased() == "app" {
             guard Bundle(url: program)?.executableURL != nil else { throw ItemExecutionError(message: L10n.text("程序不是有效应用：%1$@", String(describing: program.path))) }
             guard workingDirectory == nil else {
@@ -309,35 +327,6 @@ final class ItemExecutor {
         }
         // A configured executable may be a long-running tool. Launching it completes the action.
         try process.run()
-    }
-
-    private func expand(_ template: String, parameters: String, context: ExecutionContext, actionPath: String? = nil) throws -> String {
-        let expression = try NSRegularExpression(pattern: #"\{(query|current_folder|selected_file|action_path)\}"#)
-        let result = NSMutableString(string: template)
-        let matches = expression.matches(in: template, range: NSRange(template.startIndex..., in: template))
-        // Only tokens in the configured template are expanded; query text remains literal data.
-        for match in matches.reversed() {
-            let placeholder = (template as NSString).substring(with: match.range)
-            let replacement: String
-            switch placeholder {
-            case "{query}": replacement = parameters
-            case "{current_folder}":
-                guard let path = context.currentFolder, !path.isEmpty else {
-                    throw ItemExecutionError(message: L10n.text("这条命令需要当前文件夹，当前没有可用的文件窗口信息"))
-                }
-                replacement = path
-            case "{selected_file}":
-                guard let path = context.selectedFile, !path.isEmpty else {
-                    throw ItemExecutionError(message: L10n.text("这条命令需要选中的文件，当前没有可用的文件窗口信息"))
-                }
-                replacement = path
-            default:
-                guard let actionPath else { throw ItemExecutionError(message: L10n.text("action_path 只用于条目动作，不能在此命令中使用")) }
-                replacement = actionPath
-            }
-            result.replaceCharacters(in: match.range, with: replacement)
-        }
-        return result as String
     }
 
     private func absoluteFileURL(_ path: String) throws -> URL {
