@@ -6,7 +6,7 @@
 
 If you are looking for a **Listary-style workflow on macOS**—double-tap launcher, instant folder jump inside Open/Save dialogs, type-to-search in the file manager, and quick folder menus—LessFinder brings those habits natively to Mac.
 
-[Website (EN)](https://qingjing.zhaoyoung.me/en) · [中文官网](https://qingjing.zhaoyoung.me/) · [Download for Mac (DMG)](https://github.com/enhay/lightpath/releases/download/v0.1.9/LessFinder-0.1.9-arm64.dmg) · [ZIP Download](https://github.com/enhay/lightpath/releases/download/v0.1.9/LessFinder-0.1.9-arm64.zip) · [All Releases](https://github.com/enhay/lightpath/releases) · [Report an Issue](https://github.com/enhay/lightpath/issues)
+[Website (EN)](https://qingjing.zhaoyoung.me/en) · [中文官网](https://qingjing.zhaoyoung.me/) · [Download for Mac (DMG)](https://github.com/enhay/lightpath/releases/download/v0.1.9/LessFinder-0.1.9-arm64.dmg) · [ZIP Download](https://github.com/enhay/lightpath/releases/download/v0.1.9/LessFinder-0.1.9-arm64.zip) · Mainland China mirror ([DMG](https://assets.yunyazu.com/public/lessfinder/v0.1.9/LessFinder-0.1.9-arm64.dmg) / [ZIP](https://assets.yunyazu.com/public/lessfinder/v0.1.9/LessFinder-0.1.9-arm64.zip) / [SHA-256](https://assets.yunyazu.com/public/lessfinder/v0.1.9/SHA256SUMS.txt)) · [All Releases](https://github.com/enhay/lightpath/releases) · [Report an Issue](https://github.com/enhay/lightpath/issues)
 
 > Requires **macOS 26 or later** on **Apple silicon Macs (`arm64`)**. Ships in English, Simplified Chinese, and Traditional Chinese. Official downloads are signed with a Developer ID and notarized by Apple.
 
@@ -79,6 +79,8 @@ When enabled, Enhanced Index scans your chosen folders and automatically skips:
 - `~/Library/Caches`, `~/Library/pnpm/store`, and `~/go/pkg/mod`
 
 To index files inside any of those directories, add that directory explicitly in Enhanced Index settings. Custom excluded folder names and ignore rules continue to apply. Everyday file additions, edits, and deletions update results immediately while persisting incremental deltas in the background before compacting into the main index. Local text excerpts (when content matching is enabled) follow the same local storage lifecycle.
+
+**Rust filename index benchmark.** On an Apple M5 with 32 GB of memory and macOS 27.3, we indexed 166,253 entries in Xcode’s Contents folder and an empty test folder. Rebuilding and saving took a median 0.37 seconds across three runs. After warmup, five queries repeated 20 times each returned the first 50 rows in a median 2.1 ms (p95 3.5 ms). We measured 10 creates, 10 renames and 10 deletions. Results reflected changes in a median 0.30 seconds, including FSEvents delivery. We kept the OS cache and excluded Spotlight, AI and UI rendering. [Reproduce the benchmark](scripts/benchmark-index.swift)
 
 ## AI Search (Beta) & Privacy
 

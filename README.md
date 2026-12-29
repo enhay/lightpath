@@ -6,7 +6,7 @@
 
 如果你习惯 Windows 上 Listary 的高频键盘工作流（双击热键呼出、对话框一键跳目录、文件列表直接打字与空白处双击菜单），轻径在 macOS 上提供了原生体验的对应方案。
 
-[官网（中文）](https://qingjing.zhaoyoung.me/) · [Website (EN)](https://qingjing.zhaoyoung.me/en) · [下载 Mac 版（DMG）](https://github.com/enhay/lightpath/releases/download/v0.1.9/LessFinder-0.1.9-arm64.dmg) · [ZIP 下载](https://github.com/enhay/lightpath/releases/download/v0.1.9/LessFinder-0.1.9-arm64.zip) · [所有版本](https://github.com/enhay/lightpath/releases) · [反馈问题](https://github.com/enhay/lightpath/issues)
+[官网（中文）](https://qingjing.zhaoyoung.me/) · [Website (EN)](https://qingjing.zhaoyoung.me/en) · [国内下载 DMG](https://assets.yunyazu.com/public/lessfinder/v0.1.9/LessFinder-0.1.9-arm64.dmg) · [ZIP](https://assets.yunyazu.com/public/lessfinder/v0.1.9/LessFinder-0.1.9-arm64.zip) · [SHA-256](https://assets.yunyazu.com/public/lessfinder/v0.1.9/SHA256SUMS.txt) · GitHub 备用下载（[DMG](https://github.com/enhay/lightpath/releases/download/v0.1.9/LessFinder-0.1.9-arm64.dmg) / [ZIP](https://github.com/enhay/lightpath/releases/download/v0.1.9/LessFinder-0.1.9-arm64.zip)） · [所有版本](https://github.com/enhay/lightpath/releases) · [反馈问题](https://github.com/enhay/lightpath/issues)
 
 > 适用于 **macOS 26 及以上**的 **Apple 芯片 Mac（arm64）**，支持简体中文、繁体中文和英文。官方下载版已通过 Developer ID 签名与 Apple 公证。
 
@@ -79,6 +79,8 @@
 - `~/Library/Caches`、`~/Library/pnpm/store` 和 `~/go/pkg/mod`
 
 要索引上述目录中的文件，请在增强索引中单独添加该目录。手动设置的排除目录名称和「不索引」规则仍然生效。日常新增、修改和删除文件后，搜索结果会先更新，后台分批保存变化，积累到一定数量后再合并到主索引。启用内容匹配时，文字摘录也按这个方式保存在本机。
+
+**Rust 文件名索引实测**　Apple M5、32 GB 内存、macOS 27.3，Xcode Contents 和一个空测试目录共 166,253 个条目。重建含写盘 3 次，中位数 0.37 秒。5 个关键词预热后各查 20 次，读取前 50 条，查询中位数 2.1 毫秒，P95 为 3.5 毫秒。新建、改名和删除各 10 次，从操作到搜索结果反映变化的中位数 0.30 秒，包含 FSEvents 等待。未清空系统缓存，未调用 Spotlight 或 AI，不含界面绘制。[复测脚本](scripts/benchmark-index.swift)
 
 ## AI 搜索（Beta）与隐私说明
 
