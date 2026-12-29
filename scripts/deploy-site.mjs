@@ -26,15 +26,36 @@ if (!resources.script_runtime.assets?.serve_directly || resources.script.etag ||
 console.log('部署前版本', previous)
 
 // Only these public assets belong in the Worker. Each upload replaces the entire manifest.
+const ASSETS = [
+    'index.html',
+    'en.html',
+    'icon.png',
+    'favicon.svg',
+    'og-zh.png',
+    'og-en.png',
+    'robots.txt',
+    'sitemap.xml',
+    'llms.txt',
+    'llms-full.txt',
+]
+const CONTENT_TYPES = {
+    html: 'text/html;charset=utf-8',
+    png: 'image/png',
+    svg: 'image/svg+xml;charset=utf-8',
+    txt: 'text/plain;charset=utf-8',
+    xml: 'application/xml;charset=utf-8',
+}
 const manifest = {}
 const files = new Map()
-for (const name of ['index.html', 'en.html', 'icon.png']) {
+for (const name of ASSETS) {
     const data = readFileSync(new URL('../site/' + name, import.meta.url))
     const extension = name.split('.').pop()
+    const type = CONTENT_TYPES[extension]
+    if (!type) throw new Error('未配置静态资源 MIME 类型：' + name)
     const content = data.toString('base64')
     const hash = createHash('sha256').update(content + extension).digest('hex').slice(0, 32)
     manifest['/' + name] = { hash, size: data.length }
-    files.set(hash, new Blob([content], { type: extension === 'png' ? 'image/png' : 'text/html;charset=utf-8' }))
+    files.set(hash, new Blob([content], { type }))
 }
 
 const session = await request(worker + '/assets-upload-session', {
