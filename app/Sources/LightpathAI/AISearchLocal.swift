@@ -254,12 +254,13 @@ enum AISearchCriteria {
         let prefix = "/System/Volumes/Data"
         let path = expanded.hasPrefix(prefix + "/") ? String(expanded.dropFirst(prefix.count)) : expanded
         let result = URL(fileURLWithPath: path).standardizedFileURL.path.precomposedStringWithCanonicalMapping
-        // Foundation can shorten /private/var back to /var. Both system aliases
-        // must be expanded before the no-symlink checks used by local extraction.
-        if result == "/tmp" || result.hasPrefix("/tmp/") || result == "/var" || result.hasPrefix("/var/") {
-            return "/private" + result
-        }
-        return result
+        return result == "/tmp" || result.hasPrefix("/tmp/") ? "/private" + result : result
+    }
+
+    // Foundation shortens /private/var to /var. Expand the system alias for
+    // no-symlink reads only. Keep the original UI identity across window handoff.
+    private static func physicalDirectory(_ path: String) -> String {
+        path == "/var" || path.hasPrefix("/var/") ? "/private" + path : path
     }
     static func contained(_ path: String, in root: String) -> Bool { path == root || path.hasPrefix(root == "/" ? "/" : root + "/") }
 
@@ -283,7 +284,7 @@ enum AISearchCriteria {
             }
         }
         // Explicit locations filter; a remembered location only ranks files inside it first.
-        let directories = try roots(hard.roots), preferredDirectories = try roots(clues.roots)
+        let directories = try roots(hard.roots).map(physicalDirectory), preferredDirectories = try roots(clues.roots)
         // Explicit formats filter; extensions guessed from the description only rank, like a remembered time.
         let extensions = hard.extensions.map { $0.lowercased() }
         let preferredExtensions = clues.extensions.map { $0.lowercased() }
